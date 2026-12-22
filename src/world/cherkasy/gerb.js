@@ -164,7 +164,7 @@ export function buildGerb({ root, geo, solids: S, heightAt }) {
   const flood = [];
   for (const sz of [1, -1]) for (const a of [-2.6, 2.6]) { const [x, z] = W(a, sz * 5); flood.push([x, Y0 + 0.4, z]); }
   const M = {
-    white: floodlit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, emissive: 0x3d6dff, emissiveIntensity: 0 }), flood, 16, 'gerb'),
+    white: floodlit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, emissive: 0x3d6dff, emissiveIntensity: 0 }), flood, 16),
     gold: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.6, emissive: 0xffc860, emissiveIntensity: 0 }),
     plinth: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }),
   };

@@ -17,6 +17,7 @@
 //     proxies.flush()       finishes the build at once (tests, scripted checks)
 //     proxies.stats() -> { sites, boxes, near, swapped, meshes, ms (the build), worst: [ms, step] (its longest slice) }; proxies.names() -> the swapped sites' root names
 import * as THREE from 'three';
+import { isBlank } from '../../render/warmup.js';
 import { buildBuildings, inRing } from '../buildings.js';
 import { mergeGeometries } from '../../kit/batch.js';
 
@@ -83,8 +84,8 @@ export function createSiteProxies({ parent, roots, places, map, skip, heightAt, 
         // wall area ends, so a crane or a spire does not count) and – glass, glow and see-through surfaces aside – the
         // colour: material colour x vertex colour x the texel under the triangle's centre
         const mat = Array.isArray(m.material) ? m.material[0] : m.material;
-        const paint = mat?.color && !mat.transparent && !mat.emissiveMap && (mat.metalness ?? 0) <= 0.5 && (mat.roughness ?? 1) >= 0.25;
-        const uv = G.attributes.uv, vc = paint && mat.vertexColors ? G.attributes.color : null, img = paint && mat.map ? texels(mat.map) : null;
+        const paint = mat?.color && !mat.transparent && isBlank(mat.emissiveMap) && (mat.metalness ?? 0) <= 0.5 && (mat.roughness ?? 1) >= 0.25;
+        const uv = G.attributes.uv, vc = paint && mat.vertexColors ? G.attributes.color : null, img = paint && !isBlank(mat.map) ? texels(mat.map) : null;
         if (img) mat.map.updateMatrix();
         const idx = G.index, n = (idx ? idx.count : pos.count) / 3, tstep = Math.max(1, Math.floor(n / 1500));
         for (let t = 0; t < n; t += tstep) {

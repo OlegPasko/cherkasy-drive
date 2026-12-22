@@ -214,10 +214,10 @@ export function buildSu7({ root, geo, solids: S, heightAt }) {
   root.add(group);
   const gTex = graniteTex();
   const M = {
-    gran: floodlit(new THREE.MeshStandardMaterial({ map: gTex, emissiveMap: gTex, vertexColors: true, roughness: 0.45, metalness: 0.05, emissive: 0xc8705c, emissiveIntensity: 0 }), flood, 16, 'su7'),
+    gran: floodlit(new THREE.MeshStandardMaterial({ map: gTex, emissiveMap: gTex, vertexColors: true, roughness: 0.45, metalness: 0.05, emissive: 0xc8705c, emissiveIntensity: 0 }), flood, 16),
     step: new THREE.MeshStandardMaterial({ map: gTex, vertexColors: true, roughness: 0.8 }),
-    steel: floodlit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.35, side: THREE.DoubleSide, emissive: 0xe6ecff, emissiveIntensity: 0 }), flood, 22, 'su7'),
-    plane: floodlit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.55, side: THREE.DoubleSide, emissive: 0xe6ecff, emissiveIntensity: 0 }), flood, 26, 'su7'),
+    steel: floodlit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.35, side: THREE.DoubleSide, emissive: 0xe6ecff, emissiveIntensity: 0 }), flood, 22),
+    plane: floodlit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.55, side: THREE.DoubleSide, emissive: 0xe6ecff, emissiveIntensity: 0 }), flood, 26),
     glow: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: 0xffe0b0, emissiveIntensity: 0 }),
   };
   let nV = 0;

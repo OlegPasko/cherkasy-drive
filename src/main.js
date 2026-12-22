@@ -38,6 +38,7 @@
 // occasional environment capture so that capture cannot swallow the flag.
 import * as THREE from 'three';
 import { createRenderer, warmupShaders } from './render/renderer.js';
+import { unifyMaterials, warmupDraws } from './render/warmup.js';
 import { suggestQuality } from './render/gpuinfo.js';
 import { createPostProcessing } from './render/post.js';
 import { createAdaptiveRes } from './render/adaptive.js';
@@ -238,6 +239,7 @@ export async function startGame({ container = document.getElementById('app') || 
   const params = new URLSearchParams(globalThis.location?.search || '');
   const ctx = createCore({ container, adaptive: !params.has('noadapt') });
   const { scene, camera, input, renderer } = ctx;
+  ctx.sky.update(0, camera); ctx.post.render(0); // one frame of the bare sky under the loading screen: the post chain's programs are built while the map downloads
 
   // world: the city, or (?testworld, or no city in the build) the flat test world
   setOverlay(overlay, 'Будуємо Черкаси…');
@@ -390,7 +392,10 @@ export async function startGame({ container = document.getElementById('app') || 
 
   setOverlay(overlay, 'Компілюємо шейдери…', 0.96);
   ctx.sky.update(0, camera);
-  await warmupShaders(ctx.renderer, scene, camera);
+  unifyMaterials(scene);
+  await warmupShaders(renderer, scene, camera);
+  await warmupDraws({ renderer, scene, camera, target: ctx.post.composer.inputBuffer, onProgress: (f) => setOverlay(overlay, `Компілюємо шейдери… ${Math.round(100 * f)}%`) });
+  ctx.shadows.invalidate(); ctx.step(1 / 60); // the first whole frame, shadow passes and all, still behind the loading screen
   // what it runs on goes out with the load and with the two frame-rate reports, so slow machines can be told by their hardware
   const { gpu, software, screen: scr, view, dpr: dprDev, cores, mem } = ctx.device;
   track('game_ready', { load_ms: Math.round(performance.now()), quality: ctx.quality, quality_by: ctx.qualityBy, gpu, software, screen: scr, view, dpr_dev: dprDev, cores, mem });

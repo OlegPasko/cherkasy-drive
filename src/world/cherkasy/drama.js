@@ -657,7 +657,7 @@ export function buildDrama({ root, map, solids: S, zips: Z, heightAt }) {
   // ---------------------------------------------------------------- meshes
   const gTex = graniteTex(), rTex = redTex(r), sTex = signTex(), pane = paneTex(false), mask = paneTex(true);
   const warm = new THREE.Color('#ffd9a8');
-  const wallMat = floodlit(new THREE.MeshStandardMaterial({ map: speckle(r, '#f3f0ea'), vertexColors: true, roughness: 0.86, emissive: 0xffe2b8, emissiveIntensity: 0 }), wash, 4.2, 'drama-wall');
+  const wallMat = floodlit(new THREE.MeshStandardMaterial({ map: speckle(r, '#f3f0ea'), vertexColors: true, roughness: 0.86, emissive: 0xffe2b8, emissiveIntensity: 0 }), wash, 4.2);
   wallMat.emissiveMap = wallMat.map;
   const signMat = new THREE.MeshStandardMaterial({ map: sTex, transparent: false, alphaTest: 0.45, roughness: 0.4, metalness: 0.5, emissive: 0xffc870, emissiveMap: sTex, emissiveIntensity: 0, side: THREE.DoubleSide });
   const M = {
@@ -675,13 +675,13 @@ export function buildDrama({ root, map, solids: S, zips: Z, heightAt }) {
   const MQ = {
     pave: decal(new THREE.MeshStandardMaterial({ map: paveTex(r), vertexColors: true, roughness: 0.82, polygonOffset: true, polygonOffsetFactor: -4 })),
     apron: decal(new THREE.MeshStandardMaterial({ map: slabRedTex(r), vertexColors: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4 })),
-    grey: floodlit(new THREE.MeshStandardMaterial({ map: qTex, emissiveMap: qTex, vertexColors: true, roughness: 0.85, emissive: 0xffe6c8, emissiveIntensity: 0 }), flood, 9, 'drama-granite'),
+    grey: floodlit(new THREE.MeshStandardMaterial({ map: qTex, emissiveMap: qTex, vertexColors: true, roughness: 0.85, emissive: 0xffe6c8, emissiveIntensity: 0 }), flood, 9),
     plant: new THREE.MeshStandardMaterial({ map: leafTex(r), vertexColors: true, roughness: 0.95 }),
     det: M.det, glow: M.glow, sign: signMat,
   };
   const sq = finish(root, 'drama-square', Q, MQ, { shade: ['grey', 'det'] });
-  const bronzeMat = floodlit(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.55, roughness: 0.55, emissive: 0xc99a62, emissiveIntensity: 0 }), flood, 12, 'drama-bronze');
-  const rockMat = floodlit(new THREE.MeshStandardMaterial({ map: gTex, color: 0xe0dcd4, roughness: 0.92, emissive: 0xffe6c8, emissiveIntensity: 0 }), flood, 8, 'drama-rock');
+  const bronzeMat = floodlit(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.55, roughness: 0.55, emissive: 0xc99a62, emissiveIntensity: 0 }), flood, 12);
+  const rockMat = floodlit(new THREE.MeshStandardMaterial({ map: gTex, color: 0xe0dcd4, roughness: 0.92, emissive: 0xffe6c8, emissiveIntensity: 0 }), flood, 8);
   let mV = 0;
   for (const [name, s, mat] of [['bronze', bronze, bronzeMat], ['rock', rock, rockMat]]) {
     const geo = s.build();

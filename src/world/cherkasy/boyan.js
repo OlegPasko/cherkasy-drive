@@ -256,13 +256,13 @@ export function buildBoyan({ root, map, geo, solids: S, heightAt }) {
   root.add(group);
   const gTex = graniteTex();
   const M = {
-    gran: floodlit(new THREE.MeshStandardMaterial({ map: gTex, emissiveMap: gTex, vertexColors: true, roughness: 0.8, emissive: 0xffe2c0, emissiveIntensity: 0 }), flood, 14, 'boyan'),
+    gran: floodlit(new THREE.MeshStandardMaterial({ map: gTex, emissiveMap: gTex, vertexColors: true, roughness: 0.8, emissive: 0xffe2c0, emissiveIntensity: 0 }), flood, 14),
     iron: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.5, side: THREE.DoubleSide }),
     glow: new THREE.MeshStandardMaterial({ color: 0xf4efe4, roughness: 0.3, emissive: 0xffe0b0, emissiveIntensity: 0.05 }),
     water: new THREE.MeshStandardMaterial({ color: 0x1d4050, roughness: 0.05, metalness: 0.3, envMapIntensity: 1.4 }),
     jet: new THREE.MeshBasicMaterial({ color: 0xdff2ff, transparent: true, opacity: 0.5, depthWrite: false }),
   };
-  const bronzeMat = floodlit(new THREE.MeshStandardMaterial({ color: 0x6e6e6e, vertexColors: true, metalness: 0.5, roughness: 0.62, side: THREE.DoubleSide, emissive: 0xc99a62, emissiveIntensity: 0 }), flood, 16, 'boyan');
+  const bronzeMat = floodlit(new THREE.MeshStandardMaterial({ color: 0x6e6e6e, vertexColors: true, metalness: 0.5, roughness: 0.62, side: THREE.DoubleSide, emissive: 0xc99a62, emissiveIntensity: 0 }), flood, 16);
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x6e6e6e, vertexColors: true, metalness: 0.45, roughness: 0.72 }); // dark statuary bronze (the photos), the rock a shade rougher
   let nV = 0;
   for (const [k, D] of Object.entries(B)) {
