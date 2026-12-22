@@ -137,6 +137,12 @@ export function createGameAudio({ car, camera, world, daylight, silent = false }
         break;
       }
       case 'tree': if (ready('tree', 0.3)) E.play('tree', { pos: d, ref: 12 }); break;
+      case 'fence': { // boards and hedges crack like a tree, sheets and bars clang, masonry thuds
+        if (!ready('fence', 0.12)) break;
+        const wood = d.what === 'board' || d.what === 'leaf' || d.what === 'slate';
+        E.play(wood ? 'tree' : d.w > 1 ? 'hit_wall_heavy' : 'hit_wall', { pos: d, ref: 12, vol: Math.min(1, 0.45 + d.speed * 0.02), jitter: 0.12 });
+        break;
+      }
       case 'birds': if (ready('birds', 2)) E.play('pigeons', { pos: d, ref: 10 }); break;
       case 'mission': onMission(d); break;
       case 'partner': E.play('partner', { bus: 'ui' }); break;

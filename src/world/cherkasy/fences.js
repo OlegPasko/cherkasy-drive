@@ -12,15 +12,18 @@
 //   job.place({ hf, collision, sites, skip, map }) -> fences      once the sites are built: fences on a hand-built
 //     site's lot are dropped (a site's clear(x, z), its footprints, the OSM buildings it replaces + 4 m, the railway
 //     cutting's overlay), the rest is built and lands when the worker answers – normally still during the load
-//   fences = { root, ready: Promise, update(camPos), setQuality('low' | 'medium' | 'high'), stats() }
+//   fences = { root, ready: Promise, update(camPos), setQuality('low' | 'medium' | 'high'), stats(),
+//     hit(q) -> { n, keep, severity }   the car's box ran into one: it breaks (fencebreak.js), arm({ debris, hedges }) }
 // One mesh per 512 m chunk, one material (the atlas of fencework.js, alpha-tested, double-sided, tinted by vertex
 // colour). A chunk beyond `far` is not drawn, beyond `near` it draws only its panels (the first `lite` indices: 2
 // triangles a run), and only within `shadow` it casts, its panels alone (QUALITY below); re-checked after the camera moved 8 m. The
 // river mirror leaves the fences out (city.js: water.reflectSkip).
-// Collision: every fence is a 'wall' solid, 0.18 m thick, one per straight run (about 43 k in all), added in one go.
+// Collision: every fence is a 'wall' solid, 0.18 m thick, one per straight run (about 43 k in all), added in one go; a
+// broken one is cut in place.
 import * as THREE from 'three';
 import { ringPts, bboxOf, inPoly } from './geo.js';
 import { parseFences, samplePoints, buildFenceChunks, makeFenceAtlas, gridHeight } from './fencework.js';
+import { createFenceBreaker } from './fencebreak.js';
 
 // draw distances per graphics level (m, camera to the chunk's box): far = drawn at all, near = with posts, plinths and
 // open gates, shadow = casts
@@ -35,7 +38,9 @@ export function startFences({ url, root, params = new URLSearchParams(globalThis
   // the material exists from the start (with a 1 px map), so the shader warm-up before the first frame compiles it
   const tex = new THREE.DataTexture(new Uint8Array([200, 200, 200, 255]), 1, 1);
   Object.assign(tex, { colorSpace: THREE.SRGBColorSpace, wrapS: THREE.RepeatWrapping, wrapT: THREE.ClampToEdgeWrapping, magFilter: THREE.LinearFilter, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 4, needsUpdate: true });
-  const material = new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.82, metalness: 0 });
+  const breaker = createFenceBreaker({ collision: null });
+  const material = breaker.patch(new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.82, metalness: 0 }), 'fences');
+  const depthMat = breaker.patch(new THREE.MeshDepthMaterial(), 'fences-depth'); // the shadow pass (it takes the map and the alpha test over by itself)
   let warm = null;
   { // (a point-sized triangle under the map keeps the material in the scene until the chunks arrive)
     const g = new THREE.BufferGeometry();
@@ -43,7 +48,7 @@ export function startFences({ url, root, params = new URLSearchParams(globalThis
     g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array([0, 127, 0, 0, 127, 0, 0, 127, 0]), 3, true));
     g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
     g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(9).fill(255), 3, true));
-    group.add(warm = Object.assign(new THREE.Mesh(g, material), { name: 'fences-warmup', frustumCulled: false, castShadow: true, receiveShadow: true }));
+    group.add(warm = Object.assign(new THREE.Mesh(g, material), { name: 'fences-warmup', customDepthMaterial: depthMat, frustumCulled: false, castShadow: true, receiveShadow: true }));
   }
   const stats = { state: 'loading', pieces: 0, dead: 0, chunks: 0, verts: 0, tris: 0, liteTris: 0, solids: 0, km: 0, ms: {} };
   const chunks = [];
@@ -81,7 +86,7 @@ export function startFences({ url, root, params = new URLSearchParams(globalThis
       g.setIndex(new THREE.BufferAttribute(c.index, 1));
       g.boundingBox = new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5]));
       g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
-      const mesh = Object.assign(new THREE.Mesh(g, material), { name: 'fence-chunk', receiveShadow: true, castShadow: false, matrixAutoUpdate: false, visible: false });
+      const mesh = Object.assign(new THREE.Mesh(g, material), { name: 'fence-chunk', customDepthMaterial: depthMat, receiveShadow: true, castShadow: false, matrixAutoUpdate: false, visible: false });
       group.add(mesh);
       const ch = { mesh, g, b, lite: c.lite, full: c.index.length, mode: -1 };
       // the shadow passes draw the panels only: a casting chunk goes into both cascades whole, and a post or a plinth
@@ -91,13 +96,14 @@ export function startFences({ url, root, params = new URLSearchParams(globalThis
       chunks.push(ch);
     }
     group.remove(warm);
-    const S = res.solids;
+    const S = res.solids, ids = new Int32Array(S.length / 6);
     for (let i = 0; i < S.length; i += 6) {
       const x0 = S[i], z0 = S[i + 1], x1 = S[i + 2], z1 = S[i + 3], y0 = S[i + 4], y1 = S[i + 5];
-      if (Math.abs(x1 - x0) < 0.03) collision.box(x0 - THICK, y0, Math.min(z0, z1), x0 + THICK, y1, Math.max(z0, z1), 'wall');
-      else if (Math.abs(z1 - z0) < 0.03) collision.box(Math.min(x0, x1), y0, z0 - THICK, Math.max(x0, x1), y1, z0 + THICK, 'wall');
-      else collision.obox((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, THICK, Math.atan2(z1 - z0, x1 - x0), y0, y1, 'wall');
+      ids[i / 6] = Math.abs(x1 - x0) < 0.03 ? collision.box(x0 - THICK, y0, Math.min(z0, z1), x0 + THICK, y1, Math.max(z0, z1), 'wall')
+        : Math.abs(z1 - z0) < 0.03 ? collision.box(Math.min(x0, x1), y0, z0 - THICK, Math.max(x0, x1), y1, z0 + THICK, 'wall')
+        : collision.obox((x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, THICK, Math.atan2(z1 - z0, x1 - x0), y0, y1, 'wall');
     }
+    breaker.load(res, ids);
     Object.assign(stats, { state: 'ready', pieces: res.stats.pieces, dead: res.stats.dead, chunks: chunks.length, verts: res.stats.verts, tris: res.stats.tris, liteTris: res.stats.liteTris, solids: res.stats.solids, km: res.stats.km });
     stats.ms.build = res.stats.ms; stats.ms.absorb = Math.round(performance.now() - t); stats.ms.total = Math.round(performance.now() - t0);
     dirty = true;
@@ -176,10 +182,10 @@ export function startFences({ url, root, params = new URLSearchParams(globalThis
   }
 
   const api = {
-    root: group, ready: null,
+    root: group, ready: null, hit: breaker.hit, arm: breaker.arm,
     update(cam) {
       if (!chunks.length || !cam || (!dirty && cam.distanceToSquared(last) < STEP * STEP)) return;
-      dirty = false; last.copy(cam);
+      dirty = false; last.copy(cam); breaker.near(cam.x, cam.z);
       for (const c of chunks) {
         const b = c.b, dx = Math.max(b[0] - cam.x, 0, cam.x - b[3]), dy = Math.max(b[1] - cam.y, 0, cam.y - b[4]), dz = Math.max(b[2] - cam.z, 0, cam.z - b[5]);
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -190,10 +196,11 @@ export function startFences({ url, root, params = new URLSearchParams(globalThis
       }
     },
     setQuality(q) { D = QUALITY[q] || QUALITY.high; dirty = true; },
-    stats: () => ({ ...stats, drawn: chunks.filter((c) => c.mode > 0).length, near: chunks.filter((c) => c.mode === 2).length, casting: chunks.filter((c) => c.mesh.castShadow).length }),
+    stats: () => ({ ...stats, broken: breaker.stats(), drawn: chunks.filter((c) => c.mode > 0).length, near: chunks.filter((c) => c.mode === 2).length, casting: chunks.filter((c) => c.mesh.castShadow).length }),
   };
 
   function place({ hf, collision, sites = [], skip = null, map }) {
+    breaker.arm({ collision });
     api.ready = loaded.then((first) => {
       setAtlas(first.atlas);
       stats.ms.load = first.loadMs ?? 0;

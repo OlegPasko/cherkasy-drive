@@ -14,9 +14,9 @@
 //   surfaceAt(x, z, yHint?) -> { y, id, kind, surface ('asphalt' | 'water' | 'ground' | 'solid') }
 //   collideDynamic(pos, r, h) -> null | { push, normal, depth, grounded, groundY, vel }   traffic cars + wrecks, then the
 //     moving sites' collide(pos, r, h) (yacht.js)
-//   ram(q) -> { dv, push, hits, knocked, severity, trees?, people }
+//   ram(q) -> { dv, push, hits, knocked, severity, trees?, fences?, people }
 //     q: the player's box { x, y (bottom), z, fx, fz, hl, hw, h, v: Vector3, mass }; rams traffic / wrecks, snaps trees
-//     (treebreak.js) and runs people over (people.hitBox) when |v| > 3 m/s
+//     (treebreak.js), breaks fences (fencebreak.js) and runs people over (people.hitBox) when |v| > 3 m/s
 //   spawn, spawnYaw (on foot: the kerb across from the "pixel" tower on vul. Serzhanta Zhuzhomy), carSpawn, carSpawnYaw
 //     (the right-hand lane next to it), viewpoints { street: { pos, target, subject } }
 //   streetsAt(x, z) -> { type: 'street' | 'sidewalk' };  getZipPoints(center, radius, kinds?) -> [{x,y,z,nx,ny,nz,kind}]
@@ -398,6 +398,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   }
   if (globalThis.window && people) window.__cherkasyPeds = people;
   const treeBreak = createTreeBreaker({ scene: root, trees, collision, trunks, debris });
+  fences?.arm({ debris, hedges: trees.hedge }); // the fences break the same way (fencebreak.js)
   collision.finalize();
   const geoDebug = createCollisionDebug(root, collision);
   geoDebug.enabled = params.has('coll');
@@ -432,6 +433,8 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       const r = traffic?.sim?.ram ? traffic.sim.ram(q) : ramZero();
       const tb = treeBreak.hit(q);
       if (tb.n) { r.dv.x -= q.v.x * (1 - tb.keep); r.dv.z -= q.v.z * (1 - tb.keep); r.trees = tb.n; r.severity = Math.max(r.severity, 0.35); }
+      const fb = fences?.hit(q);
+      if (fb?.n) { r.dv.x -= q.v.x * (1 - fb.keep); r.dv.z -= q.v.z * (1 - fb.keep); r.fences = fb.n; r.severity = Math.max(r.severity, fb.severity); }
       // a car standing next to someone never runs them over
       r.people = people?.hitBox && Math.hypot(q.v.x, q.v.y, q.v.z) > 3
         ? people.hitBox({ x: q.x, z: q.z, fx: q.fx, fz: q.fz, hl: q.hl, hw: q.hw, y0: q.y, y1: q.y + q.h, vx: q.v.x, vy: q.v.y, vz: q.v.z }) : 0;

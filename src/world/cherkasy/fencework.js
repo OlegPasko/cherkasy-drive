@@ -3,18 +3,22 @@
 //
 //   parseFences(json) -> F { n, kind, seed, h, flags, start, count (per piece), pts: Float32Array [x, z, ...], kinds: [names] }
 //   samplePoints(F) -> Float32Array [x, z] x 3 per piece (first point, middle, last): what fences.js tests the sites with
-//   buildFenceChunks(F, heightAt, dead?, { size = 512 }) -> { chunks, solids, stats }
+//   buildFenceChunks(F, heightAt, dead?, { size = 512 }) -> { chunks, solids, spans, stats }
 //     dead: Uint8Array per piece, 1 = not built (a hand-built site's lot)
 //     chunks: [{ box: [x0, y0, z0, x1, y1, z1], position, normal (Int8, normalised), uv, color (Uint8, linear,
 //       normalised), index (Uint32), lite }] – index holds the panels first (`lite` indices: what a far chunk draws),
 //       then the near detail (brick posts, plinths, gate posts, open gate leaves)
 //     solids: Float32Array [x0, z0, x1, z1, y0, y1] per straight run of fence (collinear pieces merged, <= 48 m,
 //       within 0.25 m of the fence line and 1.2 m of ground rise)
+//     spans: what each run is made of, for fencebreak.js: { start: Uint32Array (run i owns start[i] .. start[i + 1]),
+//       end: Float32Array (metres from the run's start), look: Uint32Array (r | g << 8 | b << 16, linear bytes, | the
+//       kind's place in BREAK_KINDS << 24 | 1 << 31 with brick posts), module: Float32Array (m: it breaks by whole boards,
+//       sheets, panels, sections between posts, gates), phase: Float32Array (where in a module the span starts) }
 //   makeFenceAtlas() -> { data: Uint8Array RGBA (sRGB), width, height, mips: [{ data, width, height }] }  16 rows of
 //     256 px, one per fence face, light grey detail that the vertex colour tints; u repeats every 4 m, a row is never
 //     left in v; mips: the levels below, each row's see-through share kept for the alpha test (atlasMips)
 //   gridHeight({ meta, grid }) -> heightAt(x, z)   the ground's 16 m lattice, bilinear (ground.js heightFieldFrom)
-// As a worker: { url } -> { samples, n, atlas }; then { hf, dead } -> { chunks, solids, stats } and it closes.
+// As a worker: { url } -> { samples, n, atlas }; then { hf, dead } -> { chunks, solids, spans, stats } and it closes.
 // Fence faces are single quads drawn double-sided, 0.3 m into the ground so a slope shows no gap; a fence follows the
 // terrain, split where the ground bends. Styles, colours and post spacing come from the piece's kind and seed (TINT).
 
@@ -51,6 +55,17 @@ const TINT = {
   gateopen: { row: ROW.gate, tints: SHEETS, open: true },
 };
 const STEEL = lin('#3a3c3f');
+// how a kind breaks (fencebreak.js). w: its weight (0 falls at a push, 1 needs a run-up, 2 masonry and concrete), m: the
+// module it breaks by in metres, fitted to the atlas (0: the whole leaf of a gate), fly: the pieces it throws, edge: what
+// the hole's edge looks like (none: clean, 1 boards snapped at uneven heights, 2 broken courses)
+export const BREAK = {
+  mesh: { w: 0, m: 2, fly: 'bars' }, picket: { w: 0, m: 0.1, fly: 'board', edge: 1 }, hedge: { w: 0, m: 0.25, fly: 'leaf', edge: 2 },
+  plank: { w: 1, m: 0.1, fly: 'board', edge: 1 }, slate: { w: 1, m: 1, fly: 'slate' }, sheet: { w: 1, m: 1, fly: 'sheet' }, sheetbrick: { w: 1, m: 1, fly: 'sheet' },
+  bars: { w: 1, m: 2, fly: 'bars' }, forged: { w: 1, m: 1, fly: 'bars' }, gate: { w: 1, m: 0, fly: 'sheet' }, wicket: { w: 1, m: 0, fly: 'sheet' },
+  oldgate: { w: 1, m: 0, fly: 'sheet' }, oldwicket: { w: 1, m: 0, fly: 'sheet' }, brick: { w: 2, m: 0.25, fly: 'brick', edge: 2 }, euro: { w: 2, m: 2, fly: 'slab' }, slab: { w: 2, m: 2, fly: 'slab' },
+};
+export const BREAK_KINDS = Object.keys(BREAK);
+export const ATLAS = { rows: ROWS, pad: PAD / RH, band: BAND / RH }; // where a row's face lies in v
 
 // ---------------------------------------------------------------------------------------------- data
 export function parseFences(json) {
@@ -127,7 +142,7 @@ class Chunk {
 const jit = (c, k) => [Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k)];
 
 export function buildFenceChunks(F, heightAt, dead = null, { size = 512 } = {}) {
-  const t0 = Date.now(), chunks = new Map(), solids = [];
+  const t0 = Date.now(), chunks = new Map(), solids = [], spanStart = [0], spanEnd = [], spanLook = [], spanMod = [], spanPhase = [];
   const stats = { pieces: 0, dead: 0, verts: 0, liteTris: 0, tris: 0, posts: 0, solids: 0, km: 0, ms: 0 };
   const chunkAt = (x, z) => { const k = Math.floor(x / size) + ',' + Math.floor(z / size); return chunks.get(k) ?? chunks.set(k, new Chunk()).get(k); };
   // a square post (brick pier or steel tube): four sides sharing corner normals, a flat cap a little wider
@@ -163,12 +178,19 @@ export function buildFenceChunks(F, heightAt, dead = null, { size = 512 } = {}) 
   // (every joint is checked against the chord to its far end) and within RISE of ground, so its flat-topped box keeps
   // near the fence's top on a slope; a long segment up a slope is halved until it does
   let run = null;
-  const flush = () => { if (run) { solids.push(run.x0, run.z0, run.x1, run.z1, run.g0 - 0.5, run.g1 + run.h); run = null; } };
-  const solid = (ax, az, bx, bz, h, deep = 0) => {
+  const flush = () => {
+    if (!run) return;
+    solids.push(run.x0, run.z0, run.x1, run.z1, run.g0 - 0.5, run.g1 + run.h);
+    const cl = Math.hypot(run.x1 - run.x0, run.z1 - run.z0) || 1, cx = (run.x1 - run.x0) / cl, cz = (run.z1 - run.z0) / cl;
+    for (const q of run.spans) { spanEnd.push((q.x - run.x0) * cx + (q.z - run.z0) * cz); spanLook.push(q.of.look); spanMod.push(q.of.m); spanPhase.push(q.s); }
+    spanStart.push(spanEnd.length); run = null;
+  };
+  // of: { look, m } of the piece (one object per piece, per segment between brick posts); s: metres along it at (ax, az)
+  const solid = (ax, az, bx, bz, h, of, s, deep = 0) => {
     const L = Math.hypot(bx - ax, bz - az); if (L < 0.05) return;
     const mx = (ax + bx) / 2, mz = (az + bz) / 2, ga = heightAt(ax, az), gb = heightAt(bx, bz), gm = heightAt(mx, mz);
     const g0 = Math.min(ga, gb, gm), g1 = Math.max(ga, gb, gm);
-    if (g1 - g0 > RISE && L > 2 && deep < 6) { solid(ax, az, mx, mz, h, deep + 1); solid(mx, mz, bx, bz, h, deep + 1); return; }
+    if (g1 - g0 > RISE && L > 2 && deep < 6) { solid(ax, az, mx, mz, h, of, s, deep + 1); solid(mx, mz, bx, bz, h, of, s + L / 2, deep + 1); return; }
     const ux = (bx - ax) / L, uz = (bz - az) / L;
     if (run && Math.hypot(ax - run.x1, az - run.z1) < 0.6 && ux * run.ux + uz * run.uz > 0.9 && run.L + L <= 48 && Math.max(run.g1, g1) - Math.min(run.g0, g0) <= RISE) {
       const cl = Math.hypot(bx - run.x0, bz - run.z0) || 1, cx = (bx - run.x0) / cl, cz = (bz - run.z0) / cl;
@@ -178,11 +200,12 @@ export function buildFenceChunks(F, heightAt, dead = null, { size = 512 } = {}) 
       if (ok) {
         run.mid.push(run.x1, run.z1, ax, az);
         run.x1 = bx; run.z1 = bz; run.L += L; run.ux = cx; run.uz = cz; run.g0 = Math.min(run.g0, g0); run.g1 = Math.max(run.g1, g1); run.h = Math.max(run.h, h);
+        const last = run.spans[run.spans.length - 1]; if (last.of === of) { last.x = bx; last.z = bz; } else run.spans.push({ x: bx, z: bz, of, s });
         return;
       }
     }
     flush();
-    run = { x0: ax, z0: az, x1: bx, z1: bz, ux, uz, L, g0, g1, h, mid: [] };
+    run = { x0: ax, z0: az, x1: bx, z1: bz, ux, uz, L, g0, g1, h, mid: [], spans: [{ x: bx, z: bz, of, s }] };
   };
 
   for (let p = 0; p < F.n; p++) {
@@ -193,6 +216,8 @@ export function buildFenceChunks(F, heightAt, dead = null, { size = 512 } = {}) 
     const X = (i) => F.pts[2 * (a + i)], Z = (i) => F.pts[2 * (a + i) + 1];
     const C = chunkAt(X(0), Z(0));
     const col = jit(T.tints[seed % T.tints.length], 0.9 + ((seed >> 3) % 8) * 0.025);
+    const posts = front && T.posts, look = (Math.round(col[0]) | Math.round(col[1]) << 8 | Math.round(col[2]) << 16 | (Math.max(0, BREAK_KINDS.indexOf(name)) | (posts ? 128 : 0)) << 24) >>> 0;
+    const whole = { look, m: BREAK[name]?.m || Math.max(0.1, pieceLen(F, p)) };
     stats.pieces++;
     if (T.open) { // a driveway's gate: two posts, the leaves swung into the lot (on the left); flag 4: the posts only
       const ax = X(0), az = Z(0), bx = X(1), bz = Z(1), L = Math.hypot(bx - ax, bz - az) || 1, ux = (bx - ax) / L, uz = (bz - az) / L;
@@ -209,7 +234,8 @@ export function buildFenceChunks(F, heightAt, dead = null, { size = 512 } = {}) 
       // a gate's leaves span the piece once; a fence's face repeats every 4 m
       const ua = T.leaf ? (s / Math.max(0.1, pieceLen(F, p))) * T.leaf : s / 4, ub = T.leaf ? ((s + L) / Math.max(0.1, pieceLen(F, p))) * T.leaf : (s + L) / 4;
       face(C, C.lite, ax, az, bx, bz, h, ua, ub, vOf(T.row, 0), vOf(T.row, 1), col);
-      solid(ax, az, bx, bz, h);
+      // between brick posts it breaks by sections (the posts below stand at the same spacing)
+      solid(ax, az, bx, bz, h, posts ? { look, m: L / Math.max(1, Math.round(L / 2.9)) } : whole, posts ? 0 : s);
       stats.km += L / 1000;
       if (front && (T.posts || T.plinth)) {
         const bc = T.own ? col : jit(BRICKS[(seed >> 2) % BRICKS.length], 0.95 + (seed & 3) * 0.03);
@@ -229,7 +255,7 @@ export function buildFenceChunks(F, heightAt, dead = null, { size = 512 } = {}) 
   const out = [];
   for (const C of chunks.values()) { if (!C.nv) continue; const c = C.pack(); out.push(c); stats.verts += C.nv; stats.liteTris += c.lite / 3; stats.tris += c.index.length / 3; }
   stats.solids = solids.length / 6; stats.km = Math.round(stats.km * 10) / 10; stats.ms = Date.now() - t0;
-  return { chunks: out, solids: Float32Array.from(solids), stats };
+  return { chunks: out, solids: Float32Array.from(solids), spans: { start: Uint32Array.from(spanStart), end: Float32Array.from(spanEnd), look: Uint32Array.from(spanLook), module: Float32Array.from(spanMod), phase: Float32Array.from(spanPhase) }, stats };
 }
 function pieceLen(F, p) {
   let L = 0;
@@ -354,7 +380,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlob
           [samples.buffer, atlas.data.buffer, ...atlas.mips.map((m) => m.data.buffer), lines.kind.buffer, lines.start.buffer, lines.count.buffer, lines.pts.buffer]);
       } else if (e.data.hf) {
         const res = buildFenceChunks(F, gridHeight(e.data.hf), e.data.dead);
-        const transfer = [res.solids.buffer];
+        const transfer = [res.solids.buffer, ...Object.values(res.spans).map((a) => a.buffer)];
         for (const c of res.chunks) transfer.push(c.position.buffer, c.normal.buffer, c.uv.buffer, c.color.buffer, c.index.buffer);
         self.postMessage(res, transfer);
         self.close();

@@ -690,10 +690,11 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
   // ---- streaming
   const DEF = { near: 120, far: 560, wires: 220, pools: 320, glow: 3500 }, detail = { ...DEF };
   let ci = NaN, cj = NaN, dirty = true, refreshes = 0;
+  const standing = () => solids.count - (solids.cuts ?? 0), grown = () => !!solids && standing() !== solidCount; // (the ends of a broken fence are nothing new)
   function refresh() {
     // the sites first: every cell that may be drawn, hold a wire's far pole or be parked on gets their say
     const rk = Math.ceil(Math.max(CHECK_R, detail.far + 100) / CELL);
-    if (solids && solids.count !== solidCount) { solidCount = solids.count; solids.topAt(0, 0); checked.clear(); rechecks++; } // new solids (the fences landed): the grid is rebuilt by that query, every cell is asked again
+    if (grown()) { solidCount = standing(); solids.topAt(0, 0); checked.clear(); rechecks++; } // new solids (the fences landed): the grid is rebuilt by that query, every cell is asked again
     for (let j = -rk; j <= rk; j++) for (let i = -rk; i <= rk; i++) { const key = ckey(ci + i, cj + j); if (!checked.has(key) && Math.hypot(i, j) <= rk) check(key); }
     const lists = [[], [], [], []], rc = Math.ceil(Math.max(detail.far, detail.wires, detail.pools) / CELL) + 1;
     for (let j = -rc; j <= rc; j++) for (let i = -rc; i <= rc; i++) {
@@ -713,7 +714,7 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
   function update(dt, camera) {
     const p = camera?.position; if (!p) return;
     const i = Math.floor(p.x / CELL), j = Math.floor(p.z / CELL);
-    if (dirty || i !== ci || j !== cj || (solids && solids.count !== solidCount)) { ci = i; cj = j; dirty = false; refresh(); }
+    if (dirty || i !== ci || j !== cj || grown()) { ci = i; cj = j; dirty = false; refresh(); }
     const n = nightFactor(), on = n > 0.004;
     poolU.uNight.value = 0.19 * n; glowU.uNight.value = 1.5 * n;
     glow.visible = on && detail.glow > 0; poolBuf.obj.visible = on && detail.pools > 0 && poolBuf.verts > 0;
@@ -727,7 +728,7 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
       wireU.uReach.value = Math.max(1, detail.wires); poolU.uReach.value = Math.max(1, detail.pools); glowU.uReach.value = Math.max(1, detail.glow);
       dirty = true;
     },
-    checkAll() { if (solids && solids.count !== solidCount) { solidCount = solids.count; solids.topAt(0, 0); checked.clear(); } for (const key of cellProps.keys()) if (!checked.has(key)) check(key); for (const m of [cache[0], cache[1], poolCache, wireCache]) m.clear(); dirty = true; },
+    checkAll() { if (grown()) { solidCount = standing(); solids.topAt(0, 0); checked.clear(); } for (const key of cellProps.keys()) if (!checked.has(key)) check(key); for (const m of [cache[0], cache[1], poolCache, wireCache]) m.clear(); dirty = true; },
     spans: () => { const out = []; for (let i = 0; i < N; i++) if (P.kind[i] === 1 && alive[i] && P.w1[i] >= 0) for (const k of [0, 3]) { const a = (P.w1[i] + k) * 7; if (WR[a + 6] >= 0) out.push(Array.from(WR.subarray(a, a + 7))); } return out; },
     doorHits: (D) => { let n = 0; if (D?.n) for (let i = 0; i < N; i++) if (alive[i] && inDoor(D, PX[i], PZ[i], PR[i], P.hx[i], P.hz[i])) n++; return n; },
     props: (kind = null) => { const out = []; for (let i = 0; i < N; i++) if (!kind || KIND[P.kind[i]] === kind) out.push({ x: PX[i], y: PY[i], z: PZ[i], ry: PR[i], kind: KIND[P.kind[i]], alive: !!alive[i], solid: P.solid[i], hx: P.hx[i], hz: P.hz[i] }); return out; },
