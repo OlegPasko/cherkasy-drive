@@ -6,16 +6,20 @@
 // then run along the axes (cheap exact box collision, axis-aligned walls like the Manhattan build).
 //
 // Output (all coordinates rounded to 0.1 m, rings flattened [x0,z0,x1,z1,...], outer rings counter-clockwise in x/z):
-//   frame, region, buildings[{id,p,holes?,k,lv,h,mh,rs,rc,bc,f,name,row?,parts?}], roads[{p,w,k,n,br,ow}], asphalt[rings],
+//   frame, region, buildings[{id,p,holes?,k,lv,h,mh,rs,rc,bc,f,name,row?,arch?,parts?}], roads[{p,w,k,n,br,ow}], asphalt[rings],
 //   walks[rings], paving[rings], land[rings], cover[{k,rings}], rails[{p}], trees[[x,z]], pois[...],
 //   parking[{id,p,s?,cap?}] (open-air car parks: s 1 = street_side bays, cap = OSM capacity)
+// The roads are fitted between the buildings first (fit_roads.mjs): lines moved off walls, tight streets narrower,
+// corners cut back, archways (a building's arch: [x0,z0,x1,z1,width, ...], each passage's axis from outside to outside).
 // Run: node tools/cherkasy/build_map.mjs
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
-import ClipperLib from 'clipper-lib';
+import ClipperLib from './clipperfast.mjs';
 import { PNG } from 'pngjs';
 import { existsSync } from 'node:fs';
 import { signedArea2, ringArea, vertexMean, asCCW, asCW, simplify, boundsOf, pointInRing, distToSegment, minAreaRect, edgesOf, GridIndex,
   gauss, erode, dilate, scanFill, pushPullFill, chamfer } from './geom2d.mjs';
+import { fitRoads } from './fit_roads.mjs';
+import { PLACES } from '../../src/world/cherkasy/places.js';
 
 const RAW = (n) => JSON.parse(readFileSync(new URL(`./raw/${n}.json`, import.meta.url))).elements;
 export const FRAME = { lat0: 49.4445, lon0: 32.0600, rot: 49.4 };
@@ -110,23 +114,37 @@ const polysToRings = (polys) => polys.map(p => [flat(p.outer), ...p.holes.map(fl
 // cut polygons into square tiles (T m inside the height grid, 4 km out in the far fields): the runtime triangulates each
 // piece, and earcut's hole bridges then stay tile-sized (a continent-sized land polygon with thousands of road holes
 // otherwise yields km-long sliver triangles that the terrain draping has to cut into thousands of cells)
+// what of a ring matters inside a rectangle: every edge that comes near it stays exactly as it is, a run of points all
+// beyond one of its sides shrinks to the run's ends (the straight line between them stays beyond it too). null: nothing
+// does. So a tile clips its own few edges, not the city-sized ring, and gets the same points as its neighbours
+function nearPart(P, x0, z0, x1, z1) {
+  const out = []; let run = 0, n = 0, prev = 0; // run: the sides all n points of the current run are beyond
+  for (const p of P) {
+    const c = (p[0] < x0 - 1 ? 1 : p[0] > x1 + 1 ? 2 : 0) | (p[1] < z0 - 1 ? 4 : p[1] > z1 + 1 ? 8 : 0);
+    if (run & c) { run &= c; if (n > 1) out[out.length - 1] = p; else { out.push(p); n = 2; } }
+    else { run = prev & c; n = run ? 2 : 1; if (!run) run = c; out.push(p); }
+    prev = c;
+  }
+  return n === out.length && run ? null : out.length >= 3 ? out : null;
+}
 function tileSplit(polys, T, inner) {
   const out = [];
   for (const p of polys) {
     const bb = bboxOf(p.outer);
-    const S = (x0, z0, x1, z1) => {
+    const S = (x0, z0, x1, z1, from) => {
+      const rings = from.map((R) => nearPart(R, x0, z0, x1, z1)).filter(Boolean); if (!rings.length) return;
       const inIn = x1 > inner.x0 && x0 < inner.x1 && z1 > inner.z0 && z0 < inner.z1, t = inIn ? T : 4000;
       if (x1 - x0 <= t && z1 - z0 <= t) {
-        const r = clip([p.outer, ...p.holes], [rectRing({ x0, z0, x1, z1 })], ClipperLib.ClipType.ctIntersection, ClipperLib.PolyFillType.pftEvenOdd);
+        const r = clip(rings, [rectRing({ x0, z0, x1, z1 })], ClipperLib.ClipType.ctIntersection, ClipperLib.PolyFillType.pftEvenOdd);
         out.push(...r); return;
       }
       // quadtree descent until the tile size of the area is reached (skips empty space cheaply)
       const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
-      for (const [a, b, c, d] of [[x0, z0, mx, mz], [mx, z0, x1, mz], [x0, mz, mx, z1], [mx, mz, x1, z1]]) if (c > bb.x0 && a < bb.x1 && d > bb.z0 && b < bb.z1) S(a, b, c, d);
+      for (const [a, b, c, d] of [[x0, z0, mx, mz], [mx, z0, x1, mz], [x0, mz, mx, z1], [mx, mz, x1, z1]]) if (c > bb.x0 && a < bb.x1 && d > bb.z0 && b < bb.z1) S(a, b, c, d, rings);
     };
     // snap the root square to the tile lattice so pieces of different layers share tile borders
     const G0 = 4096 * 32, rx0 = -G0 / 2, rz0 = -G0 / 2;
-    S(rx0, rz0, rx0 + G0, rz0 + G0);
+    S(rx0, rz0, rx0 + G0, rz0 + G0, [p.outer, ...p.holes]);
   }
   return out;
 }
@@ -205,7 +223,8 @@ const roads = [];
 for (const e of roadEls) {
   const t = e.tags || {}; if (!t.highway || !e.geometry || t.area === 'yes') continue;
   const def = ROAD[t.highway]; if (!def) continue;
-  if (t.tunnel && t.tunnel !== 'no') continue;
+  const passage = def[1] === 'm' && (t.tunnel === 'building_passage' || (t.tunnel === 'yes' && t.highway === 'service')); // under a building: it gets an archway below
+  if (t.tunnel && t.tunnel !== 'no' && !passage) continue;
   if (t.access === 'private' && t.highway === 'service') continue;
   let P = e.geometry.map(g => proj(g.lat, g.lon));
   if (!P.some(([x, z]) => inRect(REGION, x, z, 400))) continue;
@@ -220,80 +239,10 @@ for (const e of roadEls) {
   if (kind === 'p' && t.surface && UNPAVED.test(t.surface)) kind = 'd';
   if (t.highway === 'footway' && t.footway === 'crossing') kind = 'x'; // zebra crossing: drawn by the markings, not as paving
   roads.push({ id: e.id, P, w, cls: t.highway, kind, name: t.name ?? t['name:uk'] ?? '', br: t.bridge && t.bridge !== 'no' ? 1 : 0, ow: t.oneway === 'yes' ? 1 : 0, lanes: lanes || 0, sw: t.sidewalk ?? '',
-    tw: t.trolley_wire === 'yes' ? 1 : 0, nodes: e.nodes, raw: e.geometry.map(g => proj(g.lat, g.lon)) });
-}
-const motor = roads.filter(r => r.kind === 'm');
-const MAIN = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'motorway', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
-console.log('roads', roads.length, 'motor', motor.length);
-// junctions: nodes shared by two or more motor roads (lane markings stop short of them)
-const junctions = [];
-{
-  const J = new Map();
-  for (const r of motor) r.nodes.forEach((id, i) => { let j = J.get(id); if (!j) J.set(id, j = { n: 0, hw: 0, x: r.raw[i][0], z: r.raw[i][1], ends: 0 }); j.n++; j.hw = Math.max(j.hw, r.w / 2); if (i === 0 || i === r.nodes.length - 1) j.ends++; });
-  for (const j of J.values()) if (j.n >= 2 && inRect(REGION, j.x, j.z, 100)) junctions.push([r1(j.x), r1(j.z), r1(j.hw)]);
-}
-console.log('junctions', junctions.length);
-const clipRegion = (polys, m = 150) => clip(polys.flatMap(p => [p.outer, ...p.holes]), [rectRing({ x0: REGION.x0 - m, x1: REGION.x1 + m, z0: REGION.z0 - m, z1: REGION.z1 + m })], ClipperLib.ClipType.ctIntersection, ClipperLib.PolyFillType.pftEvenOdd);
-// area:highway / pedestrian squares / parking lots
-const pavedAreas = [], parkingAreas = [];
-for (const e of [...roadEls, ...poiEls]) {
-  const t = e.tags || {}; if (e.type !== 'way' || !e.geometry || e.geometry.length < 4) continue;
-  const g = e.geometry; if (g[0].lat !== g.at(-1).lat || g[0].lon !== g.at(-1).lon) continue;
-  if ((t.highway === 'pedestrian' && t.area === 'yes') || (t['area:highway'] && /pedestrian|footway/.test(t['area:highway'])) || t.place === 'square') pavedAreas.push(ringOf(g));
-  if (t.amenity === 'parking' && t.parking !== 'underground' && t.parking !== 'multi-storey') parkingAreas.push(ringOf(g));
-}
-// the open-air car parks as lots of their own (the asphalt above swallows them): the game lays bays and parked cars on
-// them (world/cherkasy/carparks.js). Not the ones under or inside a building, on a roof, in garage rows or on the
-// carriageway (parking=lane); street_side bays are kept, flagged, as the game packs them along the street
-const PARK_SKIP = new Set(['underground', 'multi-storey', 'rooftop', 'garage_boxes', 'garages', 'carports', 'lane']);
-const parkingLots = [], parkSeen = new Set();
-for (const e of [...roadEls, ...poiEls]) {
-  const t = e.tags || {}; if (e.type !== 'way' || t.amenity !== 'parking' || !e.geometry || e.geometry.length < 4 || parkSeen.has(e.id)) continue;
-  parkSeen.add(e.id); // a way can come in both extracts
-  const g = e.geometry; if (g[0].lat !== g.at(-1).lat || g[0].lon !== g.at(-1).lon) continue;
-  if (PARK_SKIP.has(t.parking) || (+t.layer || 0) !== 0 || t.location === 'underground' || t.location === 'rooftop') continue;
-  const P = ccw(ringOf(g)), [cx, cz] = centroid(P);
-  if (!inRect(REGION, cx, cz, 50) || areaOf(P) < 25) continue;
-  const cap = parseInt(t.capacity, 10);
-  parkingLots.push({ id: e.id, p: flat(P), s: t.parking === 'street_side' ? 1 : undefined, cap: cap > 0 ? cap : undefined });
-}
-parkingLots.sort((a, b) => a.id - b.id);
-console.log('parking lots', parkingLots.length);
-const asphaltBase = buffer(motor.map(r => ({ P: r.P, hw: r.w / 2 })), 0);
-const asphalt = clipRegion(union([...asphaltBase.flatMap(p => [p.outer, ...p.holes]), ...parkingAreas.map(ccw)]));
-// sidewalks: a paved band along every main / residential street (Cherkasy: curb, 3-4.5 m of paving), minus the asphalt
-const walkLines = motor.filter(r => MAIN.has(r.cls) || r.cls === 'residential' || r.cls === 'living_street' || r.cls === 'unclassified')
-  .map(r => ({ P: r.P, hw: r.w / 2 + (MAIN.has(r.cls) ? 4.5 : 2.6) }));
-const footLines = roads.filter(r => r.kind === 'p').map(r => ({ P: r.P, hw: r.w / 2 }));
-const walkAll = union([...buffer(walkLines, 0), ...buffer(footLines, 0)].flatMap(p => [p.outer, ...p.holes]).concat(pavedAreas.map(ccw)));
-const walks = clipRegion(clip(walkAll.flatMap(p => [p.outer, ...p.holes]), asphalt.flatMap(p => [p.outer, ...p.holes]), ClipperLib.ClipType.ctDifference));
-const dirt = clipRegion(clip(buffer(roads.filter(r => r.kind === 'd').map(r => ({ P: r.P, hw: r.w / 2 })), 0).flatMap(p => [p.outer, ...p.holes]),
-  [...asphalt, ...walks].flatMap(p => [p.outer, ...p.holes]), ClipperLib.ClipType.ctDifference));
-const simp = (polys, tol) => polys.map(p => ({ outer: dp(p.outer, tol, true), holes: p.holes.map(h => dp(h, tol, true)).filter(h => h.length >= 3) })).filter(p => p.outer.length >= 3);
-console.log('asphalt polys', asphalt.length, 'walk polys', walks.length, 'dirt', dirt.length);
-
-// ------------------------------------------------------------------------------------------------ railways
-const rails = [];
-for (const e of roadEls) {
-  const t = e.tags || {}; if (!t.railway || !e.geometry) continue;
-  if (!/^(rail|light_rail|narrow_gauge)$/.test(t.railway) || (t.tunnel && t.tunnel !== 'no')) continue;
-  const P = dp(e.geometry.map(g => proj(g.lat, g.lon)), 0.2, false);
-  if (!P.some(([x, z]) => inRect(REGION, x, z, 600))) continue;
-  rails.push({ p: flat(P), sv: t.service ? 1 : 0, br: t.bridge && t.bridge !== 'no' ? 1 : 0 });
+    tw: t.trolley_wire === 'yes' ? 1 : 0, tunnel: passage ? 1 : 0, nodes: e.nodes, raw: e.geometry.map(g => proj(g.lat, g.lon)) });
 }
 
-// ------------------------------------------------------------------------------------------------ buildings
-const roadIdx = new Hash(64);
-motor.forEach((r, i) => { for (let k = 1; k < r.P.length; k++) { const [ax, az] = r.P[k - 1], [bx, bz] = r.P[k]; roadIdx.add(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), i * 4096 + k); } });
-function nearestRoad(x, z, R) { // -> {d (to the carriageway edge), r}
-  let best = null;
-  roadIdx.near(x, z, R, (v) => {
-    const r = motor[Math.floor(v / 4096)], k = v % 4096, [ax, az] = r.P[k - 1], [bx, bz] = r.P[k];
-    const d = segDist(x, z, ax, az, bx, bz) - r.w / 2;
-    if (!best || d < best.d) best = { d, r };
-  });
-  return best;
-}
+// ------------------------------------------------------------------------------------------------ buildings: what stands where
 const SHED = new Set(['garage', 'garages', 'shed', 'carport', 'hut', 'cabin', 'greenhouse', 'barn', 'farm_auxiliary', 'kiosk', 'toilets', 'container', 'stable', 'sty', 'allotment_house', 'service', 'transformer_tower']);
 const HOUSE = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'bungalow', 'farm', 'villa']);
 const APT = new Set(['apartments', 'residential', 'dormitory', 'hotel']);
@@ -312,11 +261,13 @@ const colour = (v) => {
 // Вергая 7/1). Both extrude, and their coplanar walls flicker. Where two outlines share more than half of the smaller
 // one, the less informative one goes (fewer of levels / height / name / address tags; then the smaller). An outline a
 // hand-built site names by id (src/world/cherkasy/*.js) is never dropped in favour of an unnamed one.
-const SITE_IDS = (() => {
+const siteIds = (text) => {
   const dir = new URL('../../src/world/cherkasy/', import.meta.url), ids = new Set();
-  for (const f of readdirSync(dir)) if (f.endsWith('.js')) for (const m of readFileSync(new URL(f, dir), 'utf8').matchAll(/\b\d{7,11}\b/g)) ids.add(+m[0]);
+  for (const f of readdirSync(dir)) if (f.endsWith('.js')) for (const m of text(readFileSync(new URL(f, dir), 'utf8')).matchAll(/\b\d{7,11}\b/g)) ids.add(+m[0]);
   return ids;
-})();
+};
+const SITE_IDS = siteIds((s) => s), SITE_BUILT = siteIds((s) => s.replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s\/\/ .*$/gm, '')); // (built: not the neighbours a comment names)
+const SITE_GATES = new Set([21402178, 163205910]); // models a driveway runs through for real: Олімп, ЧДБК's bridge
 function dedupeBuildings(list) {
   const info = (b) => (b.t['building:levels'] ? 2 : 0) + (b.t.height ? 2 : 0) + (b.t.name ? 1 : 0) + (b.t['addr:housenumber'] ? 1 : 0) + (SITE_IDS.has(b.id) ? 10 : 0);
   const boxes = list.map((b) => bboxOf(b.outer)), idx = new Hash(60), gone = new Set();
@@ -399,7 +350,8 @@ function classify(b) {
   const privateSector = small >= 7 && small / Math.max(1, n) > 0.75;
   if (RELIG.has(bt) || t.amenity === 'place_of_worship') return 'church';
   const named = !!(t.amenity || t.office || t.shop || t.government || t.tourism || (t.name && A > 150));
-  if (bt === 'roof') return 'roof';
+  if (bt === 'roof' || bt === 'carport') return 'roof'; // open below: a slab on posts
+  if (num(t['building:min_level']) > 0 && (b.tagLv ?? 0) >= 2) return 'public'; // a storey up over a driveway: it gets an archway, whatever its size
   if (bt === 'ruins' || t.ruins === 'yes') return 'ruin';
   if (bt === 'construction') return 'cons';
   if (bt === 'garage' || bt === 'garages') return 'garage';
@@ -465,6 +417,106 @@ function inferLevels(b) {
 }
 for (const b of blds) { b.lv = inferLevels(b); if (b.cottage && (b.k === 'apt' || b.k === 'public')) b.lv = Math.min(b.lv, 3); } // no borrowed nine storeys among cottages
 
+
+// ------------------------------------------------------------------------------------------------ roads between the buildings
+// no house on a carriageway: lines a metre off are moved, lanes wider than their gap narrowed, corners cut back, and a road
+// through a block gets an archway (fit_roads.mjs)
+const demBlds = blds.map(({ outer, A }) => ({ outer, A })); // the terrain is filled in under the outlines as mapped
+{
+  const items = blds.map((b) => ({ of: b, id: b.id, ring: b.outer, holes: b.holes, area: b.A, k: b.k,
+    solid: b.k !== 'roof' && !(num(b.t.min_height) > 2),
+    arch: (/^(apt|public|indus|cons)$/.test(b.k) && (num(b.t.height) ?? 9) >= 4.4) || num(b.t['building:min_level']) > 0 }));
+  // the new buildings OSM lacks (places.js `ring`): closed too, with a step of room for their porches and stairs
+  for (const { id, ring } of PLACES) for (const R of ring ? (Array.isArray(ring[0]) ? ring : [ring]) : []) {
+    const co = new ClipperLib.ClipperOffset(2, 25), sol = new ClipperLib.Paths(); co.AddPath(toC(ringPts2(R)), ClipperLib.JoinType.jtMiter, ClipperLib.EndType.etClosedPolygon); co.Execute(sol, 1.2 * SC);
+    for (const q of sol) items.push({ id, ring: fromC(q), holes: [], area: ringArea(fromC(q)), k: 'site', solid: true, arch: false });
+  }
+  const names = new Set(PLACES.map((p) => p.id));
+  const { edits, stats } = fitRoads(roads, items, { fixedWay: (id) => SITE_IDS.has(id), site: (id) => SITE_BUILT.has(id) || names.has(id), open: (id) => SITE_GATES.has(id) });
+  const reshape = (b, q) => { b.outer = ccw(q.ring); b.holes = q.holes.map(cw); b.A = areaOf(b.outer) - b.holes.reduce((s, h) => s + areaOf(h), 0); [b.cx, b.cz] = centroid(b.outer); b.o = obb(b.outer); };
+  const gone = new Set();
+  for (const [{ of: b }, e] of edits) {
+    if (e.drop) gone.add(b);
+    else if (e.canopy) { b.k = 'roof'; b.lv = 1; }
+    else if (e.arch) b.arch = e.arch.flat();
+    else { for (const q of e.rest) { const c = { ...b }; reshape(c, q); blds.push(c); } reshape(b, e); }
+  }
+  for (let i = blds.length - 1; i >= 0; i--) if (gone.has(blds[i])) blds.splice(i, 1);
+  console.log('roads fitted between the buildings', JSON.stringify(stats));
+}
+
+const motor = roads.filter(r => r.kind === 'm');
+const MAIN = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'motorway', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
+console.log('roads', roads.length, 'motor', motor.length);
+// junctions: nodes shared by two or more motor roads (lane markings stop short of them)
+const junctions = [];
+{
+  const J = new Map();
+  for (const r of motor) r.nodes.forEach((id, i) => { let j = J.get(id); if (!j) J.set(id, j = { n: 0, hw: 0, x: r.raw[i][0], z: r.raw[i][1], ends: 0 }); j.n++; j.hw = Math.max(j.hw, r.w / 2); if (i === 0 || i === r.nodes.length - 1) j.ends++; });
+  for (const j of J.values()) if (j.n >= 2 && inRect(REGION, j.x, j.z, 100)) junctions.push([r1(j.x), r1(j.z), r1(j.hw)]);
+}
+console.log('junctions', junctions.length);
+const clipRegion = (polys, m = 150) => clip(polys.flatMap(p => [p.outer, ...p.holes]), [rectRing({ x0: REGION.x0 - m, x1: REGION.x1 + m, z0: REGION.z0 - m, z1: REGION.z1 + m })], ClipperLib.ClipType.ctIntersection, ClipperLib.PolyFillType.pftEvenOdd);
+// area:highway / pedestrian squares / parking lots
+const pavedAreas = [], parkingAreas = [];
+for (const e of [...roadEls, ...poiEls]) {
+  const t = e.tags || {}; if (e.type !== 'way' || !e.geometry || e.geometry.length < 4) continue;
+  const g = e.geometry; if (g[0].lat !== g.at(-1).lat || g[0].lon !== g.at(-1).lon) continue;
+  if ((t.highway === 'pedestrian' && t.area === 'yes') || (t['area:highway'] && /pedestrian|footway/.test(t['area:highway'])) || t.place === 'square') pavedAreas.push(ringOf(g));
+  if (t.amenity === 'parking' && t.parking !== 'underground' && t.parking !== 'multi-storey') parkingAreas.push(ringOf(g));
+}
+// the open-air car parks as lots of their own (the asphalt above swallows them): the game lays bays and parked cars on
+// them (world/cherkasy/carparks.js). Not the ones under or inside a building, on a roof, in garage rows or on the
+// carriageway (parking=lane); street_side bays are kept, flagged, as the game packs them along the street
+const PARK_SKIP = new Set(['underground', 'multi-storey', 'rooftop', 'garage_boxes', 'garages', 'carports', 'lane']);
+const parkingLots = [], parkSeen = new Set();
+for (const e of [...roadEls, ...poiEls]) {
+  const t = e.tags || {}; if (e.type !== 'way' || t.amenity !== 'parking' || !e.geometry || e.geometry.length < 4 || parkSeen.has(e.id)) continue;
+  parkSeen.add(e.id); // a way can come in both extracts
+  const g = e.geometry; if (g[0].lat !== g.at(-1).lat || g[0].lon !== g.at(-1).lon) continue;
+  if (PARK_SKIP.has(t.parking) || (+t.layer || 0) !== 0 || t.location === 'underground' || t.location === 'rooftop') continue;
+  const P = ccw(ringOf(g)), [cx, cz] = centroid(P);
+  if (!inRect(REGION, cx, cz, 50) || areaOf(P) < 25) continue;
+  const cap = parseInt(t.capacity, 10);
+  parkingLots.push({ id: e.id, p: flat(P), s: t.parking === 'street_side' ? 1 : undefined, cap: cap > 0 ? cap : undefined });
+}
+parkingLots.sort((a, b) => a.id - b.id);
+console.log('parking lots', parkingLots.length);
+const asphaltBase = buffer(motor.map(r => ({ P: r.P, hw: r.w / 2 })), 0);
+const asphalt = clipRegion(union([...asphaltBase.flatMap(p => [p.outer, ...p.holes]), ...parkingAreas.map(ccw)]));
+// sidewalks: a paved band along every main / residential street (Cherkasy: curb, 3-4.5 m of paving), minus the asphalt
+const walkLines = motor.filter(r => MAIN.has(r.cls) || r.cls === 'residential' || r.cls === 'living_street' || r.cls === 'unclassified')
+  .map(r => ({ P: r.P, hw: r.w / 2 + (MAIN.has(r.cls) ? 4.5 : 2.6) }));
+const footLines = roads.filter(r => r.kind === 'p').map(r => ({ P: r.P, hw: r.w / 2 }));
+const walkAll = union([...buffer(walkLines, 0), ...buffer(footLines, 0)].flatMap(p => [p.outer, ...p.holes]).concat(pavedAreas.map(ccw)));
+const walks = clipRegion(clip(walkAll.flatMap(p => [p.outer, ...p.holes]), asphalt.flatMap(p => [p.outer, ...p.holes]), ClipperLib.ClipType.ctDifference));
+const dirt = clipRegion(clip(buffer(roads.filter(r => r.kind === 'd').map(r => ({ P: r.P, hw: r.w / 2 })), 0).flatMap(p => [p.outer, ...p.holes]),
+  [...asphalt, ...walks].flatMap(p => [p.outer, ...p.holes]), ClipperLib.ClipType.ctDifference));
+const simp = (polys, tol) => polys.map(p => ({ outer: dp(p.outer, tol, true), holes: p.holes.map(h => dp(h, tol, true)).filter(h => h.length >= 3) })).filter(p => p.outer.length >= 3);
+console.log('asphalt polys', asphalt.length, 'walk polys', walks.length, 'dirt', dirt.length);
+
+// ------------------------------------------------------------------------------------------------ railways
+const rails = [];
+for (const e of roadEls) {
+  const t = e.tags || {}; if (!t.railway || !e.geometry) continue;
+  if (!/^(rail|light_rail|narrow_gauge)$/.test(t.railway) || (t.tunnel && t.tunnel !== 'no')) continue;
+  const P = dp(e.geometry.map(g => proj(g.lat, g.lon)), 0.2, false);
+  if (!P.some(([x, z]) => inRect(REGION, x, z, 600))) continue;
+  rails.push({ p: flat(P), sv: t.service ? 1 : 0, br: t.bridge && t.bridge !== 'no' ? 1 : 0 });
+}
+
+// ------------------------------------------------------------------------------------------------ buildings
+const roadIdx = new Hash(64);
+motor.forEach((r, i) => { for (let k = 1; k < r.P.length; k++) { const [ax, az] = r.P[k - 1], [bx, bz] = r.P[k]; roadIdx.add(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), i * 4096 + k); } });
+function nearestRoad(x, z, R) { // -> {d (to the carriageway edge), r}
+  let best = null;
+  roadIdx.near(x, z, R, (v) => {
+    const r = motor[Math.floor(v / 4096)], k = v % 4096, [ax, az] = r.P[k - 1], [bx, bz] = r.P[k];
+    const d = segDist(x, z, ax, az, bx, bz) - r.w / 2;
+    if (!best || d < best.d) best = { d, r };
+  });
+  return best;
+}
 // street-facing edges: ground-floor storefronts on main streets, plain doors / blank toward yards
 for (const b of blds) {
   const codes = [];
@@ -503,6 +555,7 @@ const outB = blds.map(b => {
   if (!b.tagLv) o.inf = 1;
   if (/[12]/.test(b.f)) o.f = b.f;
   if (t.building && t.building !== 'yes') o.bt = t.building;
+  if (b.arch) o.arch = b.arch.map(r1); // archways: [x0, z0, x1, z1, width] each
   if (b.row) o.row = 1; // an untagged townhouse row in a cottage quarter (buildings.js draws it like a terrace)
   if (t.amenity) o.am = t.amenity;
   if (b.parts) o.parts = b.parts.map(p => {
@@ -622,7 +675,7 @@ const DEM = { x0: REGION.x0 - 2500, z0: REGION.z0 - 2500, x1: REGION.x1 + 2500, 
   for (let k = 0; k < E.length; k++) if (!Number.isFinite(E[k])) E[k] = waterElev + 25;
   // building footprints (grown 1 cell) are unknown in a surface model: inpaint them from the ground around (push-pull)
   const U = new Uint8Array(nx * nz);
-  for (const b of blds) {
+  for (const b of demBlds) {
     if (b.A < 150) continue;
     const bb = bboxOf(b.outer);
     for (let j = Math.max(0, Math.floor((bb.z0 - DEM.z0) / DEMC) - 1); j <= Math.min(nz - 1, Math.ceil((bb.z1 - DEM.z0) / DEMC) + 1); j++)

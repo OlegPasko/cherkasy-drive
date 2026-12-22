@@ -130,10 +130,18 @@ function bays(e, A) {
   const c = []; for (let i = 0; i < nb; i++) c.push(e.L - m - (i + 0.5) * bw);
   return { c, bw };
 }
+// the wall's parts between the archways a road runs through (buildings.js A.open): [[s0, s1], ...], all of it without one
+function parts(e, A) {
+  const out = []; let p = 0;
+  for (const o of (A.open ?? []).filter((q) => q.i === e.i).sort((a, b) => a.s0 - b.s0)) { if (o.s0 - p > 0.3) out.push([p, o.s0]); p = Math.max(p, o.s1); }
+  if (e.L - p > 0.3 || !out.length) out.push([p, e.L]);
+  return out;
+}
+const inArch = (A, e, s, hs) => !!A.open?.some((o) => o.i === e.i && o.s1 > s - hs && o.s0 < s + hs);
 // the same with the generator's `plus` pass: the bays as the shader really lays them (FacadeBuilder.quad), wall segment
 // by wall segment between the stair columns of A.entr, so balconies sit on their windows and none crosses a stair
 function segBays(e, A) {
-  const cuts = A.entr.filter((q) => q.i === e.i && q.split).sort((a, b) => a.s - b.s), c = [], bw = [];
+  const cuts = [...A.entr.filter((q) => q.i === e.i && q.split), ...(A.open ?? []).filter((o) => o.i === e.i).map((o) => ({ s: (o.s0 + o.s1) / 2, w: o.s1 - o.s0 }))].sort((a, b) => a.s - b.s), c = [], bw = [];
   let s0 = 0;
   const seg = (s1) => {
     const len = s1 - s0, nb = len >= A.bayW * 0.62 ? Math.max(1, Math.round(len / A.bayW)) : 0;
@@ -285,7 +293,7 @@ function dressApt(C, D, Dn, S, b, A, outer, sg, base, H, r, pitched, fl, gAt) {
       C.c.ent++; mark(C, e, q.s, ...DOORWAY[q.kind](q));
       const sd = r() < 0.5 ? -1 : 1, sb = q.s + sd * (cw + 1.3);
       if (q.kind !== 'M' && r() < 0.4 && sb > 1.5 && sb < e.L - 1.5 && !A.entr.some((o) => o !== q0 && o.i === q.i && Math.abs(o.s - sb) < 4)) {
-        if (fits(C, e, outer, sb, 0.85, 0.7, base, gAt)) { bench(Dn, e, sb, 0.22, groundAt(gAt, e, sb, base), r); C.c.bench++; }
+        if (!inArch(A, e, sb, 1.2) && fits(C, e, outer, sb, 0.85, 0.7, base, gAt)) { bench(Dn, e, sb, 0.22, groundAt(gAt, e, sb, base), r); C.c.bench++; }
       }
     }
   } else if (b.k === 'apt' && b.lv >= 3) {
@@ -314,11 +322,11 @@ function dressApt(C, D, Dn, S, b, A, outer, sg, base, H, r, pitched, fl, gAt) {
   const glazed = (b.k === 'apt' || b.k === 'public') && A.lv >= 2;
   for (const e of E) {
     if (e.f !== '2' || e.L < 5 || b.k === 'indus') continue;
-    const gH = base + Math.max(A.gH, 3.6), nb2 = Math.max(1, Math.floor(e.L / 6.5 + 0.5)), bw2 = e.L / nb2;
+    const gH = base + Math.max(A.gH, 3.6);
     const band = r() < 0.5; // one continuous cladding band along the facade vs per-unit panels
     let bcol = BRAND[Math.floor(r() * BRAND.length)];
-    for (let i = 0; i < nb2; i++) {
-      const sc = e.L - (i + 0.5) * bw2, s0 = sc - bw2 / 2 + (band ? 0 : 0.35), s1 = sc + bw2 / 2 - (band ? 0 : 0.35);
+    for (const [sA, sB] of parts(e, A)) for (let i = 0, nb2 = Math.max(1, Math.floor((sB - sA) / 6.5 + 0.5)), bw2 = (sB - sA) / nb2; i < nb2 && sB - sA >= (A.open ? 3 : 0); i++) {
+      const sc = sB - (i + 0.5) * bw2, s0 = sc - bw2 / 2 + (band ? 0 : 0.35), s1 = sc + bw2 / 2 - (band ? 0 : 0.35);
       const p = W(e, sc, 1.6, 0);
       if (blocked(C, p[0], p[2])) continue;
       if (!band || r() < 0.25) bcol = BRAND[Math.floor(r() * BRAND.length)];
@@ -612,7 +620,7 @@ function dressIndus(C, D, A, outer, sg, base, H, r, fl, gAt) {
   let sDoor = e.L / 2;
   for (let j = 0; j < n; j++) {
     const s = (j + 0.5) / n * e.L + (r() - 0.5) * Math.max(0, Math.min(4, e.L / n - 2 * hw - 3));
-    if (!clear(s, hw + 0.2)) continue;
+    if (!clear(s, hw + 0.2) || inArch(A, e, s, hw + 0.4)) continue;
     const yg = groundAt(gAt, e, s, base, 0.25), yt = yg + hG;
     D.setPart(DP.CONC).setColor(jit(CONC, r)); ebox(D, e, s - hw - 0.4, s + hw + 0.4, 0, 1.8, yg - 1.0, yg + 0.05, 1 | 16);
     D.setPart(DP.STEEL).setColor(POST);
@@ -625,7 +633,7 @@ function dressIndus(C, D, A, outer, sg, base, H, r, fl, gAt) {
     C.c.gate++; sDoor = s + (r() < 0.5 ? -1 : 1) * (hw + 1.7);
     mark(C, e, s, hw, GATE_OUT);
   }
-  if (!clear(sDoor, 0.8) || H - base < 2.6) return;
+  if (!clear(sDoor, 0.8) || H - base < 2.6 || inArch(A, e, sDoor, 0.9)) return;
   const s = sDoor, yg = groundAt(gAt, e, s, base, 0.25), yT = yg + 0.12;
   D.setPart(DP.CONC).setColor(jit(CONC, r)); ebox(D, e, s - 0.7, s + 0.7, 0, 0.8, yg - 1.0, yT, 1 | 16);
   D.setPart(DP.PAINT).setColor(POST); ebox(D, e, s - 0.53, s + 0.53, 0, 0.06, yT, yT + 2.14, 1);

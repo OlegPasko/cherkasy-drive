@@ -15,7 +15,10 @@
 //         one group: the returned id is the group head, and disable(id) switches the whole group.
 //   Flags: OVERHANG (not a default support when a ground query has no height hint; rays / bodies still see it).
 //   disable(id) / enable(id) / isEnabled(id)  runtime switch (a snapped tree trunk); takes effect immediately
-//   finalize()   builds the grid; also done lazily by the first query after a registration
+//   cut(id, parts) -> ids   a solid broken through: it goes off, what is left of it ([cx, cz, hx, hz, ang, y0, y1] each)
+//                comes in its place; cuts counts the parts (count - cuts: the solids that were registered as such)
+//   finalize()   builds the grid; also done lazily by the first query after a registration. A few solids registered later
+//                (EXTRA_MAX, inside the grid's area: the two ends of a broken fence) join it in place, without a rebuild
 //   Queries (all skip disabled solids):
 //     raycast(origin, dir, max = 1e4, out?, solidsOnly?) -> { distance, point{x,y,z}, normal{x,y,z}, id, kind } | null
 //         dir need not be normalized (it is normalized here; distance is in metres). A zero dir -> null. A ray that
@@ -47,7 +50,7 @@ import * as THREE from 'three';
 export const OVERHANG = 1;
 const OFF = 2; // disabled
 export const BOX = 0, CYL = 1, PRISM = 2;
-const NONE = -1;
+const NONE = -1, EXTRA_MAX = 600;
 
 const CORN = [1, 1, 1, -1, -1, 1, -1, -1, 0, 0]; // box corners + centre (sign along forward, right)
 const grow = (a, len) => { const b = new a.constructor(len); b.set(a); return b; };
@@ -65,6 +68,7 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
   // grid (CSR): cells [gx0, gx0 + nx*C) x [gz0, gz0 + nz*C)
   let C = cell, gx0 = 0, gz0 = 0, gnx = 0, gnz = 0, cstart = new Int32Array(1), items = new Int32Array(0);
   let cand = new Int32Array(256);
+  let nCut = 0, extra = null, nExtra = 0; // cell -> ids registered after the grid was built (Int32Array); one rebuild takes them in
 
   function setTerrain(t) {
     T = typeof t === 'function' ? { height: t } : t || null;
@@ -97,9 +101,15 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
     const id = n++, j = id * 6;
     type[id] = t; flag[id] = flags & OVERHANG; kix[id] = kindId(kind); grp[id] = id;
     bb[j] = x0; bb[j + 1] = y0; bb[j + 2] = z0; bb[j + 3] = x1; bb[j + 4] = y1; bb[j + 5] = z1;
-    dirty = true; version++;
+    if (!dirty && gnx && nExtra < EXTRA_MAX && x0 >= gx0 && z0 >= gz0 && x1 <= gx0 + gnx * C && z1 <= gz0 + gnz * C) {
+      extra ??= new Map(); nExtra++;
+      for (let b = cz(z0), b1 = cz(z1); b <= b1; b++) for (let a = cx(x0), a1 = cx(x1); a <= a1; a++) { const c = b * gnx + a, l = extra.get(c), m = new Int32Array((l?.length ?? 0) + 1); if (l) m.set(l); m[m.length - 1] = id; extra.set(c, m); }
+    } else dirty = true;
+    version++;
     return id;
   }
+  // the second list of a cell's solids (each loop over a cell runs over `items`, then over this one)
+  const later = (c) => (extra === null ? undefined : extra.get(c));
 
   // ------------------------------------------------------------------------------------------- registration
   function box(x0, y0, z0, x1, y1, z1, kind = 'wall', flags = 0) {
@@ -160,6 +170,12 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
   }
 
   function disable(id) { setOff(id, true); }
+  function cut(id, parts) {
+    disable(id);
+    const kind = kinds[kix[id]], ids = parts.map((p) => obox(...p, kind));
+    nCut += ids.length;
+    return ids;
+  }
   function enable(id) { setOff(id, false); }
   function setOff(id, off) {
     if (!(id >= 0 && id < n)) return;
@@ -170,7 +186,7 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
 
   // ------------------------------------------------------------------------------------------- grid
   function finalize() {
-    dirty = false;
+    dirty = false; extra = null; nExtra = 0;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let i = 0; i < n; i++) { const j = i * 6; x0 = Math.min(x0, bb[j]); z0 = Math.min(z0, bb[j + 2]); x1 = Math.max(x1, bb[j + 3]); z1 = Math.max(z1, bb[j + 5]); }
     if (!n) { gnx = gnz = 0; cstart = new Int32Array(1); items = new Int32Array(0); return; }
@@ -204,8 +220,8 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
     let m = 0;
     for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) {
       const c = b * gnx + a;
-      for (let k = cstart[c], e = cstart[c + 1]; k < e; k++) {
-        const i = items[k];
+      for (let l = items, k = cstart[c], e = cstart[c + 1]; l; l = l === items ? later(c) : null, k = 0, e = l ? l.length : 0) for (; k < e; k++) {
+        const i = l[k];
         if (stamp[i] === t) continue;
         stamp[i] = t;
         if (flag[i] & OFF) continue;
@@ -251,8 +267,8 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
     topY = -Infinity; topId = NONE;
     const c = cellAt(x, z);
     if (c < 0) return;
-    for (let k = cstart[c], e = cstart[c + 1]; k < e; k++) {
-      const i = items[k];
+    for (let l = items, k = cstart[c], e = cstart[c + 1]; l; l = l === items ? later(c) : null, k = 0, e = l ? l.length : 0) for (; k < e; k++) {
+      const i = l[k];
       if (flag[i] & (OFF | skipF) || !column(i, x, z) || sHi > yMax) continue;
       if (sHi > topY || (sHi === topY && i < topId)) { topY = sHi; topId = i; }
     }
@@ -279,13 +295,13 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
   function ceilingAt(x, z, y) {
     const c = cellAt(x, z); let best = Infinity;
     if (c < 0) return best;
-    for (let k = cstart[c], e = cstart[c + 1]; k < e; k++) { const i = items[k]; if (!(flag[i] & OFF) && column(i, x, z) && sLo >= y - 1e-9 && sLo < best) best = sLo; }
+    for (let l = items, k = cstart[c], e = cstart[c + 1]; l; l = l === items ? later(c) : null, k = 0, e = l ? l.length : 0) for (; k < e; k++) { const i = l[k]; if (!(flag[i] & OFF) && column(i, x, z) && sLo >= y - 1e-9 && sLo < best) best = sLo; }
     return best;
   }
   function solidAt(x, y, z) {
     const c = cellAt(x, z);
     if (c < 0) return NONE;
-    for (let k = cstart[c], e = cstart[c + 1]; k < e; k++) { const i = items[k]; if (!(flag[i] & OFF) && column(i, x, z) && y >= sLo && y <= sHi) return i; }
+    for (let l = items, k = cstart[c], e = cstart[c + 1]; l; l = l === items ? later(c) : null, k = 0, e = l ? l.length : 0) for (; k < e; k++) { const i = l[k]; if (!(flag[i] & OFF) && column(i, x, z) && y >= sLo && y <= sHi) return i; }
     return NONE;
   }
 
@@ -349,7 +365,7 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
     const t = ++tick;
     // groups containing the origin are skipped entirely (split footprints must not report their inner seams)
     const c0 = cellAt(ox, oz);
-    if (c0 >= 0) for (let k = cstart[c0], e = cstart[c0 + 1]; k < e; k++) { const i = items[k]; if (!(flag[i] & OFF) && column(i, ox, oz) && oy >= sLo && oy <= sHi) gmark[grp[i]] = t; }
+    if (c0 >= 0) for (let l = items, k = cstart[c0], e = cstart[c0 + 1]; l; l = l === items ? later(c0) : null, k = 0, e = l ? l.length : 0) for (; k < e; k++) { const i = l[k]; if (!(flag[i] & OFF) && column(i, ox, oz) && oy >= sLo && oy <= sHi) gmark[grp[i]] = t; }
     // clip the segment to the grid rectangle
     let ta = 0, tb = tMax;
     const X1 = gx0 + gnx * C, Z1 = gz0 + gnz * C;
@@ -366,8 +382,8 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
     const da = Math.abs(C / dx), db = Math.abs(C / dz);
     for (let guard = 0; guard < gnx + gnz + 2; guard++) {
       const c = b * gnx + a;
-      for (let k = cstart[c], e = cstart[c + 1]; k < e; k++) {
-        const i = items[k];
+      for (let l = items, k = cstart[c], e = cstart[c + 1]; l; l = l === items ? later(c) : null, k = 0, e = l ? l.length : 0) for (; k < e; k++) {
+        const i = l[k];
         if (stamp[i] === t) continue;
         stamp[i] = t;
         if (flag[i] & OFF || gmark[grp[i]] === t) continue;
@@ -716,14 +732,14 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
   }
 
   return {
-    box, obox, cyl, prism, disable, enable, finalize, setTerrain, terrainHeight,
+    box, obox, cyl, prism, disable, enable, cut, finalize, setTerrain, terrainHeight,
     isEnabled: (id) => id >= 0 && id < n && !(flag[id] & OFF),
     raycast, groundHeight, topAt, surfaceAt, ceilingAt, solidAt,
     inside: (x, y, z) => solidAt(x, y, z) >= 0,
     query, pushCylinder, pushSphere, pushBox, bounds, outline,
     slopeOf, get groundId() { return sup; }, get walkSlope() { return walkSlope; },
     typeOf: (id) => type[id], kindOf: (id) => kinds[kix[id]], flagsOf: (id) => flag[id], groupOf: (id) => grp[id],
-    get count() { return n; }, get version() { return version; }, get cellSize() { return C; },
+    get count() { return n; }, get cuts() { return nCut; }, get version() { return version; }, get cellSize() { return C; },
     get terrain() { return T; },
   };
 }

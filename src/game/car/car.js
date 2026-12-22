@@ -130,7 +130,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
     ramQ.x = s.p.x; ramQ.y = s.p.y; ramQ.z = s.p.z; ramQ.fx = _f.x; ramQ.fz = _f.z; ramQ.v = s.v;
     let r = null; try { r = world.ram(ramQ); } catch (e) { if (!ram.err) { ram.err = true; console.error('[car] ram', e); } }
     if (!r) return;
-    if (r.hits || r.trees || r.push.lengthSq()) {
+    if (r.hits || r.trees || r.fences || r.push.lengthSq()) {
       s.v.x += r.dv.x; s.v.z += r.dv.z; s.p.x += r.push.x; s.p.z += r.push.z;
       if (r.severity > 0.04 && s.time - lastRam > 0.15) { lastRam = s.time; events.push({ type: 'crash', severity: r.severity, ram: true }); }
     }

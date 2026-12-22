@@ -6,7 +6,10 @@
 // Exports
 //   buildBuildings({ map, solids, zips, heightAt, skip, dress, tile = 256, overhangFlag = 1, plus = false, roadAt }) -> result
 //   buildBuildingsAsync({ ...same, sliceMs = 40, onProgress(f) }) -> Promise<result>  (time-sliced, yields between slices)
-//     map.buildings[]: { id, p:[x0,z0,...], holes?, k, lv, h?, mh?, rs?, rc?, bc?, tint?, mat?, f?, name?, bt?, am?, row?, parts? }
+//     map.buildings[]: { id, p:[x0,z0,...], holes?, k, lv, h?, mh?, rs?, rc?, bc?, tint?, mat?, f?, name?, bt?, am?, row?, parts?, arch? }
+//       arch: [x0, z0, x1, z1, w, ...] a road runs through the building (tools/cherkasy/fit_roads.mjs): the axis of the
+//       passage from outside to outside and its width. The walls open there up to the second floor's line, the passage
+//       gets sides, a ceiling and no solid; A.open lists the openings [{ i, s0, s1 }] for the hook
 //     heightAt(x, z) -> terrain y            skip: Set of ids replaced by hand-made landmarks (not emitted)
 //     dress({ t, S, Z, b, A, outer, holes, base, H, r, pitched, heightAt, roadAt, doors }) optional per-building hook (facade kit);
 //       doors: the result's `doors` array, which the hook appends the entrances it builds to (facadekit.js: six
@@ -337,6 +340,52 @@ function anchorSink(Z) {
   return (a, b, y, n, kind) => Z?.edge?.(a[0], a[1], b[0], b[1], y, n[0], n[1], kind);
 }
 
+// ---------------------------------------------------------------------------------------------- archways (b.arch)
+const archBoxes = (flat) => {
+  const out = [];
+  for (let k = 0; k + 4 < flat.length; k += 5) { const [x, z, x1, z1, w] = flat.slice(k, k + 5), L = Math.hypot(x1 - x, z1 - z); if (L > 1 && w > 1) out.push({ x, z, ux: (x1 - x) / L, uz: (z1 - z) / L, L, hw: w / 2, y: 0 }); }
+  return out;
+};
+const alongAcross = (g, p) => { const dx = p[0] - g.x, dz = p[1] - g.z; return [dx * g.ux + dz * g.uz, dz * g.ux - dx * g.uz]; };
+// the stretch [s0, s1] of the edge a -> c (length len) that lies in the passage's box, or null
+function inBox(g, a, c, len) {
+  const p = alongAcross(g, a), q = alongAcross(g, c); let t0 = 0, t1 = 1;
+  for (const [o, d, lo, hi] of [[p[0], q[0] - p[0], 0, g.L], [p[1], q[1] - p[1], -g.hw, g.hw]]) {
+    if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) return null; continue; }
+    const u = (lo - o) / d, v = (hi - o) / d; t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+  }
+  return (t1 - t0) * len > 0.05 ? [t0 * len, t1 * len] : null;
+}
+// where the line at `o` across the passage runs inside the building: [t0, t1] along the axis, even-odd over the rings
+function insideRuns(g, rings, o) {
+  const T = [];
+  for (const R of rings) for (const [a, c] of edgesOf(R)) { const p = alongAcross(g, a), q = alongAcross(g, c); if ((p[1] > o) !== (q[1] > o)) T.push(p[0] + (q[0] - p[0]) * (o - p[1]) / (q[1] - p[1])); }
+  T.sort((a, b) => a - b);
+  const out = []; for (let k = 0; k + 1 < T.length; k += 2) { const t0 = Math.max(0, T[k]), t1 = Math.min(g.L, T[k + 1]); if (t1 - t0 > 0.05) out.push([t0, t1]); }
+  return out;
+}
+// a convex piece cut by the line n.p = d -> [the part with n.p <= d, the rest]
+function halves(P, nx, nz, d) {
+  const lo = [], hi = [];
+  P.forEach((a, k) => { const b = P[(k + 1) % P.length], u = a[0] * nx + a[1] * nz - d, v = b[0] * nx + b[1] * nz - d; if (u <= 0) lo.push(a); if (u >= 0) hi.push(a); if ((u < 0 && v > 0) || (u > 0 && v < 0)) { const t = u / (u - v), m = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; lo.push(m); hi.push(m); } });
+  return [lo, hi];
+}
+// the mass of a building with archways: whole pieces beside them, pieces from the arch's top over them
+function archSolids(E, outer, holes, gates, y0, y1) {
+  const ok = (P) => P.length >= 3 && Math.abs(ringArea2(P)) > 0.04, put = (P, y) => E.prism(P, y, y1, null, 'wall');
+  let whole = convexPieces(outer, holes);
+  for (const g of gates) {
+    const next = [], c = g.ux * g.z - g.uz * g.x, a = g.ux * g.x + g.uz * g.z;
+    for (const piece of whole) {
+      let rest = piece;
+      for (const [nx, nz, d] of [[-g.uz, g.ux, c + g.hw], [g.uz, -g.ux, -c + g.hw], [g.ux, g.uz, a + g.L], [-g.ux, -g.uz, -a]]) { const [q, out] = halves(rest, nx, nz, d); if (ok(out)) next.push(out); rest = q; if (!ok(rest)) break; }
+      if (ok(rest)) put(rest, g.y);
+    }
+    whole = next;
+  }
+  for (const P of whole) put(P, y0);
+}
+
 // ---------------------------------------------------------------------------------------------- emitters
 // footprint volume: an aligned box when the ring is a frame-aligned rectangle, else convex prisms
 function massSolids(E, outer, holes, y0, y1, kind) {
@@ -439,6 +488,21 @@ function* generate(o) {
   stats.ms = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
   return { tiles, footprints, boxes, landmarks, doors, stats };
 
+  // the openings a building's archways make in its outer walls (A.open), and the planned entrances kept out of them: a
+  // block of flats has others, a public building's door moves to the middle of the longest wall left
+  function openings(gates, b, A, outer) {
+    A.open = edgesOf(outer).flatMap(([a, c, len, i]) => gates.flatMap((g) => { const o = inBox(g, a, c, len); return o ? [{ i, s0: o[0], s1: o[1] }] : []; }));
+    if (!A.entr?.length) return;
+    A.entr = A.entr.flatMap((q) => {
+      const on = A.open.filter((o) => o.i === q.i).sort((u, v) => u.s0 - v.s0);
+      if (!on.some((o) => o.s1 > q.s - q.w / 2 - 0.8 && o.s0 < q.s + q.w / 2 + 0.8)) return [q];
+      if (b.k !== 'public') return [];
+      const len = edgesOf(outer)[q.i][2]; let best = null, p = 0;
+      for (const o of [...on, { s0: len, s1: len }]) { if (!best || o.s0 - p > best[1] - best[0]) best = [p, o.s0]; p = o.s1; }
+      return best[1] - best[0] > q.w + 2 ? [{ ...q, s: (best[0] + best[1]) / 2 }] : [];
+    });
+  }
+
   function emitBuilding(b, outer, holes) {
     const r = seeded(b.id);
     b.area = Math.abs(ringArea2(outer)) / 2 - holes.reduce((s, h) => s + Math.abs(ringArea2(h)) / 2, 0);
@@ -450,6 +514,31 @@ function* generate(o) {
     let gMin = heightAt(ix, iz), gSum = gMin;
     for (const [x, z] of outer) { const h = heightAt(x, z); gSum += h; if (h < gMin) gMin = h; }
     const g0 = gSum / (outer.length + 1) + 0.15, yB = gMin - 0.3;
+    const gates = b.arch && !b.mh ? archBoxes(b.arch) : [];
+    if (gates.length) openings(gates, b, A, outer);
+    // an archway's top: over the ground floor, under the second floor's windows, below the lowest roof over it (roof(g))
+    const raise = (roof) => {
+      for (const g of gates) {
+        let gl = -Infinity; for (let s = 0; s <= g.L; s += 2) gl = Math.max(gl, heightAt(g.x + g.ux * s, g.z + g.uz * s));
+        const y = Math.min(roof(g) - 0.8, Math.max(g0 + Math.min(4.6, A.plinth + A.floorH + 0.5), gl + 3.5));
+        g.y = y - gl > 3 ? y : 0;
+      }
+      if (!gates.some((g) => g.y)) A.open = null;
+    };
+    const mass = (R, hs, y0, y1) => { const on = gates.filter((g) => g.y > y0 + 0.05); if (on.length) archSolids(E, R, hs, on, y0, y1); else massSolids(E, R, hs, y0, y1, 'wall'); };
+    const lining = (p) => { // the passages' two sides and ceilings
+      for (const g of gates) {
+        if (!g.y) continue;
+        const ip = { ...p, plus: 0, tint: A.tint.map((v) => v * 0.72) }, at = (s, o) => [g.x + g.ux * s - g.uz * o, g.z + g.uz * s + g.ux * o], all = [outer, ...holes];
+        const L = insideRuns(g, all, -g.hw), R = insideRuns(g, all, g.hw), M = L.length === R.length ? null : insideRuns(g, all, 0);
+        const side = (a, c) => t.fac.wall(a[0], a[1], c[0], c[1], yB, g.y, ip, STYLE.BLANK, -0.01);
+        for (const [s, e] of L) side(at(e, -g.hw), at(s, -g.hw));
+        for (const [s, e] of R) side(at(s, g.hw), at(e, g.hw));
+        t.det.setPart(DP.CONC).setColor([0.3, 0.3, 0.29]);
+        (M ?? L).forEach(([s, e], k) => { const [s2, e2] = M ? [s, e] : R[k]; t.det.face([at(s, -g.hw), at(e, -g.hw), at(e2, g.hw), at(s2, g.hw)].map((q) => [q[0], g.y, q[1]]), [0, -1, 0]); });
+        stats.arches = (stats.arches ?? 0) + 1;
+      }
+    };
     stats.buildings++; stats.kinds[b.k] = (stats.kinds[b.k] || 0) + 1;
     const seed = b.id % 251;
     const FACADE_KEYS = ['floorH', 'bayW', 'winW', 'winH', 'layer', 'base', 'resid', 'lintel', 'glass', 'depth', 'margin', 'tint', 'plinth'];
@@ -468,13 +557,16 @@ function* generate(o) {
         const street = ri === 0 && flagsStr ? flagsStr[i] : '0'; // '2' = main street edge (build_map.mjs)
         const style = len < 2.2 && A.style !== STYLE.CURTAIN ? STYLE.BLANK : A.style;
         const gH = !noShop && shopKind && street === '2' ? shopH : plain;
-        const cuts = ri === 0 && entr ? entr.filter((q) => q.i === i && q.split).sort((q, w) => q.s - w.s) : null;
-        if (!cuts?.length) { F.wall(a[0], a[1], c[0], c[1], y0, top, p, style, gH); return; }
+        const cuts = ri === 0 && entr ? entr.filter((q) => q.i === i && q.split) : [];
+        for (const g of gates) { const o = g.y > y0 + 0.05 && g.y < top && inBox(g, a, c, len); if (o) cuts.push({ s: (o[0] + o[1]) / 2, w: o[1] - o[0], y: g.y }); }
+        if (!cuts.length) { F.wall(a[0], a[1], c[0], c[1], y0, top, p, style, gH); return; }
+        cuts.sort((q, w) => q.s - w.s);
         const ux = (c[0] - a[0]) / len, uz = (c[1] - a[1]) / len;
         let s0 = 0, u0 = 0;
-        const seg = (s1, q, st, g) => { if (s1 - s0 > 0.05) F.wall(a[0] + ux * s0, a[1] + uz * s0, a[0] + ux * s1, a[1] + uz * s1, y0, top, { ...q, u0 }, st, g); s0 = s1; u0 += 40; };
+        const seg = (s1, q, st, g, y = y0) => { if (s1 - s0 > 0.05) F.wall(a[0] + ux * s0, a[1] + uz * s0, a[0] + ux * s1, a[1] + uz * s1, y, top, { ...q, u0 }, st, g); s0 = Math.max(s0, s1); u0 += 40; };
         for (const q of cuts) {
           seg(q.s - q.w / 2, p, style, gH);
+          if (q.y) { seg(q.s + q.w / 2, p, q.w < 2.2 ? STYLE.BLANK : style, plain, q.y); continue; } // the wall over an archway
           seg(q.s + q.w / 2, { ...p, bayW: q.w, winW: q.ww, winH: q.wh, plus: (p.plus & 31) | q.v }, STYLE.STAIR, plain);
         }
         seg(len, p, style, gH);
@@ -496,7 +588,7 @@ function* generate(o) {
       for (const piece of convexPieces(outer, holes)) E.prism(piece, y, y + 0.35, null, 'awning', true);
       const bb = bboxOf(outer);
       for (const [px, pz] of [[bb.x0 + 0.6, bb.z0 + 0.6], [bb.x1 - 0.6, bb.z0 + 0.6], [bb.x1 - 0.6, bb.z1 - 0.6], [bb.x0 + 0.6, bb.z1 - 0.6]]) {
-        if (!inRing(outer, px, pz)) continue;
+        if (!inRing(outer, px, pz) || roadAt?.(px, pz)) continue; // (no post on a road that runs under it)
         D.setColor(hexLin('#6e7072')).box(px - 0.12, yB, pz - 0.12, px + 0.12, y, pz + 0.12);
         E.box(px - 0.12, yB, pz - 0.12, px + 0.12, y, pz + 0.12, 'pole');
       }
@@ -510,11 +602,13 @@ function* generate(o) {
       const cover = parts.reduce((s, q) => s + Math.abs(ringArea2(q.R)) / 2, 0) / Math.max(1, b.area);
       if (cover >= 0.9) fronts.length = 0; // the parts stand for the parent's walls: no storefront is drawn on them
       let parentTop = g0;
+      const full = g0 + (b.h ?? A.plinth + A.lv * A.floorH + A.parapet), over = (g, R) => insideRuns(g, [R], 0).length > 0;
+      raise((g) => Math.min(cover < 0.9 ? full : Infinity, ...parts.filter(({ pr, R }) => !((pr.mh ?? pr.ml ?? 0) > 0) && over(g, R)).map(({ pr }) => g0 + (pr.h ?? (pr.lv != null ? pr.lv * 4.2 + 1 : 12)))));
       if (cover < 0.9) {
-        parentTop = g0 + (b.h ?? A.plinth + A.lv * A.floorH + A.parapet);
+        parentTop = full;
         walls([outer, ...holes], yB, parentTop, wallP(g0 - 0.15, parentTop), b.f, false);
         F.fill(outer, holes, parentTop, { layer: LAYER.ROOF_MEMBRANE, tint: [0.62, 0.62, 0.63] });
-        massSolids(E, outer, holes, yB, parentTop, 'wall');
+        mass(outer, holes, yB, parentTop);
       }
       let top = parentTop;
       for (const { pr, R } of parts) {
@@ -528,7 +622,7 @@ function* generate(o) {
         if (g0 + wallTop > y0 + 0.2) {
           walls([R], y0, g0 + wallTop, pp, null, true);
           F.fill(R, [], g0 + wallTop, { layer: LAYER.ROOF_MEMBRANE, tint: [0.6, 0.6, 0.62] });
-          massSolids(E, R, [], y0, g0 + wallTop, 'wall');
+          mass(R, [], y0, g0 + wallTop);
         }
         if (domed && H > wallTop) {
           const [dx, dz] = areaCentroid(R);
@@ -536,6 +630,7 @@ function* generate(o) {
         }
         top = Math.max(top, g0 + H);
       }
+      lining(wallP(g0 - 0.15, top));
       summary(top);
       return;
     }
@@ -553,8 +648,10 @@ function* generate(o) {
     if (pitched && b.h != null) H = g0 + Math.max(A.floorH, b.h - Math.min(6, (box.W / 2) * (A.pitch ?? 0.5)));
     const p = wallP(floorY, H, A.plus ? { plus: A.plus } : {});
     const noShop = b.k === 'house' || b.k === 'shed' || b.k === 'garage';
+    raise(() => H);
     walls([outer, ...holes], y0, H, p, b.f, noShop, A.entr);
-    massSolids(E, outer, holes, y0, H, 'wall');
+    mass(outer, holes, y0, H);
+    lining(p);
     let top = H;
     if (pitched) {
       top = pitchedRoof(t, E, box, H, A, { ...p, plus: 0, tint: A.tint.map((v, i) => v * [0.8, 0.78, 0.75][i]) });

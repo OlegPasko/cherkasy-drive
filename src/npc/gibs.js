@@ -2,8 +2,9 @@
 // person is replaced by low-poly chunks (head, hair / hat, torso, pelvis, arms, legs in their outfit colours + blood
 // bits) thrown with the vehicle's momentum, bouncing and tumbling on the ground, and dark blood splats where they were
 // hit and where the big chunks land. Also the generic debris of the car mode: body panels / glass / plastic off rammed
-// cars, twigs and leaves off broken trees (shards(): flat plates that come to rest lying down and stay a while).
-//   createGibs(scene, groundY(x, z, y) -> y, { blood = false }) -> { burst(x, y, z, vx, vy, vz, cols, skin, opts), shards(...), update(dt), stats() }
+// cars, twigs and leaves off broken trees (shards(): flat plates that come to rest lying down and stay a while), the
+// boards, sheets and bricks of broken fences (piece()).
+//   createGibs(scene, groundY(x, z, y) -> y, { blood = false }) -> { burst(x, y, z, vx, vy, vz, cols, skin, opts), shards(...), piece(...), update(dt), stats() }
 //     blood: red droplets and splats on hits (off by default; the city turns it on with ?blood). Without it a hit
 //     only throws the body chunks.
 //     cols: [top, bottom, outer | null] linear rgb triplets (people.js passes the look's gib colours)
@@ -84,6 +85,8 @@ export function createGibs(scene, groundY, { blood = false } = {}) {
           cols[Math.floor(Math.random() * cols.length)], vx, vy, vz, spread, 0, life * (0.8 + Math.random() * 0.4));
       }
     },
+    // one box sx x sy x sz (a board, a brick, a sheet of a broken fence) in a colour, thrown the same way
+    piece(x, y, z, sx, sy, sz, col, vx, vy, vz, spread = 4, life = 90) { add(x, y, z, sx, sy, sz, col, vx, vy, vz, spread, 0, life * (0.8 + Math.random() * 0.4)); },
     update(dt) {
       if (!(dt > 0)) return;
       dt = Math.min(dt, 0.05); time += dt;

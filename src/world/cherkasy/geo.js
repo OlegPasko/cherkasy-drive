@@ -13,6 +13,7 @@
 //   obb(P) -> minimum-area rectangle { cx, cz, ux, uz (unit long axis), L, W (full long / short sizes), area } | null
 //   BitRaster(x0, z0, x1, z1, cell): bitset over a rectangle; get(x, z) -> 1 / 0 (-1 outside), set(i, j),
 //     tri(ax, az, bx, bz, cx, cz) marks the cells whose centre lies in the triangle
+//   roadIndex(segs) -> (x, z) => bool | null: within the half width of one of the packed segments
 import * as THREE from 'three';
 import { convexPieces, minRect } from '../buildings.js';
 
@@ -174,3 +175,26 @@ export function unpackGeometry(p) {
 }
 // true inside a dedicated worker (module workers included)
 export const inWorker = () => typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope;
+// segments [ax, az, bx, bz, half width] x n -> at(x, z): does the point lie within a segment's half width (a 64 m grid);
+// null without any. The roads for the facade kit (buildings.js roadSegs), the footpaths for the trees (greenery.js)
+export function roadIndex(segs) {
+  if (!segs?.length) return null;
+  const RC = 64, grid = new Map(), cell = (v) => Math.floor(v / RC);
+  for (let i = 0; i < segs.length; i += 5) {
+    const hw = segs[i + 4];
+    for (let cx = cell(Math.min(segs[i], segs[i + 2]) - hw); cx <= cell(Math.max(segs[i], segs[i + 2]) + hw); cx++)
+      for (let cz = cell(Math.min(segs[i + 1], segs[i + 3]) - hw); cz <= cell(Math.max(segs[i + 1], segs[i + 3]) + hw); cz++) {
+        const key = cx * 65536 + cz, l = grid.get(key);
+        if (l) l.push(i); else grid.set(key, [i]);
+      }
+  }
+  return (x, z) => {
+    const l = grid.get(cell(x) * 65536 + cell(z)); if (!l) return false;
+    for (const i of l) {
+      const ax = segs[i], az = segs[i + 1], dx = segs[i + 2] - ax, dz = segs[i + 3] - az, hw = segs[i + 4];
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))), ex = x - ax - dx * t, ez = z - az - dz * t;
+      if (ex * ex + ez * ez < hw * hw) return true;
+    }
+    return false;
+  };
+}

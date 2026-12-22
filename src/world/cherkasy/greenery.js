@@ -16,7 +16,7 @@
 //     doors: the entrances' index (doorways.js doorIndex) – no generated tree in a door's approach (stats.doors: how
 //     many that took out); an OSM-mapped tree is a real one: it steps along the wall to the approach's side, at
 //     most 3.5 m (stats.doorsMoved), and stays put where there is no room for that (stats.doorsOsm);
-//     extra: hand-placed spots appended as given;  sparse(x, z) -> 0..1 thinning of generated trees (the sandy shore)
+//     extra: hand-placed spots appended as given (one on a carriageway steps off it);  sparse(x, z) -> 0..1 thinning of generated trees (the sandy shore)
 //     spot: { x, z, y, kind: 'street' | 'park' | 'elm' | 'small' | 'conifer', sc, pal, s3?, variant?, wash? }
 //     plus (the greenery upgrade; off = the planting before it, tree for tree, for the ?notreeplus A/B): a street is
 //     an alley of one species picked by its name (lindens, chestnuts - бульвар Шевченка's chestnut alley -, maples,
@@ -25,7 +25,7 @@
 //     are Scots pines in two shapes with few spruces; weeping willows stand along the Dnipro shore and round the
 //     ponds; fruit trees in the private yards are limewashed in places. Shrubs are shrubbery.js.
 import { PARK_GREENS, PARK_PINE, PAL } from '../trees.js';
-import { ringPts, triangulate, BitRaster, rng, bboxOf, inPoly } from './geo.js';
+import { ringPts, triangulate, BitRaster, rng, bboxOf, inPoly, roadIndex } from './geo.js';
 import { TREE_R } from './doorways.js';
 
 // Country roads with no planted rows (issue #34): the road out of Lunacharka to Heronymivka runs between fields and
@@ -122,7 +122,17 @@ export function treeSpots({ map, ground, footprints, occ = null, y = 0.15, clear
   };
   // sports grounds (pitches, running tracks) are open turf: no tree on them, whatever lawn or park lies around
   const sport = cover(['pitch', 'track'], 2);
-  const taken = (x, z) => occ.get(x, z) === 1 || sport.get(x, z) === 1 || ground.onAsphalt(x, z) || ground.isWater(x, z);
+  // the unpaved streets, driveways and tracks: not asphalt, but cars go there all the same
+  const lane = new BitRaster(R.x0, R.z0, R.x1, R.z1, 1);
+  for (const rd of map.roads) {
+    if (rd.k !== 'd' || !/^(track|residential|service|unclassified|living_street|road)$/.test(rd.c)) continue;
+    const p = rd.p, h = rd.w / 2 + 0.3;
+    for (let i = 2; i < p.length; i += 2) {
+      const ax = p[i - 2], az = p[i - 1], dx = p[i] - ax, dz = p[i + 1] - az, L = Math.hypot(dx, dz) || 1, nx = -dz / L * h, nz = dx / L * h;
+      lane.tri(ax + nx, az + nz, ax - nx, az - nz, p[i] + nx, p[i + 1] + nz); lane.tri(ax - nx, az - nz, p[i] - nx, p[i + 1] - nz, p[i] + nx, p[i + 1] + nz);
+    }
+  }
+  const taken = (x, z) => occ.get(x, z) === 1 || sport.get(x, z) === 1 || ground.onAsphalt(x, z) || lane.get(x, z) === 1 || ground.isWater(x, z);
   const blocked = (x, z, m = 2) => taken(x, z) || taken(x + m, z) || taken(x - m, z) || taken(x, z + m) || taken(x, z - m);
   const inRegion = (x, z) => x >= R.x0 && x <= R.x1 && z >= R.z0 && z <= R.z1;
 
@@ -137,7 +147,12 @@ export function treeSpots({ map, ground, footprints, occ = null, y = 0.15, clear
     return false;
   };
   const spots = [];
+  // a trunk in the middle of a footpath steps to its edge (the mapped ones are traced by hand, the park's fall at random)
+  const strip = (half) => { const o = []; for (const rd of map.roads) { const h = half(rd); if (h) for (let i = 2; i < rd.p.length; i += 2) o.push(rd.p[i - 2], rd.p[i - 1], rd.p[i], rd.p[i + 1], h); } return roadIndex(o) ?? (() => false); };
+  const onPath = strip((rd) => (rd.k === 'p' || (rd.k === 'd' && /^(footway|path|steps|cycleway)$/.test(rd.c))) && 0.75);
+  const aside = (x, z, steps) => { for (const d of steps) for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, X = x + d * Math.cos(a), Z = z + d * Math.sin(a); if (!onPath(X, Z) && !taken(X, Z)) return [X, Z]; } return null; };
   const put = (x, z, kind, sc, pal, s3, variant, wash) => {
+    if (onPath(x, z)) { const q = aside(x, z, [0.8, 1.2, 1.6]); if (!q) return; [x, z] = q; }
     const k = bk(Math.floor(x / B), Math.floor(z / B));
     (buckets.get(k) ?? buckets.set(k, []).get(k)).push(x, z);
     spots.push({ x, z, y: ground.heightAt(x, z) + y, kind, sc, pal, s3, variant, wash });
@@ -325,8 +340,14 @@ export function treeSpots({ map, ground, footprints, occ = null, y = 0.15, clear
     });
     counts.doors = n - kept.length;
   }
-  counts.extra = extra.length;
-  const out = kept.concat(extra);
+  // a site's own tree on a carriageway (the map's line was moved since) steps off it, or goes
+  const onRoad = strip((rd) => !rd.br && (rd.k === 'm' || (rd.k === 'd' && !/^(footway|path|steps|cycleway)$/.test(rd.c))) && rd.w / 2 - 0.2);
+  const own = extra.flatMap((s) => {
+    if (!onRoad(s.x, s.z)) return [s];
+    const q = aside(s.x, s.z, [1, 1.6, 2.2, 3, 4]); return q ? [{ ...s, x: q[0], z: q[1], y: s.y + ground.heightAt(...q) - ground.heightAt(s.x, s.z) }] : [];
+  });
+  counts.extra = own.length;
+  const out = kept.concat(own);
   out.stats = { ...counts, total: out.length, ms: Math.round(performance.now() - t0) };
   return out;
 }

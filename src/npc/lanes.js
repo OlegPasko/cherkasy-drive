@@ -285,7 +285,8 @@ export function buildLaneNetwork(map, ground, opts = {}) {
       for (let k = 0; k < n; k++) out.push(lw * (k + 0.5) - w / 2 + shift);
     } else {
       const lw = w / (r.ln ? Math.max(2, r.ln) : 2 * n);
-      for (let k = 0; k < n; k++) out.push(Math.max(1.65, lw * (k + 0.5)));
+      // (an old lane between its houses is 4.5-5 m wide: the cars keep nearer its middle there, their sides off the walls)
+      for (let k = 0; k < n; k++) out.push(Math.max(Math.min(1.65, w / 2 - 1.05), lw * (k + 0.5)));
     }
     return out;
   };
