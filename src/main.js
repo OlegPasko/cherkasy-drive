@@ -17,7 +17,9 @@
 //     while the pick is the game's (qualityBy 'auto') ui/perfhint.js steps it down by itself when the game stays slow.
 //   startGame({ container, overlay? }) -> Promise<ctx>   the game page: world (Cherkasy, or the test world with ?testworld
 //     or when src/world/cherkasy/city.js is absent), the car, HUD and missions as systems (car -> traffic player sync ->
-//     world.update(dt, camera) -> missions -> partners -> explore -> quests -> audio -> perf -> hud -> photo). ctx gains { world, car, hud, missions, partners, explore, garage, quests, audio, perf, photo }.
+//     world.update(dt, camera) -> missions -> partners -> explore -> quests -> audio -> perf -> hud -> photo). ctx gains { world, car, hud, missions, partners, explore, garage, quests, audio, perf, photo, fly }.
+//     The start is a flight from the loading screen's still of the city down to the car (ui/flyin.js; ?nofly: none): the car,
+//     the missions and the HUD wait for it. ?nofilm, ?nolook, ?nolamps switch parts of the look off (A/B checks).
 //     P (or the HUD's camera chip) opens the photo mode (ui/photomode.js: ctx.frozen, a free camera, the HUD hidden,
 //     a watermarked PNG to save or share); not over the map, the quest book or the Roadster's news card.
 //     V switches the car (game/garage.js: the Cybertruck or the Roadster, both from the start); the Roadster's one-time news card (ui/roadsternews.js) follows the consent card. M opens the city map
@@ -363,7 +365,7 @@ export async function startGame({ container = document.getElementById('app') || 
     s.setPlayer(p, car.velocity, car.grounded ? p.y : world.groundHeight(p.x, p.z, p.y + 0.5));
   }, 'trafficPlayer');
   ctx.addSystem((dt) => world.update?.(dt, camera), 'world');
-  ctx.addSystem((dt) => missions.update(dt), 'missions');
+  ctx.addSystem((dt) => { if (!news?.isOpen && !warn?.isOpen && !fly.active) missions.update(dt); }, 'missions'); // (no call, and no countdown, while a card or the opening flight holds the car)
   ctx.addSystem((dt) => partners.update(dt), 'partners');
   ctx.addSystem((dt) => explore.update(dt), 'explore');
   ctx.addSystem((dt) => quests.update(dt), 'quests');
@@ -390,11 +392,11 @@ export async function startGame({ container = document.getElementById('app') || 
   }, 'hud', { always: true });
   ctx.addSystem((dt) => photo.update(dt), 'photo', { always: true }); // P, the free camera, the shot
 
-  setOverlay(overlay, 'Компілюємо шейдери…', 0.96);
+  setOverlay(overlay, 'Компілюємо шейдери…', 0.88);
   ctx.sky.update(0, camera);
   unifyMaterials(scene);
   await warmupShaders(renderer, scene, camera);
-  await warmupDraws({ renderer, scene, camera, target: ctx.post.composer.inputBuffer, onProgress: (f) => setOverlay(overlay, `Компілюємо шейдери… ${Math.round(100 * f)}%`) });
+  await warmupDraws({ renderer, scene, camera, target: ctx.post.composer.inputBuffer, onProgress: (f) => setOverlay(overlay, null, 0.9 + 0.09 * f) });
   ctx.shadows.invalidate(); ctx.step(1 / 60); // the first whole frame, shadow passes and all, still behind the loading screen
   // what it runs on goes out with the load and with the two frame-rate reports, so slow machines can be told by their hardware
   const { gpu, software, screen: scr, view, dpr: dprDev, cores, mem } = ctx.device;

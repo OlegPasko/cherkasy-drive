@@ -61,7 +61,8 @@
 // world update), else the scene's shadowed light. A culling-only repack keeps the LOD centre of the last move, so
 // LOD and caster bands switch exactly as without culling; a pool that would overflow repacks without culling. The
 // dithered fades depend on distance alone, so a re-included tree shows no fade.
-// Exports: buildTrees, TREE_PALETTES, PARK_GREENS, PARK_PINE, PAL, BARK_REF, SHRUBS, hedgeSpots.
+// Exports: buildTrees, TREE_PALETTES, PARK_GREENS, PARK_PINE, PAL, BARK_REF, SHRUBS, hedgeSpots, and
+//   foliage(material, tiles = 0.65) -> material   a plain mesh's surface as clipped leaves (below).
 import { BufferGeometry, DoubleSide, DynamicDrawUsage, Euler, Group, InstancedInterleavedBuffer, InstancedMesh, InterleavedBufferAttribute, Matrix4, MeshBasicMaterial, MeshDepthMaterial, MeshStandardMaterial, Quaternion, RGBADepthPacking, ShaderChunk, Sphere, Vector3, Vector4 } from 'three';
 import { buildTreeGeometries, buildShrubGeometries, RECIPES } from './nature/treegeo.js';
 import { buildTreeGeometries as buildLegacyGeometries, RECIPES as LEGACY_RECIPES } from './nature/treegeo_legacy.js';

@@ -172,7 +172,7 @@ vec3 photoSurface(int s, vec2 p, vec4 m, vec4 n) {
     c = mix(g, e, bare) * wide * mid; if (s == 18) c *= vec3(0.8, 0.9, 0.8);
     gRough = 0.95; gRelief = 0.03; gTexel = c; return c;
   }
-  if (s == 4) { c = TILE(5.0, 0.45, n.b) * vec3(0.78, 0.77, 0.75) * (0.82 + 0.26 * n.r); gRough = 0.98; gRelief = 0.05; gTexel = c; return c; }
+  if (s == 4) { c = TILE(5.0, 0.45, n.b) * vec3(1.02, 1.03, 0.92) * (0.82 + 0.26 * n.r); gRough = 0.98; gRelief = 0.05; gTexel = c; return c; }
   if (s == 5) { // needles over pale sand, moss and grass in the damp spots
     c = mix(TILE(6.0, 0.5, n.b), TILE(5.0, 0.45, n.r) * vec3(0.78, 0.74, 0.7), 0.7 * smoothstep(0.55, 0.8, n.b * 0.6 + n.r * 0.4));
     c = mix(c, TILE(3.0, 0.4, n.r) * 0.85, smoothstep(0.55, 0.8, n.g) * 0.65) * wide * mid;

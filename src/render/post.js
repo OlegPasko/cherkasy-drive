@@ -1,7 +1,8 @@
 // The post chain that owns the final image (pmndrs postprocessing + n8ao):
-//   scene (linear HDR, half-float) -> N8AO contact AO -> bloom + tone mapping + exposure -> SMAA / FXAA -> sRGB screen
+//   scene (linear HDR, half-float) -> N8AO contact AO -> bloom + the film stage (film.js) + exposure -> SMAA / FXAA -> sRGB screen
 //
-//   createPostProcessing({ renderer, scene, camera, quality = 'high', daylight? }) -> post
+//   createPostProcessing({ renderer, scene, camera, quality = 'high', daylight?, film = true }) -> post
+//     film: false keeps the plain Khronos PBR Neutral tone curve (?nofilm)
 //     post.render(dt)            draw one frame (resets renderer.info first, so stats cover the whole frame)
 //     post.setSize(w, h)         CSS pixels; zero or hidden sizes are ignored until a real size arrives
 //     post.setQuality('low' | 'medium' | 'high')   AO on / resolution / glass-aware, AA kind, render scale; resets adaptive
@@ -15,12 +16,12 @@
 //                                frame: src/ui/photomode.js); a size change clears the canvas, so render before the screen shows it
 //     post.setEffect('ao' | 'bloom' | 'aa', on), post.effects -> { ao, bloom, aa }
 //     post.setExposure(ev), post.exposure; post.setBloom({ intensity, threshold }); post.setAO({ radius, intensity })
-//     post.resetHistory()        after a camera cut / teleport / resize (the chain keeps no long history; AO
-//                                accumulation is off, so this is a cheap hook for future temporal passes)
+//     post.resetHistory()        after a camera cut / teleport / resize: the film stage's meter settles at once instead
+//                                of easing over a second (AO accumulation is off, nothing else has a memory)
 //     post.composer, post.renderScale, post.hdr, post.dispose()
 // Exposure: follows daylight.state.exposure with a ~0.8 s time constant (no pumping), times the user EV offset.
 // Bloom: thresholded at ~2 / exposure in linear HDR (above the brightest sky and clouds), so only lamps, lit windows,
-// signs, glints and the sun glow; its strength rises a little at night via nightFactor. Tone mapping (PBR Neutral) and the sRGB
+// signs, glints and the sun glow; its strength rises a little at night via nightFactor. The tone curve and the sRGB
 // encode happen exactly once.
 import * as THREE from 'three';
 import {

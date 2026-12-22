@@ -24,7 +24,16 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   - Frame order: input → daylight → systems (car → traffic player sync → world → missions → HUD) → sky →
     shadows → post.
 - `src/render/` – renderer, post chain, sky and haze, daylight, shadows.
-  - The post chain is N8AO → bloom + PBR Neutral tone mapping → SMAA.
+  - The post chain is N8AO (half size) → bloom + the film stage → SMAA.
+  - `film.js` – what turns the scene's light into the picture, in place of a plain tone curve (`?nofilm` brings that back):
+    a GPU meter that eases the exposure, local exposure (a street's shade stays readable, the sky does not burn), white
+    balance from the daylight, a soft curve, a light grade, vignette and grain. Every number is in `film.look`, live.
+    `post.resetHistory()` makes it settle at once: call it on a camera cut.
+  - `worldlight.js` – two lights for every lit material, patched into three's own shader chunks when the module loads (before
+    any material compiles): the clouds' drifting shadows, and the lamps' light – street lamps and headlights splatted into a
+    map seen from above that a material reads once, whatever their number. By day it costs a compare; off at the lowest
+    level; `?nolamps` turns it off.
+  - `sky.js` – the clouds are a photographic panorama lit by the sky's own sun (`setClouds`), the painted ones without it.
   - `daylight.js` exports `nightFactor()` and `nightK`.
   - `adaptive.js` – adaptive resolution: when the real frame interval stays over 1/48 s and the CPU is not the limit, it
     lowers the render pixel ratio in ~0.2 steps (1.6 → 1.4 → 1.2 → 1.0) down to `post.minDpr` – 1 on an ordinary window,
@@ -65,7 +74,12 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   - `logo.js` – brand SVGs from `public/assets/brand/` as recoloured textures (the Everlabs plate on the car, roof signs), or in their own colours (`color: null`, the Торс disc, the URBAN letters); a new logo adds its aspect to `ASPECT`;
   - `batch.js` – spatial tiles;
   - `instances.js` – LOD pools;
-  - `textures.js` – procedural textures.
+  - `textures.js` – procedural textures;
+  - `photo.js` – the photographic textures: strips in `public/assets/look/` (leaves, ground, walls, window panes, clouds),
+    decoded in workers beside the map and turned into array textures. Everything they feed has a procedural stand-in, so a strip
+    that fails (or `?nolook`) leaves the old look. ~4 MB at the high level, half of that below it (the 512 px ground). The
+    pictures are generated, no stock and nothing to credit: `tools/look/prompts.md` says how each was asked for,
+    `node tools/look/pack.mjs` packs the originals (`tools/look/raw/`, gitignored) into the strips.
 - `src/world/` – general world systems:
   - `facade.js` and `materials.js` – the facade shader, lit windows and the `DP` part ids;
   - `buildings.js` – OSM building extrusion; townhouse rows (OSM `terrace`, or `row` from the map build: untagged outlines
@@ -100,7 +114,10 @@ See `ARCHITECTURE.md` for the module map. Where things live:
       open there up to the second floor's line, with two sides, a ceiling and no solid in the passage. `A.open` lists the
       openings, so the kit keeps doors, shop units, gates and balconies out of them (`tests/roadclear.test.mjs`).
   - `trees.js` – procedural trees with LODs and breakable items;
-    - The species (`nature/treegeo.js RECIPES`): crowns are smooth lobed puffs on limbs, a near and a mid mesh from one
+    - The species (`nature/treegeo.js RECIPES`): crowns are photographed twig sprays (`kit/photo.js` leaves) standing like
+      shingles all over a few puffs on the limbs, cut out by their alpha and lit through from behind; without the pictures
+      smooth lobed puffs. A leafy pool draws its depth first (`depthFirst` in `trees.js`), so only the front layer of leaves is
+      shaded. `foliage(material)` lays the same leaves on a plain mesh (the Rose Valley's mounds). A near and a mid mesh from one
       layout; linden, chestnut and Scots pine come in two shapes, plus maple, oak, elm, birch, fruit, a young street tree
       (`sapling`), the Lombardy poplar, the weeping willow (hanging ribbons), spruce and the hedge block. The shader gives
       every tree its own shape from the shared mesh (a squash, a twist, a crown sweep, a stretch, keyed by the tree's
@@ -482,9 +499,10 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     `tools/cherkasy/build_street.mjs` from the raw OSM extracts (`fetch_osm.mjs street` adds the street nodes;
     `build_map.mjs` and `map.json` are not involved); it downloads beside the map and is never waited for (if it lands
     after the start, the furniture is built then). Everything is
-    world-space geometry merged per 48 m cell on first use and copied into five meshes (near models with shadows, far
-    stand-ins, wires, the lamps' ground pools, one glow sprite per head) when the camera changes cell – nothing per
-    frame; distances per level in `DETAIL.street`. Lamps glow by `nightFactor()` with no real lights. Poles, shelter
+    world-space geometry merged per 48 m cell on first use and copied into four meshes (near models with shadows, far
+    stand-ins, wires, one glow sprite per head) when the camera changes cell – nothing per
+    frame; distances per level in `DETAIL.street`. Lamps glow by `nightFactor()` and light what stands round them through
+    the lamp light's map (`render/worldlight.js`), with no light objects. Poles, shelter
     walls and container sites collide, the small props do not. No prop stands on a carriageway, in a building or on
     water; a site's own ground (`clear`, `deckAt`) drops the props in it when the camera first comes within 640 m (the
     ~120 `clear` functions are too slow to ask for 20 thousand props at the load). No prop stands in a fence either: the
@@ -594,6 +612,12 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   - `missions.js` – the dispatcher and the five mission types; fines; money is stored in localStorage under
     `cherkasy.money`;
   - `testworld.js` – a small flat world for car tests.
+- `src/ui/flyin.js` – the opening: the loading screen shows a still of the city from the air (`public/assets/look/opening.webp`, shot
+  in the game at `fly.pose(0)`; `index.html #loading .open`, plain CSS), then the live camera takes the same framing over and
+  dives to the car in 5.4 s. The way down that meets no building is picked first; a car that starts elsewhere gets a white veil over
+  the change of picture; any key hurries it; none with reduced motion, in a hidden tab or with `?nofly`. The car, the missions
+  and the HUD wait for the landing, the traffic keeps the spot clear. When the city's look from there changes, take the still
+  again, or the hand-over shows.
 - `src/ui/roadsternews.js` and `roadsternews.css` – the Roadster's one-time news card after the consent card (what it
   does, that it is open from the start, the key; any key closes it, V or the button switches); seen once ->
   `cherkasy.news.roadster2` (the key moved on when the unlock went, so those who saw the old "earn it" card see it too).
@@ -719,6 +743,8 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     the Telegram bot's "🚗 Подивитись у грі" links use it.
   - `?noga` – no Google Analytics on the production site;
   - `?noadapt` – no adaptive resolution (steady pixel ratio for perf measurements);
+  - `?nofly` – no opening flight (use it for every scripted check); `?nolook` – no photographic textures; `?nofilm` – the plain tone
+    curve instead of the film stage; `?nolamps` – street lamps and headlights light nothing (all A/B switches);
   - `?nofences` – no fences (`fences.js`; A/B for perf measurements);
   - `?notreeplus` – the trees as before the greenery upgrade and no shrub layer (A/B checks of look and cost);
   - `?nofacadeplus` – the generated buildings without their type detail and entrances (the A/B switch for `plus`);
