@@ -380,7 +380,8 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
     // bridge lanes ride the hand-built decks (overpass.js, khimbridge.js, odeskabridge.js deckAt), not the terrain under them
     const decks = sites.filter((s) => s.deckAt); // two or three of the sites, not a scan of all of them per lane end
     const deckAt = (x, z) => { for (const s of decks) { const y = s.deckAt(x, z); if (y != null) return y; } return null; };
-    try { traffic = await buildCherkasyTraffic({ scene: root, map, ground, deckAt }); } catch (e) { console.error('[cherkasy] traffic failed', e); }
+    const free = (x, z) => !ground.onAsphalt(x, z) && collision.topAt(x, z).id < 0;
+    try { traffic = await buildCherkasyTraffic({ scene: root, map, ground, deckAt, free }); } catch (e) { console.error('[cherkasy] traffic failed', e); }
   }
   stage('traffic', 0.9, 'Люди…');
   if (!params.has('nopeds')) {

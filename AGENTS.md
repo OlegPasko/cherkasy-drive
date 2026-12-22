@@ -546,10 +546,16 @@ See `ARCHITECTURE.md` for the module map. Where things live:
 - `src/npc/` – everything that moves on its own:
   - `lanes.js` – the lane graph and signals (ways cut 100 m past `map.region`, where the asphalt ends); with `opts.deckAt` (a site's deck heights) the lanes of a chain with an
     OSM bridge way take the deck's height where they end on it, split into pieces of at most `DECK_STEP` (16 m) on a
-    deck so they follow a humped one;
+    deck so they follow a humped one. `map.json` thins every road on its own, so about a quarter of the points two streets
+    share are lost there; `knit` puts them back first (streets that cross, side streets that end on a road), or their
+    cars would drive through each other with no junction, lights or turns. A bridge joins others only at its ends;
   - `vehicles.js` – loads the glb models, instanced fleet, `makeMesh`; the ad tiles on vans, bus sides and backs and roof signs (tile 1 is URBAN's, paid: a quarter of the 12 m buses wear it in URBAN blue) and `makeUrbanLivery`, the URBAN box-truck livery (sides and back doors) a quarter of the box trucks wear; both are picked by `urbanDress` in `traffic.js`, which every dress hook calls last (`defaultDress` there, `dressCar` in `world/cherkasy/traffic.js`);
-  - `traffic.js` and `wrecks.js` – the traffic sim, rigid-body wrecks and dents; the car rams through
-    `ram(q)`; car-park cars stream by lot through a 128 m grid at each 0.5 s refresh (`addParkingLots`, `setParkReach`);
+  - `traffic.js` and `wrecks.js` – the traffic sim, rigid-body wrecks and dents. No car is ever inside another on its
+    way (`tests/traffic.test.mjs` checks every frame of two unseeded minutes): a new one starts only where everybody can
+    still brake (`fits`), a car looks ahead through the bends to the next stop line (`leaderOf`), and two lanes becoming one
+    give way as at a junction (`node.merge`). The car rams through `ram(q)`; car-park cars stream by lot through a
+    128 m grid at each 0.5 s refresh (`addParkingLots`, `setParkReach`). The signal posts step off the asphalt and clear of
+    anything solid (`settlePosts` in `world/cherkasy/traffic.js`);
   - `people.js` and `people/` – procedural, GPU-animated pedestrians and pigeons; `people/area.js` keeps them inside
     `map.region`, near buildings or in parks (map.json's ways run on into the fields past the region);
   - `gibs.js` – gore chunks and debris; `piece()` throws one box of a given size and colour (a fence's board).

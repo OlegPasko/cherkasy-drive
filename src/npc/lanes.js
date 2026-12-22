@@ -6,12 +6,14 @@
 //       `bridge` (posed straight between its end heights, not on the terrain under it); such a chain is cut into
 //       <= DECK_STEP m pieces over a deck, so its lanes follow a humped one
 //   net = { nodes, links, signals, stats, linksNear(x, z, r, out) -> out, phase(t, axis) -> 2 go / 1 amber / 0 stop, CYCLE }
-//     node: { id, x, z, junction, deadEnd, sig, legs, inLinks[], outLinks[], moves[] (connectors through it) }
+//     node: { id, x, z, junction, merge (a plain bend where two lanes become one: right of way as at a junction),
+//       deadEnd, sig, legs, inLinks[], outLinks[], moves[] (connectors through it) }
 //     link (one lane, straight, travel direction): { id, from, to, ax, az, dx, dz, len, heading, lane, nl, cls, main, tw,
 //       name, bridge, dens, y0, y1, edgeR, signal, axis, stopS, out[move], alt, cars[], parked }
 //       move: { link (next lane), turn 'S' | 'L' | 'R' | 'U', from (this link), node, path, cf[] (conflicting moves), pri }
 //       path: { n, x[], z[], s[], len } arc-length sampled turn / bend curve from this link's end to the next link's start
 //     signals: [{ x, y, z, ry, ax }] one head per signalised approach; axis objects { o: offset s, g: 0 | 1 }
+// Streets that cross, or one that ends on another's line, meet there even where the map holds no common point (knit).
 // Right-hand traffic: lanes sit right of the centreline; one-way ways run forward only. Nearby junction nodes (dual
 // carriageways, offset T's) form one junction; lanes stop short of the crossing carriageways and moves run through the box.
 const CLASS = { primary: 5, primary_link: 4, secondary: 4, secondary_link: 3, tertiary: 3, tertiary_link: 2, residential: 1, unclassified: 1, living_street: 0.5 };
@@ -58,6 +60,59 @@ function clipRoads(roads, R) {
     flush();
   }
   return out;
+}
+// The joints the map lost: its compiler thins every way on its own (0.3 m), and the point two streets share goes where it
+// lies on a straight stretch – 344 of the 1365 joints: cars of crossing streets drove through each other and side streets
+// ended blind at the main road. Both streets get the point again; a bridge meets others only at its ends.
+// -> { roads (those with new points are copies), n (points put into a line) }
+const KNIT = 0.35; // how far a street's line may lie from the joint it lost (m)
+function knit(roads) {
+  const CELL = 40, grid = new Map(), add = roads.map(() => []), gk = (i, j) => (i + 32768) * 65536 + (j + 32768), cell = (v) => Math.floor(v / CELL);
+  let n = 0;
+  roads.forEach((r, i) => {
+    for (let k = 0, P = r.p; k + 3 < P.length; k += 2) {
+      const ax = P[k], az = P[k + 1], ex = P[k + 2] - ax, ez = P[k + 3] - az, l = hyp(ex, ez);
+      if (l < 0.05) continue;
+      const S = { i, k, ax, az, ux: ex / l, uz: ez / l, l, br: !!r.br };
+      for (let a = cell(Math.min(ax, ax + ex) - KNIT), a1 = cell(Math.max(ax, ax + ex) + KNIT); a <= a1; a++) {
+        for (let b = cell(Math.min(az, az + ez) - KNIT), b1 = cell(Math.max(az, az + ez) + KNIT); b <= b1; b++) { const q = gk(a, b), g = grid.get(q); if (g) g.push(S); else grid.set(q, [S]); }
+      }
+    }
+  });
+  // where (x, z) lies on segment S: the distance along it, or -1 when it is off the line or at one of its own points
+  const on = (S, x, z) => { const dx = x - S.ax, dz = z - S.az, s = dx * S.ux + dz * S.uz; return s > 0.05 && s < S.l - 0.05 && Math.abs(dx * S.uz - dz * S.ux) <= KNIT ? s : -1; };
+  const near = (A, B) => A.i === B.i && Math.abs(A.k - B.k) <= 2; // neighbours on one street always touch
+  roads.forEach((r, i) => { // a point of one street on another's line (or on its own: a loop)
+    for (let k = 0, P = r.p; k < P.length; k += 2) {
+      if (r.br && k > 0 && k < P.length - 2) continue;
+      const x = P[k], z = P[k + 1];
+      for (const S of grid.get(gk(cell(x), cell(z))) ?? []) {
+        if (S.br || S.i === i && (S.k === k || S.k === k - 2)) continue;
+        const s = on(S, x, z);
+        if (s >= 0) { add[S.i].push([S.k, s, x, z]); n++; }
+      }
+    }
+  });
+  for (const [q, g] of grid) for (let a = 0; a < g.length; a++) for (let b = a + 1; b < g.length; b++) { // two lines that cross
+    const A = g[a], B = g[b];
+    if (A.br || B.br || near(A, B)) continue;
+    const d = A.ux * B.uz - A.uz * B.ux;
+    if (Math.abs(d) < 1e-6) continue;
+    const dx = B.ax - A.ax, dz = B.az - A.az, s = (dx * B.uz - dz * B.ux) / d, t = (dx * A.uz - dz * A.ux) / d;
+    if (!(s > 0 && s < A.l && t > 0 && t < B.l)) continue;
+    const x = A.ax + A.ux * s, z = A.az + A.uz * s;
+    if (gk(cell(x), cell(z)) !== q) continue; // (met in another cell)
+    // one that has a point there already was joined above (or is a joint the map kept)
+    const ends = (S, T) => on(T, S.ax, S.az) >= 0 || on(T, S.ax + S.ux * S.l, S.az + S.uz * S.l) >= 0;
+    if (Math.min(s, A.l - s, t, B.l - t) <= 0.05 || ends(A, B) || ends(B, A)) continue;
+    add[A.i].push([A.k, s, x, z]); add[B.i].push([B.k, t, x, z]); n++;
+  }
+  return { n, roads: roads.map((r, i) => {
+    const a = add[i].sort((p, q) => p[0] - q[0] || p[1] - q[1]), P = [];
+    if (!a.length) return r;
+    for (let k = 0, j = 0; k < r.p.length; k += 2) { P.push(r.p[k], r.p[k + 1]); for (; j < a.length && a[j][0] === k; j++) P.push(a[j][2], a[j][3]); }
+    return { ...r, p: P };
+  }) };
 }
 function cumLen(P) { const s = [0]; for (let i = 2; i < P.length; i += 2) s.push(s[s.length - 1] + hyp(P[i] - P[i - 2], P[i + 1] - P[i - 1])); return s; }
 function turnKind(ax, az, bx, bz) {
@@ -110,7 +165,7 @@ export function buildLaneNetwork(map, ground, opts = {}) {
   const R = map?.region || { x0: -1e9, x1: 1e9, z0: -1e9, z1: 1e9 };
   // map.json keeps whole ways that only touch the region (some run 600 m out); the ground paints asphalt to only
   // REGION_PAD past it, so lanes are cut there too: no traffic out on the grass beyond the map
-  const roads = clipRoads((map?.roads || []).filter(r => r.k === 'm' && CLASS[r.c] !== undefined && r.p && r.p.length >= 4), map?.region);
+  const { roads, n: knitted } = knit(clipRoads((map?.roads || []).filter(r => r.k === 'm' && CLASS[r.c] !== undefined && r.p && r.p.length >= 4), map?.region));
   const empty = () => ({ nodes: [], links: [], signals: [], stats: { links: 0, nodes: 0, junctions: 0, signals: 0, ms: 0 }, linksNear: (x, z, r, out = []) => out, phase: signalPhase, CYCLE });
   if (!roads.length) return empty();
 
@@ -232,7 +287,7 @@ export function buildLaneNetwork(map, ground, opts = {}) {
 
   // ---- nodes
   const nodes = [], links = [], byRoot = new Map();
-  const newNode = (x, z, junction) => { const n = { id: nodes.length, x, z, junction, deadEnd: false, sig: false, legs: 0, inLinks: [], outLinks: [], moves: [], occ: [] }; nodes.push(n); return n; };
+  const newNode = (x, z, junction) => { const n = { id: nodes.length, x, z, junction, merge: false, deadEnd: false, sig: false, legs: 0, inLinks: [], outLinks: [], moves: [], occ: [] }; nodes.push(n); return n; };
   const jNode = (v) => { const r = root(v); let n = byRoot.get(r); if (!n) { n = newNode(0, 0, true); n.nv = 0; byRoot.set(r, n); } return n; };
   for (const v of verts.values()) if (v.deg > 0) { const n = jNode(v); n.x += v.x; n.z += v.z; n.nv++; }
   for (const n of nodes) { n.x /= n.nv; n.z /= n.nv; delete n.nv; }
@@ -450,14 +505,15 @@ export function buildLaneNetwork(map, ground, opts = {}) {
     n.sig = true;
   }
 
-  // ---- conflicts between moves through the same junction (crossing or merging paths from different lanes)
+  // ---- conflicts between moves through the same junction (crossing or merging paths from different lanes); two lanes that
+  // become one at a bend are such a place too
   for (const n of nodes) {
-    if (!n.junction || n.moves.length < 2) continue;
+    if (n.moves.length < 2) continue;
     const M = n.moves;
     for (let a = 0; a < M.length; a++) for (let b = a + 1; b < M.length; b++) {
       const p = M[a], q = M[b];
       if (p.from === q.from) continue;
-      if (p.link === q.link || pathsTouch(p.path, q.path)) { p.cf.push(q); q.cf.push(p); }
+      if (p.link === q.link || n.junction && pathsTouch(p.path, q.path)) { p.cf.push(q); q.cf.push(p); n.merge ||= !n.junction; }
     }
   }
 
@@ -476,7 +532,7 @@ export function buildLaneNetwork(map, ground, opts = {}) {
   for (const n of nodes) for (const mv of n.moves) delete mv.path._rs;
   const nJ = nodes.filter(n => n.junction && n.moves.length).length;
   return { nodes, links, signals, linksNear, phase: signalPhase, CYCLE,
-    stats: { chains: chains.length, live: live.length, links: links.length, nodes: nodes.length, junctions: nJ, signals: sigNodes.length, ms: Math.round(performance.now() - t0) } };
+    stats: { chains: chains.length, live: live.length, links: links.length, nodes: nodes.length, junctions: nJ, signals: sigNodes.length, knitted, ms: Math.round(performance.now() - t0) } };
 }
 
 // true when two paths come within about a car width of each other anywhere (both resampled every ~1.5 m)

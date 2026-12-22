@@ -1,5 +1,6 @@
-// Wrecks: traffic cars knocked out of lane-following become free rigid boxes (gravity, tumbling, sliding, sleeping),
-// knock other cars over ("bowling"), take dents and spit debris. Also the player's ram against traffic.
+// Wrecks: traffic cars knocked out of lane-following become free rigid boxes (gravity, tumbling, sliding, sleeping; one
+// left standing on its bumper topples onto its wheels), knock other cars over ("bowling"), take dents and spit debris.
+// Also the player's ram against traffic.
 //   createWrecks({ scene, models, query, retire, heightAt }) -> W
 //     models: vehicles.js models (makeMesh for dents; null = headless); query(x, z, r, out) -> live cars near a point;
 //     retire(car): take a live car out of the lanes (traffic.js); heightAt(x, z): ground fallback when no solid is set
@@ -371,6 +372,16 @@ export function createWrecks({ scene = null, models = null, query = () => [], re
     }
   }
 
+  // a box can balance on its end, but a car does not stay standing on its bumper: it topples over the bumper's edge onto
+  // its wheels, at twice the speed that just takes it over (three tries: one wedged between walls may stay)
+  function topple(w) {
+    if (Math.abs(_v.set(1, 0, 0).applyQuaternion(w.q).y) < 0.9 || (w.topples = (w.topples ?? 0) + 1) > 3) return false;
+    const { x, z } = _u.set(0, 1, 0).applyQuaternion(w.q).setY(0).normalize(), r2 = w.hl * w.hl + w.hh * w.hh; // (its roof's side)
+    const k = 2 * Math.sqrt(1.5 * G * (Math.sqrt(r2) - w.hl) / r2);
+    w.w.set(-z * k, 0, x * k); w.v.set(-x * k * w.hl, k * w.hh, -z * k * w.hl); w.still = 0;
+    return true;
+  }
+
   function update(dt, camera) {
     if (!(dt > 0)) return;
     dt = Math.min(dt, 0.1); time += dt;
@@ -398,7 +409,7 @@ export function createWrecks({ scene = null, models = null, query = () => [], re
       const w = list[i];
       if (!w.sleep) {
         statics(w); bowl(w);
-        if (w.v.lengthSq() < SLEEP_V * SLEEP_V && w.w.lengthSq() < SLEEP_W * SLEEP_W) { w.still += dt; if (w.still > SLEEP_AFTER) { w.sleep = true; w.asleep = 0; w.v.set(0, 0, 0); w.w.set(0, 0, 0); } }
+        if (w.v.lengthSq() < SLEEP_V * SLEEP_V && w.w.lengthSq() < SLEEP_W * SLEEP_W) { w.still += dt; if (w.still > SLEEP_AFTER && !topple(w)) { w.sleep = true; w.asleep = 0; w.v.set(0, 0, 0); w.w.set(0, 0, 0); } }
         else w.still = 0;
         if (w.p.y < -200 || !Number.isFinite(w.p.x + w.p.y + w.p.z)) { removeAt(i); continue; }
       } else {
