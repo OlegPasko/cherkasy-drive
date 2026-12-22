@@ -2,7 +2,8 @@
 // crossings, standing groups on squares, scripted mission actors and pigeon flocks.
 //   createPeople({ scene, map, ground, buildings?, traffic?, gibs?, opts? }) -> api
 //     scene: THREE.Object3D to add to; map: map.json; ground: { heightAt(x, z), onAsphalt?(x, z), isWater?(x, z),
-//       isBuilding?(x, z) } (missing classifiers are rasterised from map.asphalt / map.water / buildings);
+//       isBuilding?(x, z) (missing classifiers are rasterised from map.asphalt / map.water / buildings),
+//       aside?(q, tx, tz) (moves q = { x, z }, a spot on a way along (tx, tz), round what stands on the pavement) };
 //     buildings: map_buildings.json footprints [{ p, k }]; traffic: optional (setPeds(api), carNear(x, z, r) or
 //       sim.cars() for crossing waits); gibs: optional npc/gibs.js debris (hit bursts)
 //     opts: { maxWalkers = 1400, density = 1, radius = 250, birds = true, blobs = true, budgetMs = 2,
@@ -44,6 +45,7 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
   const isBuilding = ground.isBuilding ? (x, z) => ground.isBuilding(x, z) : (x, z) => bMask.has(x, z);
   const isAsphalt = ground.onAsphalt ? (x, z) => ground.onAsphalt(x, z) : (x, z) => aMask.has(x, z);
   const isWater = ground.isWater ? (x, z) => ground.isWater(x, z) : (x, z) => wMask.has(x, z);
+  const aside = ground.aside ?? (() => {});
   const standY = opts.standY || ((x, z, road) => H(x, z) + (road ? 0.02 : 0.19));
   const area = opts.area === false ? null : createWalkArea({ region: map.region, buildings: blds, cover: map.cover });
   const net = createNetwork({ map, isBuilding, isAsphalt, isWater, allow: area?.has, cell: CELL });
@@ -133,7 +135,7 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
       const w = Math.floor(r() * cs.wide.length / 2) * 2, P = net.paths[cs.wide[w]];
       net.place(P, cs.wide[w + 1], 0, tmp);
       const lat = (tmp.lo + tmp.hi) / 2 + (r() - 0.5) * (tmp.hi - tmp.lo) * 0.4;
-      net.place(P, cs.wide[w + 1], lat, tmp);
+      net.place(P, cs.wide[w + 1], lat, tmp); aside(tmp, tmp.tx, tmp.tz);
       const size = r() < 0.25 ? 1 : 2 + Math.floor(r() * 2.2), a0 = r() * 6.283, cx = tmp.x, cz = tmp.z;
       for (let k = 0; k < size; k++) {
         const seed = hash2(c.ix, c.iz, 1000 + g * 8 + k), p = person(makeLook(seed), seed, 1);
@@ -271,7 +273,7 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
     const dir = u2 < 1 ? 1 : u2 > Q.n - 2 ? -1 : w.rng() < 0.5 ? 1 : -1;
     net.place(Q, u2, 0, tmp);
     const lat = dir > 0 ? w.side * tmp.hi : w.side * tmp.lo;
-    net.place(Q, u2, lat, tmp);
+    net.place(Q, u2, lat, tmp); aside(tmp, tmp.tx, tmp.tz);
     w.hop = { x0: p.x - (w.dash?.ox ?? 0), z0: p.z - (w.dash?.oz ?? 0), x1: tmp.x, z1: tmp.z, t: 0, len: Math.max(0.2, Math.hypot(tmp.x - p.x, tmp.z - p.z)), road: l.road };
     w.prev = w.path.id; w.prevT = time; w.path = Q; w.u = u2; w.dir = dir; w.lat = lat;
     return true;
@@ -333,7 +335,7 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
           const t = w.dir > 0 ? w.side * tmp.hi : w.side * tmp.lo;
           const latT = t + w.dir * w.bias;
           w.lat += (latT - w.lat) * Math.min(1, dt * 1.2);
-          net.place(w.path, w.u, w.lat, tmp);
+          net.place(w.path, w.u, w.lat, tmp); aside(tmp, tmp.tx, tmp.tz);
           p.x = tmp.x; p.z = tmp.z; p.road = !!tmp.road;
         }
       }

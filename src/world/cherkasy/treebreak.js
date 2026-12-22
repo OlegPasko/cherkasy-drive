@@ -1,6 +1,7 @@
 // Car mode: trees rammed at speed snap off. The trunk solid is switched off in the collision world, a jagged stump
 // stays, the tree itself (its item in src/world/trees.js, all LODs follow) topples away from the hit, bounces once and
-// lies on the ground; bark / wood splinters fly at the break and leaves scatter where the crown lands.
+// lies on the ground; bark / wood splinters fly at the break and leaves scatter where the crown lands. A tree on a stand
+// (item.stand: how high its foot rises, m; the firs of holidays.js) leaves no stump: it goes over whole, stand and all.
 //
 //   createTreeBreaker({ scene, trees, collision, trunks, debris }) -> { hit(q) -> { n, keep }, update(dt, camPos), stats() }
 //     trees: buildTrees() result; collision: collision world (disable(id)); trunks: Map<tree item, solid id> of the
@@ -48,7 +49,7 @@ export function createTreeBreaker({ scene, trees, collision = null, trunks = nul
     const it = e.it, y0 = it.y;
     const id = trunks?.get(it);
     if (id !== undefined && id >= 0) collision?.disable(id);
-    if (nStump < MAX_STUMPS) {
+    if (!it.stand && nStump < MAX_STUMPS) {
       q4.setFromAxisAngle(up, Math.random() * Math.PI * 2);
       m4.compose(p3.set(it.x, y0 - 0.05, it.z), q4, s3.set(e.r * 0.95, STUMP_H + 0.05, e.r * 0.95));
       stumps.setMatrixAt(nStump++, m4); stumps.count = nStump; stumps.instanceMatrix.needsUpdate = true;
@@ -56,8 +57,8 @@ export function createTreeBreaker({ scene, trees, collision = null, trunks = nul
     // turn the crown toward the fall direction, then tip it about local x (rx > 0 tips the top toward (sin ry, cos ry))
     const d = Math.hypot(vx, vz) || 1;
     it.ry = Math.atan2(vx / d, vz / d) + (Math.random() - 0.5) * 0.5;
-    it.rz = (Math.random() - 0.5) * 0.12; it.rx = 0.02; it.y = y0 + STUMP_H;
-    falling.push({ e, ang: 0.02, w: 0.35 + Math.min(1.6, speed * 0.045), rest: 1.42 + Math.random() * 0.08, bounced: false });
+    it.rz = (Math.random() - 0.5) * 0.12; it.rx = 0.02; if (!it.stand) it.y = y0 + STUMP_H;
+    falling.push({ e, y0, ang: 0.02, w: 0.35 + Math.min(1.6, speed * 0.045), rest: (it.stand ? 1.62 : 1.42) + Math.random() * 0.08, bounced: false });
     const col = barkOf(it);
     debris?.shards(it.x, y0 + STUMP_H, it.z, vx * 0.35, 2.5, vz * 0.35, 14, [col, col, WOOD], 0.06, 0.45, 5, 0.35, 120);
   }
@@ -101,6 +102,7 @@ export function createTreeBreaker({ scene, trees, collision = null, trunks = nul
           if (!f.bounced && f.w > 0.9) { f.bounced = true; f.w *= -0.22; scatterLeaves(f); }
           else { done = true; if (!f.bounced) scatterLeaves(f); }
         }
+        if (f.e.it.stand) f.e.it.y = f.y0 + f.e.it.stand * Math.sin(Math.min(f.ang, Math.PI / 2)); // up onto the edge of its skirt
         f.e.it.rx = f.ang; // assigning a live field re-poses the tree at every LOD on the next trees.update
         if (done) falling.splice(i, 1);
       }

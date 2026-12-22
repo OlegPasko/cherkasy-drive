@@ -25,7 +25,8 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     shadows → post.
 - `src/render/` – renderer, post chain, sky and haze, daylight, shadows.
   - The post chain is N8AO → bloom + PBR Neutral tone mapping → SMAA.
-  - `daylight.js` exports `nightFactor()` and `nightK`.
+  - `daylight.js` exports `nightFactor()` and `nightK`; `setClouds(v)` sets the least overcast every preset gets (the winter
+    holidays).
   - `adaptive.js` – adaptive resolution: when the real frame interval stays over 1/48 s and the CPU is not the limit, it
     lowers the render pixel ratio in ~0.2 steps (1.6 → 1.4 → 1.2 → 1.0) down to `post.minDpr` – 1 on an ordinary window,
     0.75 on one over 1300 CSS px high and 0.5 over 1900 (a 1440p / 4K monitor at 100 % scaling), 0.5 at the lowest
@@ -142,6 +143,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     rails, the shore's wet bands and foam): a chunk beyond its class's distance is not drawn. The ground owns the
     registry (`ground.drawDist`); the distances come from `DETAIL.ground` in `city.js`;
   - `water.js`;
+  - `snowfall.js` – light snow round the camera, one GPU-animated mesh fixed to the world (only in the winter holidays);
   - `collision.js` – boxes, cylinders and prisms in a grid, with `walkSlope`; `cut(id, parts)` swaps a solid for what is
     left of it while the game runs (a broken fence), without rebuilding the grid.
 - `src/world/cherkasy/` – the city itself:
@@ -463,6 +465,15 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     cross over at the loop's ends, it heels, bobs, the sails flog head to wind; a foam wake; masthead and red / green bow lights
     by `nightK`. Its `collide(p, r, h)` (hull box + mast) joins `world.collideDynamic` after the traffic, so the car cannot
     drive or fly through it. Five draw calls, ~3.1k vertices; `tests/yacht.test.mjs`.
+  - `holidays.js` – the winter holidays, every year from 22 December to 7 January by the calendar in Kyiv (`isHoliday`, asked
+    once at the load; `?holiday` / `?noholiday`): light snow under a paler sky, and ~80 decorated firs on бульвар Шевченка. They
+    stand in the gaps of the promenade's two rows of trees (`firSpots`: 40 m apart or more, their boughs clear of the
+    carriageways, trunks, street props and the footpaths across) and are ordinary items of the tree system (variant `xmas`:
+    a spruce with `still`, so what hangs on it fits), so they collide, cast shadows and get rammed like any tree; `item.stand`
+    makes `treebreak.js` tip one over whole, without a stump. Baubles, star, stand and presents are two instanced meshes
+    within 180 / 120 / 80 m; the garlands are one cloud of points and their light on the paving one mesh, on
+    `street.js`'s lamp shaders. A fallen fir goes dark and its presents fly. People walk round a standing one (`aside`, which
+    `people.js` asks for every walker's spot). ~0.3 ms a frame; `tests/holidays.test.mjs`.
   - `billboards.js` – roadside billboards sold through the bot: the `BILLBOARDS` list (spot, facing, art) and the
     builder; unsold ones show the "ваша реклама / @driver_game_bot" placeholder. The header says how to add a real one.
   - `carparks.js` – parked cars on the ordinary car parks: map.json `parking` (the open-air OSM lots; build_map leaves
@@ -732,6 +743,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   - `?nofacadeplus` – the generated buildings without their type detail and entrances (the A/B switch for `plus`);
   - `?stilltime` – the clock stands still (the game runs a day per hour of play and skips the night, `startGame` in `main.js`);
   - `?nostreet` – no street furniture (`street.js`): the A/B switch for its cost;
+  - `?holiday` / `?noholiday` – the winter holidays (`holidays.js`: snow, the firs) on or off whatever the date;
   - `?nodoorclear` – props, trees and shrubs may stand in front of the generated buildings' doors again (`doorways.js`; A/B);
   - `?nosound` – no sound at all (no AudioContext, nothing fetched, the radio muted); use it for every dev and test run;
   - `?mobile` / `?desktop` – force the phone map page or the game (`src/mapview.js`).

@@ -41,6 +41,7 @@
 //   street.props(kind?) -> [{ x, y, z, ry, kind, alive, solid (its collider's id, -1 none), hx, hz (half sizes on the ground, local x / z) }]   (tests) kind: 'lamp' | 'pole' | 'bench' | 'bin' | 'stop' | 'cross' | 'container' | 'shelter'
 //   street.spans() -> [[ax, ay, az, bx, by, bz, sag]]   (tests) the two outer wires of every live utility span
 //   street.root   the group (five meshes: near, far, wires, pools, glow), street.lampCount
+//   POOL_VERT / POOL_FRAG, GLOW_VERT / GLOW_FRAG   the pools' and the sprites' shaders (holidays.js lights its firs with them)
 // Draw cost: five draw calls (three by day), +2 for the near mesh in the shadow cascades. Everything is world-space
 // geometry merged per 48 m cell on first use (a cell's arrays are cached) and copied into one buffer per mesh when the
 // camera changes cell, so a frame costs nothing but a cell compare.
@@ -188,7 +189,7 @@ function shelterTpl(L, D, lod) {
 }
 
 // ---------------------------------------------------------------------------------------------- materials
-const POOL_VERT = /* glsl */`
+export const POOL_VERT = /* glsl */`
 attribute vec3 tint;
 uniform float uReach;
 varying vec2 vUv; varying vec3 vTint; varying float vFade;
@@ -200,7 +201,7 @@ void main() {
   vFade = 1.0 - smoothstep( uReach * 0.7, uReach, length( mvPosition.xyz ) );
   #include <fog_vertex>
 }`;
-const POOL_FRAG = /* glsl */`
+export const POOL_FRAG = /* glsl */`
 uniform float uNight;
 varying vec2 vUv; varying vec3 vTint; varying float vFade;
 #include <fog_pars_fragment>
@@ -214,10 +215,14 @@ void main() {
   #endif
 }`;
 // the glow sprites: a lamp's world size in pixels, never under uMin px (then dimmed by how much it was enlarged, so a
-// far lamp is a faint dot, not an HDR blob for the bloom) nor over uMax; `size` 0 = a lamp a site cleared
-const GLOW_VERT = /* glsl */`
+// far lamp is a faint dot, not an HDR blob for the bloom) nor over uMax; `size` 0 = a lamp a site cleared. TWINKLE: the
+// garlands of holidays.js, each bulb at its own moment (phase 0..1)
+export const GLOW_VERT = /* glsl */`
 attribute vec3 tint; attribute float size;
 uniform float uPx, uReach, uNight, uMin, uMax;
+#ifdef TWINKLE
+attribute float phase; uniform float uTime;
+#endif
 varying vec3 vTint;
 #include <fog_pars_vertex>
 void main() {
@@ -226,11 +231,14 @@ void main() {
   float d = length( mvPosition.xyz ), px = size * uPx * projectionMatrix[ 1 ][ 1 ] / max( - mvPosition.z, 0.5 );
   float k = clamp( px / uMin, 0.0, 1.0 );
   vTint = tint * ( uNight * mix( 0.22, 1.0, k * k ) * ( 1.0 - smoothstep( uReach * 0.75, uReach, d ) ) );
+  #ifdef TWINKLE
+    vTint *= 0.62 + 0.38 * sin( uTime * 2.1 + phase * 6.2832 );
+  #endif
   gl_PointSize = clamp( px, uMin, uMax );
   if ( d > uReach || size <= 0.0 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 ); // out of reach, or gone: off the screen
   #include <fog_vertex>
 }`;
-const GLOW_FRAG = /* glsl */`
+export const GLOW_FRAG = /* glsl */`
 varying vec3 vTint;
 #include <fog_pars_fragment>
 void main() {

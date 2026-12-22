@@ -74,6 +74,7 @@ import { createSiteProxies } from './proxies.js';
 import { buildCarParks } from './carparks.js';
 import { buildStreet } from './street.js';
 import { startFences } from './fences.js';
+import { isHoliday, firSpots, createHolidays } from './holidays.js';
 
 // Oleg's site modules, resolved at build time; a file that does not exist yet is simply absent
 const SITE_MODULES = import.meta.glob(['./landmarks.js', './frame.js', './restinn.js', './yalynka.js', './pagorb.js', './rosevalley.js',
@@ -321,6 +322,10 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   const hedges = treePlus ? guard('hedges', () => hedgeRows({ ground, occ, clear: isCleared }), []) : []; // the OSM hedges (shrubbery.js)
   const spots = treeSpots({ map, ground, footprints: B.footprints, occ, clear: cleared, plus: treePlus, doors: doorClear,
     extra: sites.flatMap((s) => s.spots ?? []).concat(hedges), sparse: shore ? (x, z) => shore.lowK(x, heightAt(x, z), z) : null });
+  // the winter holidays (holidays.js): decorated firs on бульвар Шевченка, stood among the trees that are there
+  const holiday = isHoliday(new Date(), params), firs = holiday && treePlus ? guard('holiday firs', () => firSpots({ map, spots, onAsphalt: ground.onAsphalt, street: streetData }), []) : [];
+  for (const s of firs) spots.push({ ...s, y: heightAt(s.x, s.z) + 0.15 });
+  if (spots.stats) spots.stats.extra += firs.length;
   // floorY: the lowest terrain (carved ravines included) bounds how far a tree shadow can fall
   const trees = buildTrees({ scene: root, T, spots, plus: treePlus, maxScale: 3.2, heightAt, floorY: hf.data.grid.reduce((m, h) => Math.min(m, h), Infinity) - 5 });
   // The shrub layer (shrubbery.js: bushes by the houses, front gardens, park belts) is not waited for: it is laid
@@ -375,6 +380,8 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
 
   // street life: traffic on the carriageways, people on the pavements, shared debris (each isolated)
   const debris = createGibs(root, (x, z, y) => collision.groundHeight(x, z, y ?? 1e4), { blood: params.has('blood') });
+  const holidays = holiday ? guard('holidays', () => createHolidays({ scene: root, trees, heightAt, debris })) : null; // light snow, the firs' decorations
+  if (holidays) water.reflectSkip(holidays.root);
   let traffic = null, people = null, carParks = null;
   if (!params.has('notraffic')) {
     // bridge lanes ride the hand-built decks (overpass.js, khimbridge.js, odeskabridge.js deckAt), not the terrain under them
@@ -385,7 +392,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   }
   stage('traffic', 0.9, 'Люди…');
   if (!params.has('nopeds')) {
-    people = guard('people', () => createPeople({ scene: root, map, ground: { heightAt, onAsphalt: ground.onAsphalt, isWater: ground.isWater, isBuilding: (x, z) => occ.get(x, z) === 1 },
+    people = guard('people', () => createPeople({ scene: root, map, ground: { heightAt, onAsphalt: ground.onAsphalt, isWater: ground.isWater, isBuilding: (x, z) => occ.get(x, z) === 1, aside: holidays?.aside },
       buildings: map.buildings, traffic, gibs: debris }));
   }
   if (traffic) {
@@ -480,7 +487,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       landmarks.update?.(dt, camera); hero.update?.(dt, camera); yalynka.update?.(dt, camera);
       for (const s of sites) s.update?.(dt, camera);
       farCull.update(camPos); proxies?.update(camPos);
-      street?.update(dt, camera);
+      street?.update(dt, camera); holidays?.update(dt, camera);
       debris.update(dt); treeBreak.update(dt);
       try { traffic?.update(dt, camera); people?.update(dt, camera); } catch (e) { if (!lifeErr) { lifeErr = true; console.error('[cherkasy] life update failed', e); } }
     },
@@ -489,7 +496,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       camPos.copy(camera.position);
       Bld.update(camPos); trees.update(0, camPos, camera); farCull.update(camPos); proxies?.update(camPos);
       ground.update(0, camera);
-      street?.view(camera);
+      street?.view(camera); holidays?.view(camera);
       fences?.update(camPos);
       if (relight) {
         landmarks.update?.(0, camera); hero.update?.(0, camera); yalynka.update?.(0, camera);
@@ -506,10 +513,10 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       water.setReflection(D.water.on, D.water);
       ground.setDetail(D.ground);
       streetDetail = D.street; street?.setDetail(streetDetail);
-      fences?.setQuality(q); // its own table (fences.js QUALITY)
+      fences?.setQuality(q); holidays?.setQuality(q); // their own tables (QUALITY in both)
     },
     stats: () => ({ loadMs: world.loadMs, stages, solids: collision.count, zips: zips.count, buildings: Bld.stats(), ground: ground.stats, trees: trees.stats(),
-      spots: spots.stats, shrubSpots: shrubStats, carParks: carParks?.stats() ?? null, farCull: farCull.stats(), proxies: proxies?.stats() ?? null, traffic: traffic?.stats() ?? null, people: people?.stats?.() ?? null, treeBreak: treeBreak.stats(), sites: sites.length, modules: Object.keys(S) }),
+      spots: spots.stats, shrubSpots: shrubStats, carParks: carParks?.stats() ?? null, farCull: farCull.stats(), proxies: proxies?.stats() ?? null, traffic: traffic?.stats() ?? null, people: people?.stats?.() ?? null, treeBreak: treeBreak.stats(), holidays: holidays?.stats() ?? null, sites: sites.length, modules: Object.keys(S) }),
   };
   world.cherkasy.proxies = proxies = guard('proxies', () => createSiteProxies({ parent: root, roots: siteRoots, places: world.places, map, skip, heightAt, facadeMat, detailMat }));
   world.street = street; // street.js api (stats, setDetail), null with ?nostreet

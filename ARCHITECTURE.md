@@ -37,6 +37,7 @@ the Dnipro, +z south-east, origin at Soborna square).
         drawdist.js           draw distances per class for chunked small detail (kerb faces, road paint, sleepers, rails,
                               the shore's wet bands and foam); the ground owns the registry (ground.drawDist)
         water.js              river surface, reflections, wet shoreline bands
+        snowfall.js           light snow round the camera, animated in the shader (the winter holidays)
         collision.js          static collision world: grid of boxes / cylinders / prisms; ray, ground height,
                               capsule / box push-out
         cherkasy/             Oleg's Cherkasy modules: landmarks, ground, city assembly; proxies.js: far boxes for the hand-built buildings
@@ -46,6 +47,7 @@ the Dnipro, +z south-east, origin at Soborna square).
                               benches, bins) from map_street.json, merged per 48 m cell into five meshes round the camera
                               fences.js + fencework.js (worker) + fencebreak.js: the city's fences from map_fences.json, and
                               how a car breaks through them (the solid is cut, the shader leaves the hole out)
+                              holidays.js: 22 December to 7 January: decorated firs on бульвар Шевченка (trees.js items), snow
                               roadcensus.js: on demand, what stands on the roads and paths (houses, trees, lamps, fences)
       npc/
         lanes.js              lane graph from OSM roads; junctions; traffic lights
