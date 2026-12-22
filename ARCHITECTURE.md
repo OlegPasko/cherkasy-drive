@@ -28,7 +28,7 @@ the Dnipro, +z south-east, origin at Soborna square).
         textures.js           procedural canvas textures (asphalt, pavement, grass, brick, plaster, glass)
       world/
         facade.js             building facade material: window grid, floors, lit windows at night, per-building style
-        buildings.js          extruded OSM footprints -> walls + roofs using facade.js
+        buildings.js          extruded OSM footprints -> walls + roofs using facade.js; archways where a road runs through
         trees.js              procedural low-poly trees, instanced LODs, breakable items
         nature/               treegeo.js: the species' meshes (treegeo_legacy.js: the old ones, ?notreeplus);
                               shrubs.js: the shrub layer (instanced bushes, scenery only, its own short draw distance)
@@ -43,6 +43,9 @@ the Dnipro, +z south-east, origin at Soborna square).
                               (a few thousand triangles + a map of surface ids) beyond the level's far distance
                               street.js: the generated streets' furniture (lamps, utility poles and wires, bus stops,
                               benches, bins) from map_street.json, merged per 48 m cell into five meshes round the camera
+                              fences.js + fencework.js (worker) + fencebreak.js: the city's fences from map_fences.json, and
+                              how a car breaks through them (the solid is cut, the shader leaves the hole out)
+                              roadcensus.js: on demand, what stands on the roads and paths (houses, trees, lamps, fences)
       npc/
         lanes.js              lane graph from OSM roads; junctions; traffic lights
         vehicles.js           loads public/assets/vehicles/*.glb; instanced bodies with LOD and paint colours

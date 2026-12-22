@@ -13,7 +13,8 @@
 //     site's lot are dropped (a site's clear(x, z), its footprints, the OSM buildings it replaces + 4 m, the railway
 //     cutting's overlay), the rest is built and lands when the worker answers – normally still during the load
 //   fences = { root, ready: Promise, update(camPos), setQuality('low' | 'medium' | 'high'), stats(),
-//     hit(q) -> { n, keep, severity }   the car's box ran into one: it breaks (fencebreak.js), arm({ debris, hedges }) }
+//     hit(q) -> { n, keep, severity }   the car's box ran into one: it breaks (fencebreak.js), arm({ debris, hedges }),
+//     owns(id) -> is this solid one of the fences' }
 // One mesh per 512 m chunk, one material (the atlas of fencework.js, alpha-tested, double-sided, tinted by vertex
 // colour). A chunk beyond `far` is not drawn, beyond `near` it draws only its panels (the first `lite` indices: 2
 // triangles a run), and only within `shadow` it casts, its panels alone (QUALITY below); re-checked after the camera moved 8 m. The
@@ -182,7 +183,7 @@ export function startFences({ url, root, params = new URLSearchParams(globalThis
   }
 
   const api = {
-    root: group, ready: null, hit: breaker.hit, arm: breaker.arm,
+    root: group, ready: null, hit: breaker.hit, arm: breaker.arm, owns: breaker.owns,
     update(cam) {
       if (!chunks.length || !cam || (!dirty && cam.distanceToSquared(last) < STEP * STEP)) return;
       dirty = false; last.copy(cam); breaker.near(cam.x, cam.z);

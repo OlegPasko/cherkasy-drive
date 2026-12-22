@@ -86,6 +86,9 @@ See `ARCHITECTURE.md` for the module map. Where things live:
       props are theirs. `?nodoorclear` turns the three off; `world.cherkasy.doorCensus()` counts what stands in an
       approach. A main-street shop porch (the old kit, `dressApt`) follows the entrances' carriageway rule too
       (`roadAt`): a porch that would reach a carriageway becomes a 0.55 m doorstep, or nothing where even that would.
+    - Archways: a building with `arch` in the map (a road runs through it, `tools/cherkasy/fit_roads.mjs`) has its walls
+      open there up to the second floor's line, with two sides, a ceiling and no solid in the passage. `A.open` lists the
+      openings, so the kit keeps doors, shop units, gates and balconies out of them (`tests/roadclear.test.mjs`).
   - `trees.js` – procedural trees with LODs and breakable items;
     - The species (`nature/treegeo.js RECIPES`): crowns are smooth lobed puffs on limbs, a near and a mid mesh from one
       layout; linden, chestnut and Scots pine come in two shapes, plus maple, oak, elm, birch, fruit, a young street tree
@@ -129,7 +132,8 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     rails, the shore's wet bands and foam): a chunk beyond its class's distance is not drawn. The ground owns the
     registry (`ground.drawDist`); the distances come from `DETAIL.ground` in `city.js`;
   - `water.js`;
-  - `collision.js` – boxes, cylinders and prisms in a grid, with `walkSlope`.
+  - `collision.js` – boxes, cylinders and prisms in a grid, with `walkSlope`; `cut(id, parts)` swaps a solid for what is
+    left of it while the game runs (a broken fence), without rebuilding the grid.
 - `src/world/cherkasy/` – the city itself:
   - `city.js` – `buildCherkasy`, which returns the world; its API is documented in the file header;
   - `ground.js` – terrain, roads, markings, kerbs and shore, built in workers;
@@ -480,6 +484,10 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     through a solid, and asks again when the collision world grows (the fences land from a worker). No prop stands in a
     door's approach (`doorways.js`): at the build one that would is stepped along its street (a bench or a shelter
     sideways) by up to 6 m onto free ground, or left out with its wires. `?nostreet` turns it all off.
+  - `roadcensus.js` – what stands on the roads: `await world.cherkasy.roadCensus()` walks every carriageway and footway of
+    the map against the finished collision world and lists each house corner, tree, lamp or fence in the way (whose it is,
+    how far in, where), and the trees, props and fences that stand inside a house. Run it after a change to the map, a site
+    or a generated layer. Loaded on demand only.
   - `fences.js` + `fencework.js` – the city's fences, walls, hedges and gates (~620 km): the private sector's street
     fronts (profiled sheet between brick or steel posts, old plank, picket and slate, concrete panels, forged bars; a
     gate and a wicket per lot, open gates over driveways), the fences between lots, and the concrete / bar / mesh fences
@@ -495,8 +503,15 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     (700 / 450 / 260 m at high / medium / low), its posts, plinths and open gates within `near`, shadows within
     `shadow` (panels only), and keeps the fences out of the river mirror (`water.reflectSkip`). Every fence is a `wall`
     solid, one per straight run (~41k, each within 0.25 m of the line and 1.2 m of ground rise). `?nofences` turns them
-    off. Rerun the compiler after every map rebuild (`build_map.mjs` does not), then `build_hedges.mjs` (the hedge
-    blocks stand on its hedge pieces). `tests/fences.test.mjs`.
+    off. They break like the trees (`fencebreak.js`, wired through `world.ram`): a car fast enough across the fence (9 km/h
+    for boards, pickets and mesh, 13 for sheet, slate and bars, 29 for concrete and masonry: `BREAK` in `fencework.js`)
+    goes through by whole boards, sheets, panels, gate leaves or hedge blocks. The solid is cut (`collision.cut`), the
+    shader leaves the hole out (the 32 nearest, as uniforms: nothing is re-meshed), the pieces fly (`gibs.js piece`), brick
+    posts stay unless hit themselves; the gap lasts until the page is reloaded. The hand-built sites' own fences are part of
+    their models and do not break. `tests/fencebreak.test.mjs`. No fence runs down a footway: one traced along it steps
+    aside to its edge, a street front stands behind every pavement mapped along its street. Rerun the compiler after every
+    map rebuild (`build_map.mjs` does not), then `build_hedges.mjs` (the hedge blocks stand on its hedge pieces).
+    `tests/fences.test.mjs`.
   - The generated private sector's houses (`facadekit.js dressHouse` / `dressShed`): a front door in a pier between
     windows (the facade shader's own window layout, `piers`) – at the floor line over a stoop or a porch slab with a
     step, or flush at ground level where a carriageway is within ~4 m (`roadAt`) –, a frame and a pent canopy on some,
@@ -527,7 +542,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     `ram(q)`; car-park cars stream by lot through a 128 m grid at each 0.5 s refresh (`addParkingLots`, `setParkReach`);
   - `people.js` and `people/` – procedural, GPU-animated pedestrians and pigeons; `people/area.js` keeps them inside
     `map.region`, near buildings or in parks (map.json's ways run on into the fields past the region);
-  - `gibs.js` – gore chunks and debris.
+  - `gibs.js` – gore chunks and debris; `piece()` throws one box of a given size and colour (a fence's board).
 - `src/game/` – gameplay:
   - `car/` – `car.js` (control, flight, camera; `CARS` holds the two player cars, `swap(kind)` changes car in place,
     keeping position, velocity and heading), `model.js` (the Cybertruck), `roadster.js` (the Roadster, after the Tesla
@@ -648,7 +663,17 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   `tools/cherkasy/build_map.mjs`.
   - That script reads the raw data from `tools/cherkasy/raw/`, which is gitignored and fetched with
     `fetch_osm.mjs` and `fetch_dem.mjs`.
-  - A full rebuild takes about 5.5 minutes, and the output is deterministic.
+  - A full rebuild takes about 45 seconds, and the output is deterministic (`clipperfast.mjs`: clipper-lib with its
+    quadratic lists replaced, the same digits).
+  - `fit_roads.mjs` fits the roads between the buildings before the asphalt is poured, so no house stands on a
+    carriageway: OSM gives a road's line and rarely its width. A line too near a wall moves off it (1.6 m at most, shared
+    nodes together), a road still too wide for its gap gets narrower (down to 4.5 m for a residential street, only the
+    tight stretch of a driveway), a corner still in the way is cut back, a road through a tall enough building opens an
+    archway there (`arch` in `map_buildings.json`), a small shed over a driveway becomes a canopy, and a road that only
+    runs into a building ends at its wall. A hand-built site's model is closed (its OSM ids in the site's code, comments
+    aside, or its `ring` in `places.js`): roads end at its walls and keep their line beside it; a model with a real
+    passage goes into `SITE_GATES` in `build_map.mjs`. `tests/roadclear.test.mjs` checks the compiled map: 0 generated
+    buildings on 938 km of carriageways.
   - Three more data files hang off the map and are not rebuilt by `build_map.mjs`. After a map rebuild run them in this
     order, each reads the one before: `build_fences.mjs` (`map_fences.json`), `build_street.mjs` (`map_street.json`;
     needs `raw/street.json` from `fetch_osm.mjs street`), `build_hedges.mjs` (`src/world/cherkasy/hedges_data.js`).

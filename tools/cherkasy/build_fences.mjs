@@ -13,11 +13,13 @@
 //   2. Street fronts: a stretch that runs along a street within 9 m of its kerb. One standing on the game's pavement
 //      band is moved back to the band's edge (the game's streets are wider than a lane between two fences); every
 //      other fence is cut where it enters a street's carriageway or pavement, crosses a driveway, a footway or a dirt
-//      track, or runs through a building. A driveway through a front leaves an open gate. A front also stops where a
+//      track, or runs through a building. One traced along a path on the path's own width steps aside to its edge
+//      (offPaths). A driveway through a front leaves an open gate. A front also stops where a
 //      building stands within 1.5 m behind it: a house or a garage on the street line is the front itself. A tagged
 //      height over 4 m is capped (8 m and more is taken for a typo).
 //   3. Generated fronts: where a house (not a townhouse row) stands by a street and OSM has no fence along it, a
-//      fence line on the pavement's edge across the house's lot, cut the same way (and by car parks and rails).
+//      fence line on the pavement's edge across the house's lot, behind every pavement mapped beside the street, cut
+//      the same way (and by car parks and rails).
 //   4. Lots: a private front is split into lots at the side fences that join it (else between the houses behind it);
 //      each lot gets its own fence type, colour seed and height, and a gate with a wicket where there is room (at
 //      least 0.7 m of fence each side of them, so neither ends in a gap).
@@ -116,7 +118,7 @@ const SITE_IDS = (() => {
   return ids;
 })();
 const num = (v) => { const f = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(f) ? f : null; };
-const stats = { osmWays: 0, osmKm: 0, siteWays: 0, low: 0, moved: 0, movedKm: 0, lots: 0, gates: 0, wickets: 0, openGates: 0, generatedKm: 0, dupes: 0, byKind: {} };
+const stats = { osmWays: 0, osmKm: 0, siteWays: 0, low: 0, moved: 0, movedKm: 0, lots: 0, gates: 0, wickets: 0, openGates: 0, generatedKm: 0, dupes: 0, offPaths: 0, byKind: {} };
 
 const ways = [];
 for (const e of poi) {
@@ -132,6 +134,29 @@ for (const e of poi) {
   ways.push({ id: e.id, t, P, h });
 }
 ways.sort((a, b) => a.id - b.id);
+// A fence traced along a footway or a track, on the path's own width (both are drawn by hand, and the game gives a path
+// its class's width): it steps aside to the path's edge, on the side where most of it stands (lot: to its own left).
+function offPaths(P, lot = false) {
+  const Q = [P[0]]; for (let i = 1; i < P.length; i++) { const [a, b] = [P[i - 1], P[i]], m = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2)); for (let j = 1; j <= m; j++) Q.push([a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m]); }
+  const side = new Map(), near = Q.map(([x, z], i) => {
+    const a = Q[Math.max(0, i - 1)], b = Q[Math.min(Q.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, out = [];
+    for (const s of roadsAround(x, z, x, z, 2.5)) {
+      const need = s.r.w / 2 + 0.3; if (s.r.street || s.r.k === 'm' || s.r.k === 'x' || segNear(x, z, s.a[0], s.a[1], s.b[0], s.b[1])[0] >= need) continue;
+      const ux = (s.b[0] - s.a[0]) / s.L, uz = (s.b[1] - s.a[1]) / s.L; if (Math.abs((b[0] - a[0]) * uz - (b[1] - a[1]) * ux) / l > 0.5) continue; // (it crosses: the cut below)
+      const o = (z - s.a[1]) * ux - (x - s.a[0]) * uz; side.set(s.r, (side.get(s.r) ?? 0) + (lot ? (b[0] - a[0]) * ux + (b[1] - a[1]) * uz : o)); out.push({ r: s.r, o, need, nx: -uz, nz: ux });
+    }
+    return out;
+  });
+  if (!side.size) return P;
+  stats.offPaths++;
+  return simplify(Q.map(([x, z], i) => {
+    let m = 0, q = null; for (const e of near[i]) { const d = (side.get(e.r) >= 0 ? 1 : -1) * e.need - e.o; if (Math.abs(d) > Math.abs(m)) { m = d; q = e; } }
+    if (!q) return [x, z];
+    const X = x + q.nx * m, Z = z + q.nz * m;
+    return bldsAround(X, Z, X, Z, 1).some((b) => pointInRing(b.P, X, Z)) ? [x, z] : [X, Z];
+  }), 0.1, false);
+}
+for (const w of ways) w.P = offPaths(w.P);
 // every vertex of every way: where side fences join a front
 const vIdx = new GridIndex(16);
 for (const w of ways) for (const p of w.P) vIdx.insert(p[0], p[1], p[0], p[1], { w, p });
@@ -428,7 +453,7 @@ for (const F of osmFronts) {
     return [p[0] + (p[0] - hit[2]) / d * need, p[1] + (p[1] - hit[3]) / d * need];
   });
   if (moved) { stats.moved++; stats.movedKm += run0.L / 1000; }
-  const run = runOf(P), C = codesOf(run, { lot: true });
+  const run = runOf(moved ? offPaths(P, true) : P), C = codesOf(run, { lot: true }); // (behind a mapped pavement too)
   for (let i = 0; i <= C.n; i++) if (!C.codes[i] || C.codes[i] === 4) { const [x, z] = run.at(i * C.ds), k = fKey(x, z); (frontCells.get(k) ?? frontCells.set(k, new Set()).get(k)).add(F.tag); }
   if (kind !== 'private') {
     for (const q of spansOf(run, C)) emit(kind, hash(w.id, 23), h ?? 1.8, 1, run.slice(q.s0, q.s1));
@@ -477,10 +502,9 @@ for (const r of roads) {
       }
       if (!iv.length) continue;
       // footways that run along this side just behind the line (an OSM pavement): the fence stands behind them
-      const walks = roadsAround(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), off + 8)
-        .filter((s) => s.r.k === 'p' && Math.abs(ux * (s.b[0] - s.a[0]) + uz * (s.b[1] - s.a[1])) / s.L > 0.9)
-        .map((s) => ({ s0: (s.a[0] - a[0]) * ux + (s.a[1] - a[1]) * uz, s1: (s.b[0] - a[0]) * ux + (s.b[1] - a[1]) * uz, d: ((s.a[0] + s.b[0]) / 2 - a[0]) * nx + ((s.a[1] + s.b[1]) / 2 - a[1]) * nz, w: s.r.w }))
-        .filter((q) => q.d > off - 2.5 && q.d < off + 5);
+      const walks = roadsAround(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), off + 12)
+        .filter((s) => (s.r.k === 'p' || (s.r.k === 'd' && /^(footway|path|cycleway)$/.test(s.r.c))) && Math.abs(ux * (s.b[0] - s.a[0]) + uz * (s.b[1] - s.a[1])) / s.L > 0.9)
+        .map((s) => { const e = [s.a, s.b].map((p) => [(p[0] - a[0]) * ux + (p[1] - a[1]) * uz, (p[0] - a[0]) * nx + (p[1] - a[1]) * nz]).sort((p, q) => p[0] - q[0]); return { s0: e[0][0], s1: e[1][0], d0: e[0][1], d1: e[1][1], w: s.r.w }; });
       iv.sort((p, q) => p.s0 - q.s0);
       const groups = [];
       for (const h of iv) {
@@ -491,7 +515,13 @@ for (const r of roads) {
         const s0 = Math.max(-e0, g.s0 - 5), s1 = Math.min(L + e1, g.s1 + 5);
         if (s1 - s0 < 3) continue;
         let offG = off; // this stretch's own offset: behind a mapped pavement
-        for (const q of walks) if (Math.max(q.s0, q.s1) > s0 && Math.min(q.s0, q.s1) < s1) offG = Math.max(offG, q.d + q.w / 2 + 0.4);
+        for (let more = true; more;) { // (behind one walk there may be another)
+          more = false;
+          for (const q of walks) for (let t = Math.max(s0, q.s0), e = Math.min(s1, q.s1); t <= e; t = t < e ? Math.min(e, t + 2) : Infinity) { // (a long one is seldom quite parallel)
+            const d = q.d0 + (q.d1 - q.d0) * (t - q.s0) / (q.s1 - q.s0 || 1), o = d + q.w / 2 + 0.4;
+            if (d > off - 2.5 && d < Math.max(off + 5, offG + q.w / 2 + 0.3) && o > offG + 0.01 && o < off + 10) { offG = o; more = true; }
+          }
+        }
         // the lot on the left of the run: on the street's right side the run goes b -> a
         let A = [a[0] + ux * s0 + nx * offG, a[1] + uz * s0 + nz * offG], B = [a[0] + ux * s1 + nx * offG, a[1] + uz * s1 + nz * offG];
         const fwd = side > 0;

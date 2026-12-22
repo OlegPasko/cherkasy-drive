@@ -152,15 +152,20 @@ export function createFenceBreaker({ collision, debris = null, hedges = null }) 
     }
   }
 
+  const nearD = new Float64Array(HOLES), nearI = new Int32Array(HOLES);
   function near(x, z) {
-    cam = [x, z];
-    const d = (h) => (h.x - x) ** 2 + (h.z - z) ** 2, L = holes.length > HOLES ? [...holes].sort((a, b) => d(a) - d(b)) : holes, c = Math.min(HOLES, L.length);
-    for (let i = 0; i < c; i++) { const h = L[i]; U.uHoleA.value[i].set(h.x, h.z, h.ux, h.uz); U.uHoleB.value[i].set(h.half, h.m, h.e0, h.e1); }
+    cam = [x, z]; let c = 0;
+    for (let i = 0; i < holes.length; i++) { // the nearest ones, in order
+      const d = (holes[i].x - x) ** 2 + (holes[i].z - z) ** 2; if (c === HOLES && d >= nearD[c - 1]) continue;
+      let k = c < HOLES ? c++ : c - 1; for (; k > 0 && nearD[k - 1] > d; k--) { nearD[k] = nearD[k - 1]; nearI[k] = nearI[k - 1]; }
+      nearD[k] = d; nearI[k] = i;
+    }
+    for (let k = 0; k < c; k++) { const h = holes[nearI[k]]; U.uHoleA.value[k].set(h.x, h.z, h.ux, h.uz); U.uHoleB.value[k].set(h.half, h.m, h.e0, h.e1); }
     U.uHoles.value = c;
   }
 
   return {
-    uniforms: U, holes, near,
+    uniforms: U, holes, near, owns: (id) => runOf(id) >= 0,
     arm(o) { collision = o.collision ?? collision; debris = o.debris ?? debris; hedges = o.hedges ?? hedges; },
     load(res, ids) {
       S = res.solids; Q = res.spans; n = ids.length; base = ids[0] ?? 0;

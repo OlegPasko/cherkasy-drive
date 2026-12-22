@@ -84,13 +84,15 @@ ok(W.cw.count - W.cw.cuts === W.ids.length, 'the pieces left are counted as cuts
   Z.cw.finalize();
   let seed = 5; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   let hits = 0, blocked = 0, wide = 0, ms = 0, worst = 0; const v0 = Z.cw.version;
+  // another fence through the same spot (they cross here and there): the car runs along that one, it may stand
+  const crossed = (i, x, z) => { for (let j = 0; j < N; j++) { const o = 6 * j, dx = S[o + 2] - S[o], dz = S[o + 3] - S[o + 1], t = Math.max(0, Math.min(1, ((x - S[o]) * dx + (z - S[o + 1]) * dz) / (dx * dx + dz * dz || 1))); if (j !== i && Math.hypot(S[o] + dx * t - x, S[o + 1] + dz * t - z) < 0.2) return true; } return false; };
   for (let k = 0; k < 4000; k++) {
     const i = Math.floor(rnd() * N), t = 0.1 + 0.8 * rnd(), x = S[6 * i] + (S[6 * i + 2] - S[6 * i]) * t, z = S[6 * i + 1] + (S[6 * i + 3] - S[6 * i + 1]) * t;
     const a = Math.atan2(S[6 * i + 2] - S[6 * i], S[6 * i + 3] - S[6 * i + 1]) + Math.PI / 2 + (rnd() - 0.5) * 1.4, sp = 10 + 30 * rnd(), vx = Math.sin(a) * sp, vz = Math.cos(a) * sp;
     const q = car(x - Math.sin(a) * 2.8, z - Math.cos(a) * 2.8, vx, vz), h0 = Z.br.holes.length, t0 = performance.now(), r = Z.br.hit(q), dt = performance.now() - t0;
     ms += dt; worst = Math.max(worst, dt);
     if (r.n) hits++;
-    if (Math.abs(Math.sin(a - Math.atan2(S[6 * i + 2] - S[6 * i], S[6 * i + 3] - S[6 * i + 1]))) * sp > 8.2 && solid(Z.cw, x, z)) { blocked++; if (process.argv[2]) console.log('blocked', i, t, sp, r, x, z, [...S.slice(6 * i, 6 * i + 6)]); }
+    if (Math.abs(Math.sin(a - Math.atan2(S[6 * i + 2] - S[6 * i], S[6 * i + 3] - S[6 * i + 1]))) * sp > 8.2 && solid(Z.cw, x, z) && !crossed(i, x, z)) { blocked++; if (process.argv[2]) console.log('blocked', i, t, sp, r, x, z, [...S.slice(6 * i, 6 * i + 6)]); }
     for (const h of Z.br.holes.slice(h0)) if (!(h.half > 0.02 && h.half < 4.5)) { wide++; if (process.argv[2]) console.log('wide', h.half, h.m, i, Z.res.spans.start[i], Z.res.spans.start[i + 1]); }
   }
   ok(hits > 3600, `${hits} of 4000 random hits at 10–40 m/s broke something`);

@@ -10,7 +10,7 @@
 //        setDetail({ detailFar?, detailShadow?, facadeShadow? }) (the graphics quality's distances below), stats() }>
 //     plus (default: on unless the page has ?nofacadeplus, the A/B flag): the generator's type detail and entrances
 //     (src/world/buildings.js `plus`, docs/cherkasy-facades.md).
-//     With it the kit also gets roadAt(x, z) (roadSegs / roadIndex below: the map's carriageways), so no porch or
+//     With it the kit also gets roadAt(x, z) (roadSegs below, geo.js roadIndex: the map's carriageways), so no porch or
 //     stair is built on a driveway.
 //     B.doors: Float32Array of the entrances the kit built, six numbers each (facadekit.js DOOR_STRIDE: x, z, the
 //     outward normal, the door's half width, the reach of its approach), in the generator's order share by share –
@@ -29,15 +29,16 @@
 import { buildBuildings as generate, buildBuildingsAsync } from '../buildings.js';
 import { batchTiles, mergeGeometries } from '../../kit/batch.js';
 import { heightFieldFrom } from './ground.js';
-import { packGeometry, unpackGeometry, inWorker } from './geo.js';
+import { packGeometry, unpackGeometry, inWorker, roadIndex } from './geo.js';
+export { roadIndex };
 
 const DETAIL_FAR = 2600, DETAIL_SHADOW = 350, FACADE_SHADOW = 900, HALF = 256, NEAR = 220;
 // A/B: ?nofacadeplus builds the city without the type detail and the new entrances (read here, on the page: a worker's
 // own location is its script's)
 const PLUS_ON = !/[?&]nofacadeplus\b/.test(globalThis.document ? globalThis.location?.search ?? '' : '');
 // Carriageways for the facade kit, so an entrance's porch or steps never stand on one: roadSegs packs the motor and dirt
-// roads' segments (bridges aside) as [ax, az, bx, bz, half width]; roadIndex(segs) -> roadAt(x, z), true within a road's
-// half width. A 64 m grid; a worker gets the packed array and builds its own index.
+// roads' segments (bridges aside) as [ax, az, bx, bz, half width]; geo.js roadIndex(segs) -> roadAt(x, z), true within a road's
+// half width. A worker gets the packed array and builds its own index.
 export function roadSegs(map) {
   const out = [];
   for (const r of map.roads ?? []) {
@@ -45,27 +46,6 @@ export function roadSegs(map) {
     for (let i = 2; i < r.p.length; i += 2) out.push(r.p[i - 2], r.p[i - 1], r.p[i], r.p[i + 1], (r.w ?? 4) / 2);
   }
   return Float32Array.from(out);
-}
-export function roadIndex(segs) {
-  if (!segs?.length) return null;
-  const RC = 64, grid = new Map(), cell = (v) => Math.floor(v / RC);
-  for (let i = 0; i < segs.length; i += 5) {
-    const hw = segs[i + 4];
-    for (let cx = cell(Math.min(segs[i], segs[i + 2]) - hw); cx <= cell(Math.max(segs[i], segs[i + 2]) + hw); cx++)
-      for (let cz = cell(Math.min(segs[i + 1], segs[i + 3]) - hw); cz <= cell(Math.max(segs[i + 1], segs[i + 3]) + hw); cz++) {
-        const key = cx * 65536 + cz, l = grid.get(key);
-        if (l) l.push(i); else grid.set(key, [i]);
-      }
-  }
-  return (x, z) => {
-    const l = grid.get(cell(x) * 65536 + cell(z)); if (!l) return false;
-    for (const i of l) {
-      const ax = segs[i], az = segs[i + 1], dx = segs[i + 2] - ax, dz = segs[i + 3] - az, hw = segs[i + 4];
-      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))), ex = x - ax - dx * t, ez = z - az - dz * t;
-      if (ex * ex + ez * ez < hw * hw) return true;
-    }
-    return false;
-  };
 }
 // the facade kit is optional: resolved by Vite at build time; plain node (tests) falls back to a runtime import
 const KIT = (() => {

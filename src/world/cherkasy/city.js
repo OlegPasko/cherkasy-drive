@@ -464,7 +464,8 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
         for (let i = 0; i < gen; i++) if (doorways.at(spots[i].x, spots[i].z, TREE_R) >= 0) nt++;
         for (let i = 0; i < sp.length; i += 4) if (doorways.at(sp[i], sp[i + 1], doorFoot(sp[i + 2], sp[i + 3])) >= 0) ns++;
         return { doors: doorways.n, clearing: !!doorClear, props: world.street?.doorHits(doorways) ?? 0, trees: nt, shrubs: ns };
-      } },
+      },
+      roadCensus: async (o) => { world.street?.checkAll(); return (await import('./roadcensus.js')).roadCensus(world, o); } }, // what stands on the roads (tests, A/B)
     update(dt, camera) {
       water.update(dt, camera); wet.update?.(dt); ponds.update?.(dt);
       if (!camera) return;
