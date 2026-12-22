@@ -22,7 +22,7 @@
 // runs from its root (deep in the crown) to its tip, its normals are the crown's, not the card's.
 // Far shapes live in a unit box (crown half-width 1, trunk + crown heights both 0..1); the tree shader stretches the
 // crown over [cb, 1] of the tree height with a per-instance cb, so one far mesh fits every broadleaf / conifer.
-import { IcosahedronGeometry } from 'three';
+import { IcosahedronGeometry, OctahedronGeometry } from 'three';
 import { meshData, rng32, hashF } from './util.js';
 import { LEAF } from '../../kit/photo.js';
 
@@ -46,7 +46,8 @@ const mixv = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 const wsum = (pairs) => norm([0, 1, 2].map(i => pairs.reduce((acc, [vec, w]) => acc + vec[i] * w, 0)));
 const sat = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 // unit icosphere corners per detail level (non-indexed), read once
-const ICO = [0, 1].map((d) => { const a = new IcosahedronGeometry(1, d).attributes.position; return Array.from({ length: a.count }, (_, i) => [a.getX(i), a.getY(i), a.getZ(i)]); });
+const corners = (geo) => { const a = geo.attributes.position; return Array.from({ length: a.count }, (_, i) => [a.getX(i), a.getY(i), a.getZ(i)]); };
+const ICO = [new IcosahedronGeometry(1, 0), new IcosahedronGeometry(1, 1)].map(corners), OCTA = corners(new OctahedronGeometry(1, 0));
 
 // a tapered bark tube through pts (radius rs[i]); colFn(i, k) -> rgb, swayFn(p) -> weight
 function tube(S, pts, rs, sides, colFn, swayFn) {
@@ -88,7 +89,7 @@ function puff(S, ctr, rad, detail, r, ctx, o = {}) {
     const f = 1 + lobe * (0.55 * Math.sin(dot3(dir, a1) * 2.6 + p1) + 0.4 * Math.sin(dot3(dir, a2) * 4.1 + p2) + 0.5 * (hashF(dir[0] + salt, dir[1], dir[2]) - 0.5));
     return { dir, p: [ctr[0] + dir[0] * rad[0] * f, ctr[1] + dir[1] * rad[1] * f * (dir[1] < 0 ? under : 1), ctr[2] + dir[2] * rad[2] * f] };
   };
-  const C = ICO[detail];
+  const C = ICO[detail] ?? OCTA; // ('o': 8 faces, the dark cores far off)
   for (let i = 0; i < C.length; i += 3) {
     const tri = [corner(C[i]), corner(C[i + 1]), corner(C[i + 2])];
     const fn = norm(cross(sub(tri[1].p, tri[0].p), sub(tri[2].p, tri[0].p))), card = leafyFace(fn);
@@ -134,7 +135,7 @@ function shingle(S, ctr, rad, n, L, g, ctx, o = {}) {
     const y = 1 - 2 * (i + 0.5) / n, r = Math.sqrt(1 - y * y), a = turn + i * 2.39996;
     const d = norm([r * Math.cos(a) + (g() - 0.5) * 0.35, y + (g() - 0.5) * 0.35, r * Math.sin(a) + (g() - 0.5) * 0.35]);
     const m = [0, 1, 2].map((k) => ctr[k] + d[k] * rad[k] * 0.86), crown = norm(sub(m, ctx.c));
-    if (dot3(d, crown) < (o.inner ?? -0.1) || (d[1] < -0.75 && g() < 0.6)) continue;
+    if (dot3(d, crown) < (o.inner ?? -0.1) || (!o.fold && d[1] < -0.75 && g() < 0.6)) continue;
     // the twig's own direction: out of the puff, sideways at random, and up or down by the species
     const q = norm([g() - 0.5, g() - 0.5, g() - 0.5]), t = norm(cross(d, q)), z = norm([d[0] * 0.55 + t[0] * 0.75, d[1] * 0.55 + t[1] * 0.75 - (L.droop ?? 0.35) + 0.1, d[2] * 0.55 + t[2] * 0.75]);
     const k = 0.8 + 0.4 * g(), h = len * k / 2;
@@ -142,7 +143,7 @@ function shingle(S, ctr, rad, n, L, g, ctx, o = {}) {
     const low = Math.min(root[1], tip[1]) - (ctx.floor ?? -1e9); // never under the clear trunk height: cars drive there
     if (low < 0) { root[1] -= low; tip[1] -= low; }
     const loose = 0.7 + 0.9 * sat(d[1]);
-    spray(S, root, tip, norm([0, 1, 2].map((j) => d[j] * (j === 1 && d[1] > 0 ? 0.5 : 1) + (g() - 0.5) * loose)), w * k, g, ctx, { layer: L.layer, fold: o.fold ?? 0, curl: (L.droop ?? 0.35) * 0.12, tone: o.tone, mix: o.mix });
+    spray(S, root, tip, norm([0, 1, 2].map((j) => d[j] * (j === 1 && d[1] > 0 ? 0.5 : 1) + (g() - 0.5) * loose)), w * k, g, ctx, { layer: L.layer, fold: i % 2 ? 0 : o.fold ?? 0, curl: (L.droop ?? 0.35) * 0.12, tone: o.tone, mix: o.mix });
   }
 }
 
@@ -255,11 +256,11 @@ function broadleaf(R, lod, leafy = true) {
   const size = R.cr * Math.min(ch, R.W), wf = R.flat ?? 0.8, lobe = R.lobe ?? 0.22;
   if (L) { // a leafy crown: the puffs as its dark core, sprays all over them (fewer and larger ones at the mid level)
     ctx.floor = cy0 - 0.3;
-    const big = near ? 1 : Math.max(1.5, Math.min(1.9, 2.5 / L.size));
+    const big = near ? 1 : Math.max(1.5, Math.min(2, (L.mid ?? 2.75) / L.size));
     for (const q of near ? puffs : puffs.filter(p => !p.tw)) {
       const s = size * q.k * (near ? 1 : 1.2), c = [q.c[0], Math.max(q.c[1], cy0 + s * wf * 0.6), q.c[2]], k = (L.core ?? 0.62) * (near ? 1 : 1.12);
-      if (k > 0) puff(S, c, [s * k, s * wf * k, s * k], 0, g, ctx, { lobe, tone: 0.5, mix: -0.1, sway: 0.4 });
-      shingle(S, c, [s, s * wf, s], Math.max(3, Math.round((L.n ?? 17) * (s / (L.size * big)) ** 2)), L, g, ctx, { scale: big, fold: near ? 0.32 : 0 });
+      if (k > 0 && !near) puff(S, c, [s * k, s * wf * k, s * k], 'o', g, ctx, { lobe, tone: 0.5, mix: -0.1, sway: 0.4 }); // (near by one looks up into a crown: only leaves there)
+      shingle(S, c, [s, s * wf, s], Math.max(3, Math.round((L.n ?? 17) * (s / (L.size * big)) ** 2)), L, g, ctx, { scale: big, fold: near ? 0.32 : 0, inner: near ? -0.1 : 0.22 });
     }
     strands.forEach((q, i) => { // weeping willow: hanging bundles from the rim, a second, shorter ring inside
       if (!near && i % 2) return;
@@ -377,13 +378,13 @@ function farCone() {
 // species recipes (sizes in metres at scale 1; the caller's scale / scale3 multiply them). The second shapes
 // (linden2, chestnut2, pine2) are for rows and stands of one species: the same tree repeated reads as a stamp.
 const BARK = [0.145, 0.113, 0.087];
-// the sprays of a species: layer, size (m), n: how dense, droop: how far the twigs hang (< 0: they reach up), core: the
-// dark puffs' share of the crown
+// the sprays of a species: layer, size (m), n: how dense (~13: five layers of leaves), droop: how far the twigs hang
+// (< 0: they reach up), core: the dark puffs' share of the crown, mid: a spray's size at the mid level (2.75 m)
 const LEAVES = {
-  linden: { layer: LEAF.linden, size: 1.45, droop: 0.4 }, linden2: { layer: LEAF.linden, size: 1.4, droop: 0.4 },
-  chestnut: { layer: LEAF.chestnut, size: 1.35, droop: 0.45, n: 17 }, chestnut2: { layer: LEAF.chestnut, size: 1.35, droop: 0.45, n: 17 },
-  maple: { layer: LEAF.maple, size: 1.35, droop: 0.35, n: 15 }, oak: { layer: LEAF.oak, size: 1.45, droop: 0.15, n: 15 },
-  birch: { layer: LEAF.birch, size: 1.45, droop: 1.1, core: 0.5, n: 22 }, elm: { layer: LEAF.elm, size: 1.6, droop: 0.25, n: 14 },
+  linden: { layer: LEAF.linden, size: 1.45, droop: 0.4, n: 13 }, linden2: { layer: LEAF.linden, size: 1.4, droop: 0.4, n: 13 },
+  chestnut: { layer: LEAF.chestnut, size: 1.35, droop: 0.45, n: 13 }, chestnut2: { layer: LEAF.chestnut, size: 1.35, droop: 0.45, n: 14 },
+  maple: { layer: LEAF.maple, size: 1.4, droop: 0.35, n: 11.5 }, oak: { layer: LEAF.oak, size: 1.45, droop: 0.15, n: 12 },
+  birch: { layer: LEAF.birch, size: 1.45, droop: 1.1, core: 0.5, n: 22 }, elm: { layer: LEAF.elm, size: 1.6, droop: 0.25, n: 10.5, mid: 3.12 },
   sapling: { layer: LEAF.linden, size: 0.95, droop: 0.2, core: 0.6 }, fruit: { layer: LEAF.fruit, size: 1.1, droop: 0.15 },
   pine: { layer: LEAF.pine, size: 1.2, droop: -0.5, core: 0.62, n: 21 }, pine2: { layer: LEAF.pine, size: 1.15, droop: -0.5, core: 0.62, n: 21 },
   poplar: { layer: LEAF.elm, size: 1.2, droop: -0.9, n: 13 }, willow: { layer: LEAF.elm, size: 1.7, droop: 0.7, n: 12 },
@@ -435,15 +436,15 @@ export function buildTreeGeometries({ leafy = true } = {}) {
 export function buildShrubGeometries({ leafy = true } = {}) {
   const make = (near) => {
     const r = rng32(near ? 211 : 223), S = new Soup(), ctx = { c: [0, 0.3, 0], y0: 0, y1: 1, rad: 0.5 };
-    puff(S, [0, 0.52, 0], [0.36, 0.47, 0.36], near ? 1 : 0, r, ctx, { lobe: 0.2, under: 1, sway: 0.5 });
-    const lumps = near ? 7 : 1;
+    puff(S, [0, 0.52, 0], [0.36, 0.47, 0.36], near && !leafy ? 1 : 0, r, ctx, { lobe: 0.2, under: 1, sway: 0.5 }); // (under sprays a coarser body does)
+    const lumps = near ? (leafy ? 6 : 7) : 1;
     for (let i = 0; i < lumps; i += 1) {
       const az = (i / lumps) * 6.283 + 0.4, rr = 0.24 + 0.06 * r(), s = 0.19 + 0.07 * r();
       puff(S, [Math.cos(az) * rr, 0.22 + 0.3 * r(), Math.sin(az) * rr], [s, s * 1.25, s], 0, r, ctx, { lobe: 0.25, under: 1, sway: 0.4 });
     }
     if (leafy) { // sprays over the body (the shader gives the cones the thuja's)
-      const g = rng32(near ? 307 : 311), L = { layer: LEAF.shrub, size: near ? 0.42 : 0.62, droop: 0 };
-      shingle(S, [0, 0.5, 0], [0.43, 0.5, 0.43], near ? 34 : 13, L, g, ctx, { inner: -0.3, fold: near ? 0.3 : 0 });
+      const g = rng32(near ? 307 : 311), L = { layer: LEAF.shrub, size: near ? 0.42 : 0.56, droop: 0 }, rr = near ? 0.43 : 0.38;
+      shingle(S, [0, 0.5, 0], [rr, 0.5, rr], near ? 40 : 12, L, g, ctx, { inner: -0.3, fold: near ? 0.3 : 0 });
     }
     // The bush stands in the ground: the round undersides of the puffs end 0.05-0.15 above y = 0, which under a 3 m
     // lilac is a bush floating half a metre over its shadow. The lower third is drawn out downward, so the mesh

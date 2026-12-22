@@ -37,7 +37,7 @@ import { isReversedDepth } from './renderer.js';
 const QUALITY = {
   low: { ao: false, aoHalf: true, aoGlass: false, aa: 'fxaa', scale: 0.75, maxDpr: 1, minDpr: 0.5 },
   medium: { ao: true, aoHalf: true, aoGlass: false, aa: 'smaa', smaa: SMAAPreset.MEDIUM, scale: 1, maxDpr: 1.25 },
-  high: { ao: true, aoHalf: false, aoGlass: true, aa: 'smaa', smaa: SMAAPreset.HIGH, scale: 1, maxDpr: 1.6 },
+  high: { ao: true, aoHalf: true, aoGlass: true, aa: 'smaa', smaa: SMAAPreset.HIGH, scale: 1, maxDpr: 1.6 },
 };
 const MID_H = 1300, BIG_H = 1900; // window heights (CSS px) from which the adaptive floor drops to 0.75 and 0.5
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));

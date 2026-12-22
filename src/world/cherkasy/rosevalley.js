@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { MB, M4 } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
-import { PARK_PINE, PARK_GREENS } from '../trees.js';
+import { PARK_PINE, PARK_GREENS, foliage } from '../trees.js';
 import { SG, canvasTex, decal } from './sculpt.js';
 import { rng, area2, inPoly, bboxOf, centroid, triangulate, areaOf } from './geo.js';
 import { PARK, HEATH, LAWNS, BEDS, FOUNTAINS, SUNDIAL, PEDFOUNTAIN, SHINGLE } from './rosevalley_data.js';
@@ -133,9 +133,9 @@ export function buildRoseValley({ root, solids: S, zips: Z, heightAt, ground, ge
     }
   };
   const bushGeo = new THREE.IcosahedronGeometry(1, 2); // lumpy: radial wobble from a few sines
-  { const a = bushGeo.attributes.position.array; for (let o = 0; o < a.length; o += 3) { const k = 1 + 0.12 * Math.sin(9.1 * a[o] + 7.3 * a[o + 2]) * Math.cos(8.7 * a[o + 1]); a[o] *= k; a[o + 1] *= k; a[o + 2] *= k; } bushGeo.computeVertexNormals(); }
+  { const a = bushGeo.attributes.position.array; for (let o = 0; o < a.length; o += 3) { const k = 1 + 0.12 * Math.sin(9.1 * a[o] + 7.3 * a[o + 2]) * Math.cos(8.7 * a[o + 1]); a[o] *= k; a[o + 1] *= k; a[o + 2] *= k; } } // (it keeps the sphere's smooth normals)
   const bushFar = new THREE.IcosahedronGeometry(1, 0); // 20 faces for the mid distance
-  inst([[bushGeo, 140], [bushFar, 700]], new THREE.MeshStandardMaterial({ roughness: 0.92 }), bushes, 'bushes', true);
+  inst([[bushGeo, 140], [bushFar, 700]], foliage(new THREE.MeshStandardMaterial({ roughness: 0.92 })), bushes, 'bushes', true);
   inst([[new THREE.IcosahedronGeometry(1, 0), 160], [new THREE.OctahedronGeometry(1, 0), 320]], new THREE.MeshStandardMaterial({ roughness: 0.7 }), blooms, 'roses', false);
   const flatMat = (o) => decal(Object.assign(new THREE.MeshStandardMaterial({ polygonOffset: true }), o)); // ground-hugging layers
   add(new THREE.Mesh(mulch.build(), flatMat({ vertexColors: true, roughness: 1, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })), 'mulch', false);

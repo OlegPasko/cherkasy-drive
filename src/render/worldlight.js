@@ -1,9 +1,9 @@
 // Two lights three has no object for (and a hold on what glows by itself: windows, signs), added to every lit material of the scene (three's own shader chunks, patched once
 // when this module loads, so it must load before the first material compiles; sky.js imports it):
 //
-//   cloudShade { x, y, z, w }   the clouds' shadows: large soft patches drifting over everything the sun lights, two
-//     octaves of noise in world space, no texture. x, y: the drift (cells), z: 1 / cell size (m), w: strength (0: none, no
-//     cost). sky.js writes it.
+//   cloudShade { x, y, z, w }   the clouds' shadows: large soft patches drifting over everything the sun lights, one tap of a
+//     small tiling texture (two octaves of noise, drawn here once). x, y: the drift (tiles), z: 1 / the tile's size (m),
+//     w: strength (0: none, no cost). sky.js writes it.
 //   the lamps' light   the street lamps and the cars' headlights as a map: every lamp splats the light it throws on the
 //     ground (and where it comes from) into a texture seen from above; a lit material reads it once and gets one more light
 //     from it, so at night the road, the people on it, the cars and the walls beside it are lit, each by its own colour
@@ -29,7 +29,21 @@
 // plain object (and a texture that does not say it is one) stays shared, so one write is seen by all of them.
 import * as THREE from 'three';
 
-export const cloudShade = { x: 0, y: 0, z: 1 / 620, w: 0 };
+const CLOUD_CELLS = 16, CLOUD_CELL = 620; // noise cells across the tile, m a cell
+export const cloudShade = { x: 0, y: 0, z: 1 / (CLOUD_CELLS * CLOUD_CELL), w: 0 };
+const cloudMap = (() => {
+  const N = 256, px = new Uint8Array(N * N), hash = (i, j, k) => { const s = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return s - Math.floor(s); };
+  const noise = (x, y, cells, k) => {
+    const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, a = f * f * (3 - 2 * f), b = g * g * (3 - 2 * g), i1 = (i + 1) % cells, j1 = (j + 1) % cells;
+    return (hash(i, j, k) * (1 - a) + hash(i1, j, k) * a) * (1 - b) + (hash(i, j1, k) * (1 - a) + hash(i1, j1, k) * a) * b;
+  };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const u = x / N * CLOUD_CELLS, v = y / N * CLOUD_CELLS, n = noise(u, v, CLOUD_CELLS, 1) * 0.72 + noise(u * 3, v * 3, CLOUD_CELLS * 3, 2) * 0.28;
+    const t = Math.min(1, Math.max(0, (n - 0.5) / 0.22)); px[y * N + x] = Math.round(255 * t * t * (3 - 2 * t));
+  }
+  const tex = new THREE.DataTexture(px, N, N, THREE.RedFormat); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.name = 'cloud shadows'; tex.needsUpdate = true; tex.isTexture = false; // (shared by reference, see above)
+  return tex;
+})();
 const lampNear = { x: 0, y: 0, z: 1 / 384, w: 0 }, lampFar = { x: 0, y: 0, z: 1 / 2400, w: 0 }; // x, y: the centre (world x, z); z: 1 / size; near.w: strength, far.w: the base level
 const SIZE = 512, NEAR = 384, FAR = 2400, BEAMS = 96, BEAM_LEN = 42, BEAM_W = 11;
 const map = new THREE.WebGLRenderTarget(SIZE, SIZE * 2, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false });
@@ -37,13 +51,10 @@ map.texture.name = 'lamp light'; map.texture.isTexture = false; // (shared by re
 
 {
   const C = THREE.ShaderChunk;
-  C.lights_pars_begin = /* glsl */`uniform vec4 uCloudSh, uLampNear, uLampFar; uniform sampler2D tLampLight;
-float csHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
-float csNoise( vec2 p ) { vec2 i = floor( p ), f = p - i; f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( csHash( i ), csHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( csHash( i + vec2( 0.0, 1.0 ) ), csHash( i + 1.0 ), f.x ), f.y ); }
+  C.lights_pars_begin = /* glsl */`uniform vec4 uCloudSh, uLampNear, uLampFar; uniform sampler2D tLampLight, tCloudSh;
 float cloudLight( vec3 viewPos ) {
 	if ( uCloudSh.w <= 0.0 ) return 1.0;
-	vec2 p = ( cameraPosition + viewPos * mat3( viewMatrix ) ).xz * uCloudSh.z + uCloudSh.xy;
-	return 1.0 - uCloudSh.w * smoothstep( 0.5, 0.72, csNoise( p ) * 0.72 + csNoise( p * 3.1 + 7.0 ) * 0.28 );
+	return 1.0 - uCloudSh.w * texture2D( tCloudSh, ( cameraPosition + viewPos * mat3( viewMatrix ) ).xz * uCloudSh.z + uCloudSh.xy ).r;
 }
 // the lamps' light at a point: its flux (world, toward the lamps); .y = 0 above the lamp heads
 vec3 lampFlux( vec3 p ) {
@@ -77,7 +88,7 @@ vec3 lampFlux( vec3 p ) {
 #endif
 
 #if ( NUM_SUN_LIGHTS > 0 ) && defined( RE_Direct )`);
-  for (const k of ['standard', 'physical', 'lambert', 'phong', 'toon']) if (THREE.ShaderLib[k]) Object.assign(THREE.ShaderLib[k].uniforms, { uCloudSh: { value: cloudShade }, uLampNear: { value: lampNear }, uLampFar: { value: lampFar }, tLampLight: { value: map.texture } });
+  for (const k of ['standard', 'physical', 'lambert', 'phong', 'toon']) if (THREE.ShaderLib[k]) Object.assign(THREE.ShaderLib[k].uniforms, { uCloudSh: { value: cloudShade }, tCloudSh: { value: cloudMap }, uLampNear: { value: lampNear }, uLampFar: { value: lampFar }, tLampLight: { value: map.texture } });
 }
 
 // ---------------------------------------------------------------------------------------------- drawing the map

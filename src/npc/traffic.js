@@ -10,6 +10,8 @@
 //     car: { id, type, len, wid, h, color, x, y, z, ry (fx = cos ry, fz = -sin ry), pitch, gp, v, dead, parked, adSeed }
 //   sim.setDrawDistance(far = 700, k = 1): cars drawn within `far` m, LOD distances (45 / 170 m) times k; drawing only
 //   sim.setDensity(k), sim.setPlayer(pos, vel|null, groundY), sim.setPeds(api with walkers[{ x, z, road }])
+//   sim.keepClear({ x, z, r } | null)   takes the moving cars within r of a spot off the road and starts none there until
+//     null (the opening flight: no queue behind the standing car when the camera lands)
 //   sim.addParkingSpots([[x, z, ry, y?], ...]) cars standing on the sites' car parks; grouped into 96 m cells, they
 //     stream in and out like the lots below
 //   sim.addParkingLots([{ x, z, r, spots: [[x, z, ry, y?], ...] | () => that }]) car parks streamed by distance: a lot
@@ -163,7 +165,7 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
   }
 
   // ---- streaming
-  let active = [], activeW = [], activeSum = 0, refreshT = 0, first = true;
+  let active = [], activeW = [], activeSum = 0, refreshT = 0, first = true, clearSpot = null;
   const viewProj = new THREE.Matrix4();
   const frustum = new THREE.Frustum();
   const ball = new THREE.Sphere();
@@ -186,6 +188,7 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
     if (L.len < 8) return false;
     const s = L.len * (0.15 + Math.random() * 0.7);
     const px = L.ax + s * L.dx, pz = L.az + s * L.dz;
+    if (clearSpot && Math.hypot(px - clearSpot.x, pz - clearSpot.z) < clearSpot.r) return false;
     if (!first && Math.hypot(px - cam.x, pz - cam.z) < 140 && visible(px, L.y0, pz, 4)) return false; // never pop in on screen nearby
     for (const o of L.cars) if (Math.abs(o.s - s) < o.len / 2 + 7) return false;
     if (L.inRes > 0 && s < 12) return false;
@@ -610,6 +613,10 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
     },
     setParkReach(reach, max = park.max) { park.reach = Math.max(50, reach); park.max = Math.max(0, max); refreshT = 0; },
     get density() { return dens; },
+    keepClear(spot = null) {
+      clearSpot = spot;
+      if (spot) for (const c of live.slice()) if (Math.hypot(c.x - spot.x, c.z - spot.z) < spot.r) retire(c, false);
+    },
     setPlayer(pos, vel, gy) {
       if (pos) { player.p.copy(pos); player.set = true; }
       if (vel) player.v.copy(vel);

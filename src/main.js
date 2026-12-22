@@ -215,9 +215,10 @@ export function createCore({ container = document.body, quality = savedQuality()
   return ctx;
 }
 
-function setOverlay(overlay, text) {
-  const el = overlay?.querySelector('.msg');
-  if (el) el.textContent = text;
+function setOverlay(overlay, text, part = null) { // part: how much is done, 0..1 (the bar shows it)
+  const el = overlay?.querySelector('.msg'), bar = overlay?.querySelector('.bar');
+  if (el && text) el.textContent = text;
+  if (bar && part !== null) { bar.classList.add('known'); bar.style.setProperty('--p', part); }
 }
 
 // the Cherkasy city (src/world/cherkasy/city.js) when it is present in the build; else null -> the test world
@@ -240,7 +241,7 @@ export async function startGame({ container = document.getElementById('app') || 
 
   // world: the city, or (?testworld, or no city in the build) the flat test world
   setOverlay(overlay, 'Будуємо Черкаси…');
-  let world = params.has('testworld') ? null : await loadCity({ scene, renderer, camera, ctx, onProgress: (t) => setOverlay(overlay, t) });
+  let world = params.has('testworld') ? null : await loadCity({ scene, renderer, camera, ctx, quality: ctx.quality, onProgress: (f, text) => setOverlay(overlay, text, f) });
   if (!world) world = createTestWorld({ scene });
   ctx.world = world;
   if (world.photo?.clouds) { ctx.sky.setClouds(world.photo.clouds); ctx.sky.setCloudShade(0.62); }
@@ -349,7 +350,7 @@ export async function startGame({ container = document.getElementById('app') || 
   let warn = null; // the "no graphics card" card (software rendering), before the news: the same hold
   // the opening flight from the loading screen's still down to the car (?nofly: none); it overrides the chase camera
   const home = world.carSpawn ?? world.spawn;
-  const fly = createFlyIn({ camera, car, overlay, collision: world.collision, cut: () => ctx.post.resetHistory(), enabled: inCity && !params.has('nofly') && !params.has('paused'), home: home ? [home.x, home.z] : null });
+  const fly = createFlyIn({ camera, car, overlay, collision: world.collision, cut: () => { ctx.post.resetHistory(); const p = car.state.p; sim()?.keepClear?.({ x: p.x, z: p.z, r: 90 }); }, enabled: inCity && !params.has('nofly') && !params.has('paused'), home: home ? [home.x, home.z] : null });
   ctx.fly = fly;
   ctx.addSystem((dt) => car.update(dt, !!news?.isOpen || !!warn?.isOpen || fly.active), 'car');
   ctx.addSystem((dt) => fly.update(dt), 'fly');
@@ -387,7 +388,7 @@ export async function startGame({ container = document.getElementById('app') || 
   }, 'hud', { always: true });
   ctx.addSystem((dt) => photo.update(dt), 'photo', { always: true }); // P, the free camera, the shot
 
-  setOverlay(overlay, 'Компілюємо шейдери…');
+  setOverlay(overlay, 'Компілюємо шейдери…', 0.96);
   ctx.sky.update(0, camera);
   await warmupShaders(ctx.renderer, scene, camera);
   // what it runs on goes out with the load and with the two frame-rate reports, so slow machines can be told by their hardware
@@ -401,6 +402,7 @@ export async function startGame({ container = document.getElementById('app') || 
   consent.accepted.then(async () => { // the loop starts only once the terms are accepted (at once for a returning player)
     if (!params.has('paused')) ctx.start();
     await fly.start(); // (takes the overlay away)
+    sim()?.keepClear?.(null);
     // the Roadster's news, once (any key closes it; V or the button there switches at once)
     const showNews = () => { news = showRoadsterNews({ onSwitch: () => { if (garage.kind !== 'roadster') garage.toggle(); } }); };
     // software rendering: say how to turn the graphics acceleration on first (?softwarn shows the card in dev builds)

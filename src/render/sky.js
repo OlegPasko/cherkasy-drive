@@ -338,7 +338,7 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
     // from high up the haze would lie over the whole city like milk: it thins with the camera's height
     const high = camera ? THREE.MathUtils.smoothstep(camera.position.y, 60, 420) : 0;
     fog.far = baseDensity * (1 + 1.8 * S.overcast) * (1 - 0.45 * high);
-    cloudShade.x = u.uTime.value * 0.0075; cloudShade.y = u.uTime.value * 0.0031;
+    cloudShade.x = u.uTime.value * 0.00047; cloudShade.y = u.uTime.value * 0.00019; // (~4.6 m/s)
     cloudShade.w = shade * (0.25 + 0.75 * THREE.MathUtils.smoothstep(camera?.position.y ?? 0, 25, 160)) * (1 - S.overcast) * (1 - S.night);
     scene.environmentIntensity = S.envIntensity;
 

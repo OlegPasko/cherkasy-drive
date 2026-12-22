@@ -2,7 +2,8 @@
 // tools/cherkasy/build_map.mjs; map data (c) OpenStreetMap contributors, ODbL). Frame: +x north-east (toward the
 // Dnipro), +z south-east (down bul. Shevchenka), origin at Soborna square, y up, the river plane at WATER_Y.
 //
-//   buildCherkasy({ scene, renderer, onProgress?(fraction 0..1, text), params? }) -> Promise<world>
+//   buildCherkasy({ scene, renderer, onProgress?(fraction 0..1, text), quality = 'high', params? }) -> Promise<world>
+//     quality: the level at the start: below 'high' the ground's photographs load at half size (a later change keeps them)
 //     params: URLSearchParams (default location.search): notraffic, nopeds, blood (blood on pedestrian hits), coll (collision wireframe), cam=x,y,z,tx,ty,tz
 //       nostreet (no street furniture: the A/B switch for its cost)
 //       nodoorclear (street props, generated trees and shrubs stand in front of doors as they fall: the A/B switch
@@ -149,7 +150,7 @@ DETAIL.low.lamps = { on: false };
 // spawn: vul. Serzhanta Zhuzhomy, the far kerb across from tower No 4 (zhuzhoma.js), looking at it
 const SPAWN = [886, 506], SPAWN_LOOK = [831, 530], CAR_DIR = [-0.55, -0.83];
 
-export async function buildCherkasy({ scene, renderer, onProgress = null, params = new URLSearchParams(globalThis.location?.search ?? '') }) {
+export async function buildCherkasy({ scene, renderer, onProgress = null, quality = 'high', params = new URLSearchParams(globalThis.location?.search ?? '') }) {
   const t0 = performance.now(), stages = {};
   let tPrev = t0;
   const stage = (name, f, text) => {
@@ -166,7 +167,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   // the photographic textures (?nolook: none, the procedural look): beside the map; a strip that fails is just missing
   const [T, photo, map, buildingsJson, demBuf, S] = await Promise.all([
     loadCityTextures(renderer),
-    params.has('nolook') ? {} : loadPhotoTextures({ renderer }),
+    params.has('nolook') ? {} : loadPhotoTextures({ renderer, small: quality !== 'high' }),
     asset('map.json').then((r) => r.json()),
     asset('map_buildings.json').then((r) => r.json()),
     asset('dem.bin').then((r) => r.arrayBuffer()),
