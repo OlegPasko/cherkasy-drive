@@ -48,7 +48,10 @@
     const q = new URLSearchParams(location.search), mm = (m) => matchMedia(m).matches;
     const phone = q.has('mobile') || (!q.has('desktop') && ((mm('(pointer: coarse)') && !mm('(any-pointer: fine)')) || /Android.+Mobile|iPhone|iPod|Mobi/i.test(navigator.userAgent)));
     initAnalytics({ mode: phone ? 'map' : 'game' });
-    (phone ? import('/src/mapview.js').then((m) => m.startMapView()) : import('/src/main.js').then((m) => m.startGame())).catch((err) => {
+    // each import in an arrow of its own: the bundler folds "phone ? import(a) : import(b)" into one call and gives both
+    // pages the game's files, so phones downloaded the game and never got their own styles (tests/build.test.mjs)
+    const start = phone ? () => import('/src/mapview.js').then((m) => m.startMapView()) : () => import('/src/main.js').then((m) => m.startGame());
+    start().catch((err) => {
       console.error(err);
       const m = document.querySelector('#loading .msg');
       if (m) m.textContent = 'Не вдалося запустити гру: ' + (err?.message || err);

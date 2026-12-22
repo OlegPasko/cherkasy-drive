@@ -655,7 +655,9 @@ See `ARCHITECTURE.md` for the module map. Where things live:
 - `src/analytics.js` – Google Analytics 4: loads only on `driver.ck.ua` (never in dev, demos or tests); `track(name, params)`
   sends the game events listed in its header (missions, partner clicks, sights, load time with the graphics card and screen, the frame rate after 1 and 5 min).
 - `src/mapview.js` and `ui/mapview.css` – the phone page: `index.html` sends touch-only devices and phone user agents here
-  instead of the game (`?mobile` / `?desktop` force either). It loads only `map.json` + `map_buildings.json` and opens the
+  instead of the game (`?mobile` / `?desktop` force either). The two `import()`s there stay in arrows of their own: the bundler folds
+  `phone ? import(a) : import(b)` into one call with the game's files (phones got no styles that way, and only in the build:
+  `tests/build.test.mjs` builds the page and checks what each side loads). It loads only `map.json` + `map_buildings.json` and opens the
   big map with no car (`createBigMap({ player: null })`; one finger pans, two pinch (or the + / − buttons), a tap shows a badge's card and a
   second tap opens a partner's site), under a card that says the ride is on a computer. A second tap on a sight or an improved
   object with a hand-built model opens `ui/peek3d.js`: the map centres on it, and the site module the game uses (the `SITES`
