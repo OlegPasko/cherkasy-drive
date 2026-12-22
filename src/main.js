@@ -353,7 +353,7 @@ export async function startGame({ container = document.getElementById('app') || 
     s.setPlayer(p, car.velocity, car.grounded ? p.y : world.groundHeight(p.x, p.z, p.y + 0.5));
   }, 'trafficPlayer');
   ctx.addSystem((dt) => world.update?.(dt, camera), 'world');
-  ctx.addSystem((dt) => missions.update(dt), 'missions');
+  ctx.addSystem((dt) => { if (!news?.isOpen && !warn?.isOpen) missions.update(dt); }, 'missions'); // (no call, and no countdown, while a card holds the car)
   ctx.addSystem((dt) => partners.update(dt), 'partners');
   ctx.addSystem((dt) => explore.update(dt), 'explore');
   ctx.addSystem((dt) => quests.update(dt), 'quests');
