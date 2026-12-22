@@ -11,6 +11,7 @@ import { treeSpots, footprintRaster } from '../src/world/cherkasy/greenery.js';
 import { createTreeBreaker } from '../src/world/cherkasy/treebreak.js';
 import { createCollisionWorld } from '../src/world/collision.js';
 import { createPolyMask } from '../src/npc/people/mask.js';
+import { createDetours } from '../src/npc/people/detour.js';
 import { ringPts } from '../src/world/cherkasy/geo.js';
 import { buildTrees } from '../src/world/trees.js';
 import { RECIPES, spruceTiers } from '../src/world/nature/treegeo.js';
@@ -87,29 +88,18 @@ const decor = mesh('fir decorations'), gifts = mesh('fir presents'), bulbs = mes
   H.setQuality('high'); H.update(0.016, cam);
 }
 
-// ---- people walk round a fir (people.js: ground.aside)
-{
-  const it = H.firs[0], R = SKIRT * it.s; let inside = 0, slip = 0, crossed = 0;
-  for (const [tx, tz] of [[0, 1], [0, -1], [1, 0], [0.6, 0.8]]) for (const lat of [-2, -1, -0.3, 0.05, 0.6, 1.7]) {
-    let last = null;
-    for (let u = -8; u <= 8; u += 0.05) {
-      const q = { x: it.x + tx * u - tz * lat, z: it.z + tz * u + tx * lat }, x = q.x, z = q.z; H.aside(q, tx, tz);
-      if (Math.hypot(q.x - it.x, q.z - it.z) < R * 0.97) inside++;
-      if (((q.x - it.x) * -tz + (q.z - it.z) * tx) * lat < 0) crossed++;
-      const off = Math.hypot(q.x - x, q.z - z); if (last !== null) slip = Math.max(slip, Math.abs(off - last) / 0.05); last = off;
-    }
-  }
-  ok(!inside && !crossed, 'nobody walks through the boughs or swaps sides');
-  ok(slip < 0.85, `the way round is a smooth bow (${slip.toFixed(2)} m aside to a metre along)`);
-  const q = { x: it.x + R + 0.5, z: it.z }; H.aside(q, 0, 1); const far = { x: it.x, z: it.z + 20 }; H.aside(far, 0, 1);
-  ok(q.x === it.x + R + 0.5 && far.x === it.x, 'whoever passes clear of it keeps their way');
-}
-
-// ---- a fir that is rammed
+// ---- people walk round a fir (npc/people/detour.js, wired as in city.js: its boughs reach further than its trunk
+// collides); one that is rammed
 {
   const cw = createCollisionWorld({ terrain: hf.heightAt }), trunks = new Map();
   trees.addSolids((c) => trunks.set(c.item, cw.cyl(c.x, c.z, c.y0, c.y1, c.r, c.r, 'tree')));
   const br = createTreeBreaker({ scene, trees, collision: cw, trunks, debris: null }), it = H.firs[0], y0 = it.y, per = H.stats().bulbs / H.firs.length;
+  const boughs = new Map(H.firs.map((t) => [trunks.get(t), t.skirt])), D = createDetours({ solids: cw, reach: (id) => boughs.get(id), heightAt: hf.heightAt, free: (x, z) => !onAsphalt(x, z) });
+  // the promenade's own path along the row, 20 m to each side of the fir; the right of it (lat > 0) is -x
+  const n = 17, P = { n, x: new Float32Array(n).fill(it.x), z: Float32Array.from({ length: n }, (_, k) => it.z + (k - 8) * 2.5), seg: new Float32Array(n).fill(2.5), road: new Uint8Array(n), lo: new Float32Array(n).fill(-1.65), hi: new Float32Array(n).fill(1.65) };
+  const nearest = () => { let d = Infinity; for (const dir of [1, -1]) for (let want = -1.6; want < 1.7; want += 0.2) for (const w = { path: P, u: dir > 0 ? 0 : n - 1, dir, lat: want }; w.u >= 0 && w.u <= n - 1; w.u += dir * 0.02) { D.steer(w, want, 0.05); d = Math.min(d, Math.hypot(w.lat, P.z[0] + w.u * 2.5 - it.z)); } return d; };
+  D.chart(P); const pass = nearest();
+  ok(it.skirt === SKIRT * it.s && pass > it.skirt * 0.93, `people walk round it: ${pass.toFixed(2)} m from its trunk, its boughs reach ${it.skirt.toFixed(2)} m`);
   const hit = br.hit({ x: it.x - 2.5, y: it.y, z: it.z, fx: 1, fz: 0, hl: 2.85, hw: 1, v: { x: 20, y: 0, z: 0 } });
   for (let i = 0; i < 240; i++) { br.update(1 / 60); H.update(1 / 60, cam); }
   const size = bulbs.geometry.attributes.size.array, tint = pools.geometry.attributes.tint.array;
@@ -119,7 +109,7 @@ const decor = mesh('fir decorations'), gifts = mesh('fir presents'), bulbs = mes
   const m = new THREE.Matrix4(), up = new THREE.Vector3(); let lying = 0;
   for (let i = 0; i < decor.count; i++) { decor.getMatrixAt(i, m); if (up.setFromMatrixColumn(m, 1).normalize().y < 0.1) lying++; }
   ok(lying === 1, 'its baubles lie with it');
-  const q = { x: it.x + 0.2, z: it.z }; H.aside(q, 0, 1); ok(q.x === it.x + 0.2, 'and people no longer walk round it');
+  ok(nearest() < 0.1, 'and people no longer walk round it');
   const other = trees.items.find((t) => t.variant !== 'xmas' && !t.broken && !t.hedge && t.s > 0.8);
   br.hit({ x: other.x - 2.5, y: other.y, z: other.z, fx: 1, fz: 0, hl: 2.85, hw: 1, v: { x: 20, y: 0, z: 0 } });
   for (let i = 0; i < 240; i++) br.update(1 / 60);

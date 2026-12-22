@@ -60,6 +60,10 @@ ok(st.props.lamps > 9000 && st.props.poles > 3500 && st.props.main2 > 200, `plac
 
 // every pole off the carriageways (0.3 m beyond the kerb at least) and off the buildings
 const posts = [...street.props('lamp'), ...street.props('pole')];
+// what people walk round (street.near): the live props without a collider of their own, and the shelters
+const about = (x, z, r) => { const L = []; street.near(x - r, z - r, x + r, z + r, (i, px, pz, ry, hx, hz) => L.push({ i, x: px, z: pz, ry, hx, hz })); return L; };
+const benchIn = street.props('bench').find((p) => p.alive && inSite(p.x, p.z) && Math.hypot(p.x - 160, p.z - 620) < 500), listed = benchIn && about(benchIn.x, benchIn.z, 0.5).find((q) => q.x === benchIn.x && q.z === benchIn.z);
+ok(!!listed && listed.hx > 0.7 && listed.hz < 0.5 && listed.ry === benchIn.ry && street.standing(listed.i) && street.props('lamp').slice(0, 300).every((p) => !about(p.x, p.z, 0.1).some((q) => q.x === p.x && q.z === p.z)), 'street.near lists a bench, not the lamps (they are solids)');
 let onRoad = 0, inBld = 0, outside = 0, worst = Infinity;
 for (const p of posts) {
   const d = kerb(p.x, p.z); if (d < worst) worst = d;
@@ -150,7 +154,7 @@ ok(street.stats().refreshes === before + 1 && tMove < 12, `a cell change refresh
 const here = (p) => Math.hypot(p.x - 160, p.z - 620) < 500;
 const gone = street.props().filter((p) => here(p) && inSite(p.x, p.z)), kept = street.props().filter((p) => here(p) && !inSite(p.x, p.z));
 ok(gone.length > 20 && gone.every((p) => !p.alive) && kept.every((p) => p.alive), `${gone.length} props on the site's ground dropped, ${kept.length} round it kept`);
-ok(gone.filter((p) => p.kind === 'lamp').every((p) => !hit(p)), 'their colliders are off');
+ok(gone.filter((p) => p.kind === 'lamp').every((p) => !hit(p)) && !street.standing(listed.i) && !about(benchIn.x, benchIn.z, 0.5).some((q) => q.i === listed.i), 'their colliders are off, and the bench is in nobody’s way');
 ok(street.stats().dropped.site === gone.length, `dropped.site = ${street.stats().dropped.site}`);
 // a private street: utility poles and their wires
 street.update(1 / 60, cam(-1308, 2117));

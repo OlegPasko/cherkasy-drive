@@ -39,6 +39,8 @@
 //     dropped: { site, deck, solid, fence, wire (spans, not props), building, water, region }, checked (cells), rechecks, ms (the build), checkMs (the sites' checks so
 //     far), drawn: { near, far (triangles), wires (segments), pools (triangles), glow (points) }, cells, refreshes, detail }
 //   street.props(kind?) -> [{ x, y, z, ry, kind, alive, solid (its collider's id, -1 none), hx, hz (half sizes on the ground, local x / z) }]   (tests) kind: 'lamp' | 'pole' | 'bench' | 'bin' | 'stop' | 'cross' | 'container' | 'shelter'
+//   street.near(x0, z0, x1, z1, cb(i, x, z, ry, hx, hz)), street.standing(i)   the live props round a rectangle that have no
+//     collider (benches, bins, signs) or an open one (shelters); people walk round them (npc/people/detour.js)
 //   street.spans() -> [[ax, ay, az, bx, by, bz, sag]]   (tests) the two outer wires of every live utility span
 //   street.root   the group (five meshes: near, far, wires, pools, glow), street.lampCount
 //   POOL_VERT / POOL_FRAG, GLOW_VERT / GLOW_FRAG   the pools' and the sprites' shaders (holidays.js lights its firs with them)
@@ -740,6 +742,11 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
     spans: () => { const out = []; for (let i = 0; i < N; i++) if (P.kind[i] === 1 && alive[i] && P.w1[i] >= 0) for (const k of [0, 3]) { const a = (P.w1[i] + k) * 7; if (WR[a + 6] >= 0) out.push(Array.from(WR.subarray(a, a + 7))); } return out; },
     doorHits: (D) => { let n = 0; if (D?.n) for (let i = 0; i < N; i++) if (alive[i] && inDoor(D, PX[i], PZ[i], PR[i], P.hx[i], P.hz[i])) n++; return n; },
     props: (kind = null) => { const out = []; for (let i = 0; i < N; i++) if (!kind || KIND[P.kind[i]] === kind) out.push({ x: PX[i], y: PY[i], z: PZ[i], ry: PR[i], kind: KIND[P.kind[i]], alive: !!alive[i], solid: P.solid[i], hx: P.hx[i], hz: P.hz[i] }); return out; },
+    near(x0, z0, x1, z1, cb) {
+      for (let i = Math.floor((x0 - 3) / CELL); i <= Math.floor((x1 + 3) / CELL); i++) for (let j = Math.floor((z0 - 3) / CELL); j <= Math.floor((z1 + 3) / CELL); j++)
+        for (const k of cellProps.get(ckey(i, j)) ?? []) if (alive[k] && (P.solid[k] < 0 || P.kind[k] === 7) && PX[k] > x0 - 3 && PX[k] < x1 + 3 && PZ[k] > z0 - 3 && PZ[k] < z1 + 3) cb(k, PX[k], PZ[k], PR[k], P.hx[k], P.hz[k]);
+    },
+    standing: (k) => alive[k] === 1,
     stats: () => ({ props: { ...counts, heads: nHeads, wires: nWires }, solids: nSolids, door: { ...door }, dropped: { ...dropped }, checked: checked.size, rechecks: Math.max(0, rechecks), ms, checkMs: +checkMs.toFixed(1), cells: cellProps.size, refreshes,
       drawn: { near: near.count, far: far.count, wires: wireBuf.verts / 2, pools: poolBuf.count, glow: glow.visible ? nHeads : 0 }, detail: { ...detail } }),
   };

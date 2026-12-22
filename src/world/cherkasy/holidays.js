@@ -5,15 +5,15 @@
 //     ?holiday / ?noholiday: on / off whatever the date
 //   firSpots({ map, spots, onAsphalt, street? }) -> [spot]   where the firs stand, as spots for buildTrees (trees.js), the
 //     city's own trees already in `spots`; street: the parsed map_street.json (no fir in a bench or a lamp)
-//   createHolidays({ scene, trees, heightAt, debris? }) -> { root, firs, snow, aside(q, tx, tz), update(dt, camera),
-//       view(camera), setQuality(q), stats() }
+//   createHolidays({ scene, trees, heightAt, debris? }) -> { root, firs, snow, update(dt, camera), view(camera), setQuality(q),
+//       stats() }
 //     trees: buildTrees' result with those spots in it. The firs are its items (variant 'xmas'), so they collide, cast
 //     shadows, fade with distance and get knocked down like any tree (treebreak.js; item.stand: this one goes over whole).
 //     Added here: what hangs on a fir (baubles at its very branch tips, the star, the stand) and its presents, instanced
 //     for the firs near the camera (QUALITY), following a tree as it falls; one cloud of points for all the garlands and
 //     one mesh for their light on the ground, on when the city's lamps are (street.js's shaders). A fir that is knocked
 //     down goes dark, its presents fly.
-//     aside: people.js's: moves q = { x, z }, a spot on somebody's way along (tx, tz), round the fir in that way
+//     item.skirt: how far from its trunk people pass a fir, m (npc/people/detour.js: reach)
 import * as THREE from 'three';
 import { MB, M4, hexLin } from '../../kit/mesh.js';
 import { getDaylight, nightFactor } from '../../render/daylight.js';
@@ -120,7 +120,7 @@ const STRINGS = [[[1, 0.7, 0.34]], [[1, 0.16, 0.08], [1, 0.62, 0.12], [0.2, 1, 0
 export function createHolidays({ scene, trees, heightAt, debris = null }) {
   const firs = trees.items.filter((it) => it.variant === 'xmas'), tiers = spruceTiers(TREE);
   const root = Object.assign(new THREE.Group(), { name: 'holidays' }), snow = createSnowfall({ scene: root });
-  for (const it of firs) it.stand = 0.65 * SKIRT * it.s; // how high its foot goes when it lies (its lower boughs bend)
+  for (const it of firs) { it.skirt = SKIRT * it.s; it.stand = 0.65 * it.skirt; } // stand: how high its foot goes when it lies (its lower boughs bend)
   getDaylight()?.setClouds(CLOUDS);
   // ---- baubles, star, stand and presents of the firs in reach
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.45 });
@@ -165,13 +165,6 @@ export function createHolidays({ scene, trees, heightAt, debris = null }) {
   bulbs.onBeforeRender = (renderer) => { const h = renderer.getRenderTarget()?.height ?? renderer.getDrawingBufferSize(px).y; U.uPx.value = h / 2; U.uMin.value = 2.5 * h / 900; U.uMax.value = 120 * h / 900; };
   root.add(decor, gifts, bulbs, pools); scene.add(root);
 
-  const byZ = new Map(); for (const it of firs) for (const k of [-1, 0, 1]) byZ.set(Math.round(it.z / 8) + k, it); // APART along the street: one to a key
-  function aside(q, tx, tz) { // a smooth bow, 5 m before the fir to 5 m past it, that clears its boughs beside it
-    const it = byZ.get(Math.round(q.z / 8)); if (!it || it.broken) return;
-    const dx = q.x - it.x, dz = q.z - it.z, a = dx * tx + dz * tz, l = dz * tx - dx * tz;
-    const push = a * a < 25 ? SKIRT * it.s * (0.5 + 0.5 * Math.cos(a * Math.PI / 5)) - Math.abs(l) : 0;
-    if (push > 0) { const k = l < 0 ? -push : push; q.x -= tz * k; q.z += tx * k; }
-  }
   const down = new Set(), at = new THREE.Vector3(Infinity, 0, 0); // down: the firs that were knocked over
   let reach = 180, tilt = 0;
   function dress(cam) { // the decorations of the firs in reach, again when the eye has moved 10 m or a fir is falling
@@ -194,7 +187,7 @@ export function createHolidays({ scene, trees, heightAt, debris = null }) {
     dress(camera.position);
   }
   return {
-    root, firs, snow, aside,
+    root, firs, snow,
     update(dt, camera) { U.uTime.value += dt; snow.update(dt, camera); firs.forEach((it, i) => { if (it.broken && !down.has(it)) fell(it, i); }); view(camera); },
     view(camera) { snow.view(); view(camera); },
     setQuality(q) { const [a, b, c] = QUALITY[q] ?? QUALITY.high; reach = a; U.uReach.value = b; snow.setDetail(c); at.x = Infinity; },

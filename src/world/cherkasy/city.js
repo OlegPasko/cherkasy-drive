@@ -59,6 +59,7 @@ import { buildTrees } from '../trees.js';
 import { buildWater, buildWetBands, buildPonds, waterNormalTexture } from '../water.js';
 import { createGibs } from '../../npc/gibs.js';
 import { createPeople } from '../../npc/people.js';
+import { posts } from '../../npc/people/detour.js';
 import { createHeightField, buildGroundAsync } from './ground.js';
 import { buildCityBuildings } from './buildings.js';
 import { treeSpots, footprintRaster } from './greenery.js';
@@ -392,8 +393,10 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   }
   stage('traffic', 0.9, 'Люди…');
   if (!params.has('nopeds')) {
-    people = guard('people', () => createPeople({ scene: root, map, ground: { heightAt, onAsphalt: ground.onAsphalt, isWater: ground.isWater, isBuilding: (x, z) => occ.get(x, z) === 1, aside: holidays?.aside },
-      buildings: map.buildings, traffic, gibs: debris }));
+    // they walk round what stands there: everything solid, the street props without a collider, the traffic lights' posts
+    const props = { near: (...q) => street?.near(...q), standing: (i) => street.standing(i) }, boughs = new Map(holidays?.firs.map((it) => [trunks.get(it), it.skirt]));
+    people = guard('people', () => createPeople({ scene: root, map, ground: { heightAt, onAsphalt: ground.onAsphalt, isWater: ground.isWater, isBuilding: (x, z) => occ.get(x, z) === 1 },
+      buildings: map.buildings, traffic, gibs: debris, stands: { solids: collision, reach: boughs.size ? (id) => boughs.get(id) : null, things: [props, posts(traffic?.signalPosts ?? [])] } }));
   }
   if (traffic) {
     traffic.attachSolids(collision, collision.groundHeight);
@@ -520,9 +523,9 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   };
   world.cherkasy.proxies = proxies = guard('proxies', () => createSiteProxies({ parent: root, roots: siteRoots, places: world.places, map, skip, heightAt, facadeMat, detailMat }));
   world.street = street; // street.js api (stats, setDetail), null with ?nostreet
-  if (streetP && streetData === undefined) streetP.then((d) => { world.street = street = mkStreet(d); if (streetDetail) street?.setDetail(streetDetail); });
+  if (streetP && streetData === undefined) streetP.then((d) => { world.street = street = mkStreet(d); if (streetDetail) street?.setDetail(streetDetail); people?.rechart(); });
   { const stats = world.stats; world.stats = () => Object.assign(stats(), { street: street?.stats() ?? null }); }
-  world.cherkasy.fences = fences;
+  world.cherkasy.fences = fences; fences?.ready?.then(() => people?.rechart()); // a few hundred of them reach into a footway
   startShrubs?.(fenceJob?.lines ?? null, streetP, () => street); // the shrub layer's layout (see the trees above): now that the fences and the street props are on their way
   { const plain = world.stats; world.stats = () => ({ ...plain(), fences: fences?.stats() ?? null }); }
   world.loadMs = Math.round(performance.now() - t0);

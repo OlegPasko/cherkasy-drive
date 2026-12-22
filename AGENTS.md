@@ -472,8 +472,8 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     a spruce with `still`, so what hangs on it fits), so they collide, cast shadows and get rammed like any tree; `item.stand`
     makes `treebreak.js` tip one over whole, without a stump. Baubles, star, stand and presents are two instanced meshes
     within 180 / 120 / 80 m; the garlands are one cloud of points and their light on the paving one mesh, on
-    `street.js`'s lamp shaders. A fallen fir goes dark and its presents fly. People walk round a standing one (`aside`, which
-    `people.js` asks for every walker's spot). ~0.3 ms a frame; `tests/holidays.test.mjs`.
+    `street.js`'s lamp shaders. A fallen fir goes dark and its presents fly. People walk round a standing one, boughs and all
+    (`item.skirt`, passed to the people as a trunk's `reach` in `city.js`). ~0.3 ms a frame; `tests/holidays.test.mjs`.
   - `billboards.js` – roadside billboards sold through the bot: the `BILLBOARDS` list (spot, facing, art) and the
     builder; unsold ones show the "ваша реклама / @driver_game_bot" placeholder. The header says how to add a real one.
   - `carparks.js` – parked cars on the ordinary car parks: map.json `parking` (the open-air OSM lots; build_map leaves
@@ -569,6 +569,15 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     anything solid (`settlePosts` in `world/cherkasy/traffic.js`);
   - `people.js` and `people/` – procedural, GPU-animated pedestrians and pigeons; `people/area.js` keeps them inside
     `map.region`, near buildings or in parks (map.json's ways run on into the fields past the region);
+    - They walk round what stands on the pavement (`people/detour.js`, `tests/detour.test.mjs`): trunks, posts, porches and
+      walls out of the collision world, benches, bins, signs and shelters from `street.near()`, the traffic lights' posts.
+      Every path is charted once, when the network lays it (`chart`, ~10 µs a path): what reaches into its band, and on which
+      side there is room, if need be a step off the band. A walker looks 12 m ahead on the chart (`steer`) and keeps to the
+      side that stays free the longest, so a row of trees is passed in one line, not in a slalom; they move aside by at most
+      0.5 m a metre walked, so nobody jumps. Whatever breaks or is dropped stops counting at once (a solid's `isEnabled`, a
+      prop's `standing`; what is left of a broken fence is not charted again). Where a wall leaves no room they walk through
+      it. A walk from path to path goes round what stands between them (`bend`), a standing group picks a free spot
+      (`stand`). `people.rechart()` looks again once the fences, or street furniture on a slow link, have landed;
   - `gibs.js` – gore chunks and debris; `piece()` throws one box of a given size and colour (a fence's board).
 - `src/game/` – gameplay:
   - `car/` – `car.js` (control, flight, camera; `CARS` holds the two player cars, `swap(kind)` changes car in place,

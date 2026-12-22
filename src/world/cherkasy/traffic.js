@@ -9,7 +9,7 @@
 //   api = { net (alias roads), sim, models, phase(axis) -> 2 go / 1 amber / 0 stop now,
 //     collideDynamic(pos, r, h), setPlayer(pos, vel?, groundY?), setPeds(people), carNear(x, z, r) -> bool,
 //     attachSolids(collision, groundHeight)  wrecks bounce off buildings and land on roofs / the ground,
-//     update(dt, camera), stats() }
+//     signalPosts [{ x, z, ... }], update(dt, camera), stats() }
 //   settlePosts(signals, free, heightAt) -> signals   the posts that would stand on a road or in something moved off it
 //   The player is also polled from window.__game.player (position / object.position) when nobody calls setPlayer.
 //   Local mix (dressCar): Ukrainian paint (lots of silver / grey / white / black, some cherry and dark blue), yellow /
@@ -93,14 +93,14 @@ export async function buildCherkasyTraffic({ scene, map, ground, density = 0.55,
   const sim = createTrafficSimulation({ scene, net, models, phase: signalPhase, density, hooks: { dress: dressCar, route: routeWeight, heightAt } });
   let clock = 0;
   const phase = (ax) => signalPhase(clock, ax);
-  const signals = createSignalProps(scene, free ? settlePosts(net.signals, free, heightAt) : net.signals, phase);
+  const signalPosts = free ? settlePosts(net.signals, free, heightAt) : net.signals, signals = createSignalProps(scene, signalPosts, phase);
   const poles = trolleyPoles(scene);
   let people = null, playerSet = false;
   const pp = new THREE.Vector3(), near = [];
   const ms = { net: Math.round(t1 - t0), total: 0 };
 
   const api = {
-    net, roads: net, sim, models, phase,
+    net, roads: net, sim, models, phase, signalPosts,
     collideDynamic: (pos, r, h) => sim.collideDynamic(pos, r, h),
     setPlayer(pos, vel = null, gy) { playerSet = true; sim.setPlayer(pos, vel, Number.isFinite(gy) ? gy : pos ? heightAt(pos.x, pos.z) : undefined); },
     setPeds(p) { people = p || null; sim.setPeds(p); },

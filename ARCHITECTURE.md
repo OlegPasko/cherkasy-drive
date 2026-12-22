@@ -53,7 +53,8 @@ the Dnipro, +z south-east, origin at Soborna square).
         lanes.js              lane graph from OSM roads; junctions; traffic lights
         vehicles.js           loads public/assets/vehicles/*.glb; instanced bodies with LOD and paint colours
         traffic.js            traffic simulation + wrecks (rigid bodies, dents)
-        people.js             pedestrians: procedural low-poly people, instanced, walk / run / idle / flee
+        people.js             pedestrians: procedural low-poly people, instanced, walk / run / idle / flee; people/network.js:
+                              the paths they walk, people/detour.js: round trees, posts, benches and walls
         gibs.js               debris and gibs
       game/
         car/                  the flying Cybertruck
