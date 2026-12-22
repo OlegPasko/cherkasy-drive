@@ -18,6 +18,7 @@
 // pay for clouds. The environment map is a PMREM of this very dome, re-rendered only when the sun moved noticeably,
 // the weather changed or half a minute passed, never every frame.
 import * as THREE from 'three';
+import { cloudShade } from './worldlight.js'; // (its import also adds the clouds' shadows and the lamps' light to every lit material)
 import { ATMO } from './daylight.js';
 
 // ---------------------------------------------------------------------------------------------- height haze
@@ -85,31 +86,6 @@ export function installHazeChunks() {
 #endif`;
 }
 installHazeChunks();
-
-// ---------------------------------------------------------------------------------------------- cloud shadows
-// Large soft shadows of the clouds drift over everything the sun lights: from above the city gets its light and dark
-// quarters. Two octaves of noise in world space, no texture; the values sit in one plain object that every material of
-// ShaderLib shares by reference (a Vector4 would be cloned per material), so one write a frame moves them all.
-//   cloudShade = { x, y: drift (cells), z: 1 / cell size (m), w: strength, 0 = none (and no cost) }
-export const cloudShade = { x: 0, y: 0, z: 1 / 620, w: 0 };
-let shadeInstalled = false;
-export function installCloudShade() {
-  if (shadeInstalled) return;
-  shadeInstalled = true;
-  const C = THREE.ShaderChunk;
-  C.lights_pars_begin = `uniform vec4 uCloudSh;
-float csHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
-float csNoise( vec2 p ) { vec2 i = floor( p ), f = p - i; f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( csHash( i ), csHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( csHash( i + vec2( 0.0, 1.0 ) ), csHash( i + 1.0 ), f.x ), f.y ); }
-float cloudLight( vec3 viewPos ) {
-	if ( uCloudSh.w <= 0.0 ) return 1.0;
-	vec2 p = ( cameraPosition + viewPos * mat3( viewMatrix ) ).xz * uCloudSh.z + uCloudSh.xy;
-	return 1.0 - uCloudSh.w * smoothstep( 0.5, 0.72, csNoise( p ) * 0.72 + csNoise( p * 3.1 + 7.0 ) * 0.28 );
-}
-` + C.lights_pars_begin;
-  C.lights_fragment_begin = C.lights_fragment_begin.replace('getSunLightInfo( sunLight, directLight );', 'getSunLightInfo( sunLight, directLight );\n\t\tdirectLight.color *= cloudLight( geometryPosition );');
-  for (const k of ['standard', 'physical', 'lambert', 'phong', 'toon']) if (THREE.ShaderLib[k]) THREE.ShaderLib[k].uniforms.uCloudSh = { value: cloudShade };
-}
-installCloudShade();
 
 // ---------------------------------------------------------------------------------------------- dome shader
 const CLOUD_ALT = 1600.0;
@@ -335,7 +311,8 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
     const irr = S.lightIntensity * Math.max(S.lightDir.y, 0), a = ATMO.groundAlbedo, h = S.horizonColor;
     u.uGround.value.set(a[0] * (irr * S.lightColor.r + h.r * 2), a[1] * (irr * S.lightColor.g + h.g * 2), a[2] * (irr * S.lightColor.b + h.b * 2));
     const k = 1.0 / ATMO.skyGain, moon = (1 - S.overcast) * S.night * 0.035;
-    u.uCloudSun.value.set(S.sunRadiance[0] * k + moon * 0.8, S.sunRadiance[1] * k + moon * 0.9, S.sunRadiance[2] * k + moon);
+    const m = moon * (material.defines.CLOUD_PHOTO ? 0.22 : 1); // the photographed clouds cover much more of the sky: by the moon they only just show
+    u.uCloudSun.value.set(S.sunRadiance[0] * k + m * 0.8, S.sunRadiance[1] * k + m * 0.9, S.sunRadiance[2] * k + m);
     tmp.set(S.zenithColor.r, S.zenithColor.g, S.zenithColor.b).lerp(u.uOvercastCol.value, 0.3);
     u.uCloudAmb.value.set(h.r, h.g, h.b).add(tmp).multiplyScalar(0.45);
     if (camera) u.uCamPos.value.set(camera.position.x, Math.min(camera.position.y, CLOUD_ALT - 150), camera.position.z);

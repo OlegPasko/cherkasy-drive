@@ -75,6 +75,7 @@ import { createFarCull } from '../farcull.js';
 import { createSiteProxies } from './proxies.js';
 import { buildCarParks } from './carparks.js';
 import { buildStreet } from './street.js';
+import { createLampLight } from '../../render/worldlight.js';
 import { startFences } from './fences.js';
 
 // Oleg's site modules, resolved at build time; a file that does not exist yet is simply absent
@@ -137,11 +138,13 @@ const DETAIL = {
 };
 
 // street furniture (street.js setDetail), m: near – full models of every prop, casting shadows; far – plain stand-ins of
-// the poles, shelters and container sites; wires / pools / glow – where the wires, the lamps' ground pools (0 = none)
-// and their glow sprites fade out
-DETAIL.high.street = { near: 120, far: 560, wires: 220, pools: 320, glow: 3500 };
-DETAIL.medium.street = { near: 90, far: 380, wires: 150, pools: 220, glow: 2200 };
-DETAIL.low.street = { near: 60, far: 240, wires: 100, pools: 0, glow: 1200 };
+// the poles, shelters and container sites; wires / glow – where the wires and the lamps' glow sprites fade out
+DETAIL.high.street = { near: 120, far: 560, wires: 220, glow: 3500 };
+DETAIL.medium.street = { near: 90, far: 380, wires: 150, glow: 2200 };
+DETAIL.low.street = { near: 60, far: 240, wires: 100, glow: 1200 };
+// the light of the street lamps and headlights on what stands round them (render/worldlight.js)
+DETAIL.high.lamps = DETAIL.medium.lamps = { on: true };
+DETAIL.low.lamps = { on: false };
 
 // spawn: vul. Serzhanta Zhuzhomy, the far kerb across from tower No 4 (zhuzhoma.js), looking at it
 const SPAWN = [886, 506], SPAWN_LOOK = [831, 530], CAR_DIR = [-0.55, -0.83];
@@ -375,8 +378,9 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   // off the sites' own ground (their clear areas and decks), buildings and trunks; the poles join the collision world
   // The file is a 25th of the map's size, so it is here by now; on a link where it is not, the game starts without it
   // and the furniture is built when it lands (below; the collision grid rebuilds itself on the next query).
+  const lampLight = renderer && !params.has('nolamps') ? createLampLight({ renderer }) : null;
   const mkStreet = (d) => (d ? guard('street furniture', () => buildStreet({ scene: root, data: d, map, heightAt, ground, solids: collision, occ, spots, doors: doorClear,
-    clear: [landmarks, ...sites].filter((s) => s.clear).map((s) => s.clear), decks: sites.filter((s) => s.deckAt).map((s) => s.deckAt), detailMat })) : null);
+    clear: [landmarks, ...sites].filter((s) => s.clear).map((s) => s.clear), decks: sites.filter((s) => s.deckAt).map((s) => s.deckAt), detailMat, lampLight })) : null);
   let street = mkStreet(streetData), streetDetail = null;
 
   // street life: traffic on the carriageways, people on the pavements, shared debris (each isolated)
@@ -427,7 +431,23 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   let lifeErr = false;
   const camPos = new THREE.Vector3();
 
+  // the lamps' light round the camera, with the headlights of the player's car and the nearest of the traffic
+  const nearCars = [], own = { x: 0, y: 0, z: 0, fx: 0, fz: 1, power: 0 };
+  function shine(camera) {
+    if (!lampLight) return;
+    const k = nightFactor(), B = lampLight.beams; B.count = 0;
+    if (k > 0.004) {
+      const add = (x, y, z, fx, fz, w) => { if (B.count < B.max) { B.data.set([x, y, z, fx, fz, w], B.count * 6); B.count += 1; } };
+      if (own.power > 0) add(own.x, own.y, own.z, own.fx, own.fz, own.power);
+      for (const c of traffic?.sim?.queryCars(camPos.x, camPos.z, 170, nearCars) ?? []) if (!c.parked) add(c.x + c.fx * c.len * 0.5, c.y, c.z + c.fz * c.len * 0.5, c.fx, c.fz, 0.8);
+    }
+    lampLight.update(camera, k);
+  }
+
   const world = {
+    lampLight,
+    // the player's headlights: where the car stands, its heading (rad) and how high it flies (their light is lost up there)
+    setHeadlights(p, yaw, alt = 0) { const s = Math.sin(yaw), c = Math.cos(yaw); Object.assign(own, { x: p.x + s * 2.6, y: p.y, z: p.z + c * 2.6, fx: s, fz: c, power: 1.25 * Math.max(0, 1 - alt / 18) }); },
     raycast: (o, d, max) => collision.raycast(o, d, max),
     groundHeight: (x, z, yHint) => collision.groundHeight(x, z, yHint),
     surfaceAt: (x, z, yHint) => collision.surfaceAt(x, z, yHint),
@@ -482,7 +502,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       landmarks.update?.(dt, camera); hero.update?.(dt, camera); yalynka.update?.(dt, camera);
       for (const s of sites) s.update?.(dt, camera);
       farCull.update(camPos); proxies?.update(camPos);
-      street?.update(dt, camera);
+      street?.update(dt, camera); shine(camera);
       debris.update(dt); treeBreak.update(dt);
       try { traffic?.update(dt, camera); people?.update(dt, camera); } catch (e) { if (!lifeErr) { lifeErr = true; console.error('[cherkasy] life update failed', e); } }
     },
@@ -491,7 +511,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       camPos.copy(camera.position);
       Bld.update(camPos); trees.update(0, camPos, camera); farCull.update(camPos); proxies?.update(camPos);
       ground.update(0, camera);
-      street?.view(camera);
+      street?.view(camera); shine(camera);
       fences?.update(camPos);
       if (relight) {
         landmarks.update?.(0, camera); hero.update?.(0, camera); yalynka.update?.(0, camera);
@@ -507,7 +527,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       people?.setDrawDistance(...D.people); traffic?.sim?.setDrawDistance(...D.traffic);
       water.setReflection(D.water.on, D.water);
       ground.setDetail(D.ground);
-      streetDetail = D.street; street?.setDetail(streetDetail);
+      streetDetail = D.street; street?.setDetail(streetDetail); lampLight?.setDetail(D.lamps);
       fences?.setQuality(q); // its own table (fences.js QUALITY)
     },
     stats: () => ({ loadMs: world.loadMs, stages, solids: collision.count, zips: zips.count, buildings: Bld.stats(), ground: ground.stats, trees: trees.stats(),

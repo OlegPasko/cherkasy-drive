@@ -8,10 +8,11 @@
 //   - the trolleybus contact wires over the trolley roads, with a span wire from every lamp pole beside them;
 //   - bus shelters (a steel frame, tinted back and side panels, a bench) with the blue stop sign, benches, bins, the
 //     yards' fenced container sites, and a crossing sign each side of a marked crossing.
-// Nothing here is a real light: a lamp is an emissive lens (the detail material's LIGHT part), a glow sprite whose
-// pixel size and brightness shrink with distance, and a soft additive pool on the ground under it, all by nightFactor().
+// A lamp is an emissive lens (the detail material's LIGHT part), a glow sprite whose pixel size and brightness shrink
+// with distance, both by nightFactor(), and a place in the lamp light's map (render/worldlight.js), which lights what
+// stands round it.
 //
-//   buildStreet({ scene, data, map, heightAt, ground?, solids?, occ?, clear? = [], decks? = [], spots? = [], doors? = null, detailMat }) -> street | null
+//   buildStreet({ scene, data, map, heightAt, ground?, solids?, occ?, clear? = [], decks? = [], spots? = [], doors? = null, detailMat, lampLight? = null }) -> street | null
 //     data: the parsed map_street.json; heightAt(x, z) -> terrain y; ground { isWater(x, z) }; solids: the collision
 //     world (poles become cylinders, a shelter's back wall and a container site boxes; nothing else collides);
 //     occ: the building raster (greenery.js footprintRaster) – a prop inside a footprint is dropped; clear: the sites'
@@ -21,7 +22,7 @@
 //     carriageways, buildings and water; a pole off the trunks too), else it is left out (stats().door).
 //     The sites' areas are ~120 functions, 16 us a point for all of them, so they are not asked for 20 thousand props
 //     at the load: a 48 m cell is checked when the camera first comes within CHECK_R (640 m) of it, and a prop a site
-//     clears goes then, with its collider (collision.disable), its wires, its glow and its pool; so does a pole or a
+//     clears goes then, with its collider (collision.disable), its wires, its glow and its light; so does a pole or a
 //     lamp head that turns out to be inside a solid the raster does not know (a site's own walls) and any prop with a
 //     fence or a wall across its foot (the compiler keeps the props off the fences of map_fences.json; this is the
 //     net under it), and a wire span that would pass through a solid is left out. The solids are asked again when the
@@ -29,19 +30,18 @@
 //     and no car park is laid out (carparks.js, 420 m), nearer than that.
 //   street.update(dt, camera)   streams the cells round the camera (only when it enters another 48 m cell) and sets
 //     the night uniforms; street.view(camera) is the same for the photo mode's free camera
-//   street.setDetail({ near, far, wires, pools, glow })   distances in m (DETAIL.street in city.js): within `near` the
+//   street.setDetail({ near, far, wires, glow })   distances in m (DETAIL.street in city.js): within `near` the
 //     full models, all props, casting shadows; out to `far` plain stand-ins of the poles, shelters and container
-//     sites, no shadow; the wires fade out toward `wires`, the ground pools toward `pools` (0 = none), the glow
-//     sprites toward `glow`
+//     sites, no shadow; the wires fade out toward `wires`, the glow sprites toward `glow`
 //   street.checkAll()   checks every cell against the sites now (tests, exact counts)
 //   street.doorHits(index) -> how many live props stand in an approach of that index (tests, the A/B census)
 //   street.stats() -> { props: { lamps, main, ..., poles, benches, ... } (placed, before the sites' say), solids, door: { moved, dropped },
 //     dropped: { site, deck, solid, fence, wire (spans, not props), building, water, region }, checked (cells), rechecks, ms (the build), checkMs (the sites' checks so
-//     far), drawn: { near, far (triangles), wires (segments), pools (triangles), glow (points) }, cells, refreshes, detail }
+//     far), drawn: { near, far (triangles), wires (segments), glow (points) }, cells, refreshes, detail }
 //   street.props(kind?) -> [{ x, y, z, ry, kind, alive, solid (its collider's id, -1 none), hx, hz (half sizes on the ground, local x / z) }]   (tests) kind: 'lamp' | 'pole' | 'bench' | 'bin' | 'stop' | 'cross' | 'container' | 'shelter'
 //   street.spans() -> [[ax, ay, az, bx, by, bz, sag]]   (tests) the two outer wires of every live utility span
-//   street.root   the group (five meshes: near, far, wires, pools, glow), street.lampCount
-// Draw cost: five draw calls (three by day), +2 for the near mesh in the shadow cascades. Everything is world-space
+//   street.root   the group (four meshes: near, far, wires, glow), street.lampCount
+// Draw cost: four draw calls (three by day), +2 for the near mesh in the shadow cascades. Everything is world-space
 // geometry merged per 48 m cell on first use (a cell's arrays are cached) and copied into one buffer per mesh when the
 // camera changes cell, so a frame costs nothing but a cell compare.
 import * as THREE from 'three';
@@ -88,13 +88,13 @@ function armHead(b, lod, pts, lens, side = 1) {
   b.setColor(LENS[lens]).setPart(DP.LIGHT).face([[x0, y - 0.03, -0.15], [x1, y - 0.03, -0.15], [x1, y - 0.03, 0.15], [x0, y - 0.03, 0.15]], [0, -1, 0]);
 }
 // kinds of lamp: the pole, the arm's polyline, the lens, the pole's collision radius and height, the glow sprite's
-// world size, the ground pool's half sizes (across, along the road) and where the head is (local x, y)
+// world size, how far its light reaches (half sizes across and along the road, m), its power and where the head is (local x, y)
 const LAMPS = {
-  main: { h: 9, r0: 0.17, r1: 0.1, arm: [[0, 8.75], [0.28, 9.45], [1.1, 9.82], [2, 9.9]], lens: 'led', rad: 0.17, glow: 2.6, pool: [9, 15] },
-  street: { h: 8, r0: 0.15, r1: 0.09, arm: [[0, 7.75], [0.25, 8.35], [0.9, 8.68], [1.5, 8.75]], lens: 'led', rad: 0.15, glow: 2.3, pool: [8, 13] },
-  yard: { h: 7.2, sq: [0.1, 0.08, 0.075, 0.065], arm: [[0.07, 6.9], [0.42, 7.3], [0.9, 7.36]], lens: 'warm', rad: 0.12, glow: 2, pool: [6.5, 9] },
-  util: { h: 8.6, sq: [0.11, 0.085, 0.085, 0.07], arm: [[0.08, 7.45], [0.45, 7.9], [1, 7.96]], lens: 'sodium', rad: 0.13, glow: 2, pool: [6.5, 10] },
-  park: { h: 3.6, rad: 0.07, glow: 1.7, pool: [5, 5], lens: 'opal' },
+  main: { h: 9, r0: 0.17, r1: 0.1, arm: [[0, 8.75], [0.28, 9.45], [1.1, 9.82], [2, 9.9]], lens: 'led', rad: 0.17, glow: 2.6, reach: [17, 27], power: 1 },
+  street: { h: 8, r0: 0.15, r1: 0.09, arm: [[0, 7.75], [0.25, 8.35], [0.9, 8.68], [1.5, 8.75]], lens: 'led', rad: 0.15, glow: 2.3, reach: [15, 23], power: 0.9 },
+  yard: { h: 7.2, sq: [0.1, 0.08, 0.075, 0.065], arm: [[0.07, 6.9], [0.42, 7.3], [0.9, 7.36]], lens: 'warm', rad: 0.12, glow: 2, reach: [13, 16], power: 0.75 },
+  util: { h: 8.6, sq: [0.11, 0.085, 0.085, 0.07], arm: [[0.08, 7.45], [0.45, 7.9], [1, 7.96]], lens: 'sodium', rad: 0.13, glow: 2, reach: [13, 18], power: 0.75 },
+  park: { h: 3.6, rad: 0.07, glow: 1.7, reach: [9, 9], power: 0.7, lens: 'opal' },
 };
 for (const L of Object.values(LAMPS)) L.head = L.arm ? [L.arm.at(-1)[0] + 0.27, L.arm.at(-1)[1] - 0.16] : [0, 3.84];
 function lampTpl(kind, lod, { double = false, lamp = true, cross = false } = {}) {
@@ -188,31 +188,6 @@ function shelterTpl(L, D, lod) {
 }
 
 // ---------------------------------------------------------------------------------------------- materials
-const POOL_VERT = /* glsl */`
-attribute vec3 tint;
-uniform float uReach;
-varying vec2 vUv; varying vec3 vTint; varying float vFade;
-#include <fog_pars_vertex>
-void main() {
-  vUv = uv; vTint = tint;
-  vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 );
-  gl_Position = projectionMatrix * mvPosition;
-  vFade = 1.0 - smoothstep( uReach * 0.7, uReach, length( mvPosition.xyz ) );
-  #include <fog_vertex>
-}`;
-const POOL_FRAG = /* glsl */`
-uniform float uNight;
-varying vec2 vUv; varying vec3 vTint; varying float vFade;
-#include <fog_pars_fragment>
-void main() {
-  float a = 1.0 - smoothstep( 0.0, 1.0, length( vUv ) );
-  vec3 c = vTint * ( a * a * uNight * vFade );
-  gl_FragColor = vec4( c, 1.0 );
-  #include <fog_fragment>
-  #ifdef USE_FOG
-    gl_FragColor.rgb = c * ( 1.0 - fogFactor ); // additive: the haze dims the light, it adds no veil of its own
-  #endif
-}`;
 // the glow sprites: a lamp's world size in pixels, never under uMin px (then dimmed by how much it was enlarged, so a
 // far lamp is a faint dot, not an HDR blob for the bloom) nor over uMax; `size` 0 = a lamp a site cleared
 const GLOW_VERT = /* glsl */`
@@ -283,7 +258,7 @@ function ringBuffer(make, attrs) {
   };
 }
 
-export function buildStreet({ scene, data, map, heightAt, ground = null, solids = null, occ = null, clear = [], decks = [], spots = [], doors = null, detailMat }) {
+export function buildStreet({ scene, data, map, heightAt, ground = null, solids = null, occ = null, clear = [], decks = [], spots = [], doors = null, detailMat, lampLight = null }) {
   if (!data?.lamps || !scene || !detailMat) return null;
   const t0 = performance.now(), R = map.region;
   // ---- templates: [full model, far stand-in | null]
@@ -370,7 +345,7 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
   // hx, hz: the half sizes of what stands on the ground, along the prop's local x and z (the fence check)
   const FOOT = [[0.17, 0.17], [0.13, 0.13], [0.92, 0.3], [0.24, 0.24], [0.06, 0.06], [0.06, 0.06]];
   const add = (x, y, z, ry, t, kind, solid = -1, hx = FOOT[kind][0], hz = FOOT[kind][1]) => { P.x.push(x); P.y.push(y); P.z.push(z); P.ry.push(ry); P.t.push(t); P.kind.push(kind); P.solid.push(solid); P.w0.push(-1); P.w1.push(-1); P.hx.push(hx); P.hz.push(hz); if (solid >= 0) nSolids++; return P.x.length - 1; };
-  const heads = []; // x, y, z, ry, prop of every lamp head (the glow sprites and the ground pools), its kind in headKind
+  const heads = []; // x, y, z, ry, prop of every lamp head (the glow sprites and the lamp light), its kind in headKind
   const headKind = [];
   const wires = []; // ax, ay, az, bx, by, bz, sag (< 0: gone)
   const pole = (x, y, z, L) => (solids ? solids.cyl(x, z, y - 0.4, y + L.h, L.rad, L.rad, 'pole') : -1);
@@ -522,11 +497,6 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
   wireMat.customProgramCacheKey = () => 'street-wires';
   const wireBuf = ringBuffer(() => Object.assign(new THREE.LineSegments(undefined, wireMat), { name: 'street wires', frustumCulled: false, matrixAutoUpdate: false }), [['position', Float32Array, 3]]);
   const fogU = () => THREE.UniformsUtils.merge([THREE.UniformsLib.fog]);
-  const poolU = { ...fogU(), uNight: { value: 0 }, uReach: { value: 320 } };
-  const poolMat = new THREE.ShaderMaterial({ name: 'street-pools', uniforms: poolU, vertexShader: POOL_VERT, fragmentShader: POOL_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true, toneMapped: false });
-  const PGEO = [['position', Float32Array, 3], ['uv', Int8Array, 2], ['tint', Uint8Array, 3, true]];
-  PGEO.indexed = true;
-  const poolBuf = ringBuffer(() => Object.assign(new THREE.Mesh(undefined, poolMat), { name: 'street light pools', frustumCulled: false, matrixAutoUpdate: false, renderOrder: 2 }), PGEO);
   // the glow sprites: every lamp of the city in one static buffer
   const glowU = { ...fogU(), uNight: { value: 0 }, uReach: { value: 3500 }, uPx: { value: 400 }, uMin: { value: 3.5 }, uMax: { value: 90 } };
   const glowMat = new THREE.ShaderMaterial({ name: 'street-glow', uniforms: glowU, vertexShader: GLOW_VERT, fragmentShader: GLOW_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true, toneMapped: false });
@@ -548,16 +518,22 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
     glowU.uPx.value = h / 2; glowU.uMin.value = 3.5 * h / 900; glowU.uMax.value = 90 * h / 900;
   };
   // the AO pass draws transparent objects a second time to keep its shading off them: not worth a draw call each here
-  for (const o of [wireBuf.obj, poolBuf.obj, glow]) o.userData.treatAsOpaque = true;
-  root.add(near.obj, far.obj, wireBuf.obj, poolBuf.obj, glow);
+  for (const o of [wireBuf.obj, glow]) o.userData.treatAsOpaque = true;
+  root.add(near.obj, far.obj, wireBuf.obj, glow);
   scene.add(root);
+
+  if (lampLight) { // every lamp's place in the light's map
+    const L = new Float32Array(nHeads * 8);
+    for (let i = 0; i < nHeads; i++) { const K = LAMPS[headKind[i]]; L.set([H[i * 5], H[i * 5 + 1], H[i * 5 + 2], K.h, K.reach[0], K.reach[1], H[i * 5 + 3], alive[H[i * 5 + 4]] ? K.power : 0], i * 8); }
+    lampLight.setLamps(L);
+  }
 
   // ---- the sites' say, a cell at a time; and what stands in a wall
   // A cell is checked when the camera first comes near (CHECK_R): the sites' clear / deck areas once, the solids each
   // time the collision world has grown since (the fences of fences.js land from a worker, often after the start).
   const checked = new Set(), siteDone = new Set();
   let checkMs = 0, solidCount = -1, rechecks = -1; // rechecks: how often the collision world grew after the first check
-  const cache = [new Map(), new Map()], poolCache = new Map(), wireCache = new Map();
+  const cache = [new Map(), new Map()], wireCache = new Map();
   const killSpan = (w, n) => { for (let k = 0; k < n; k++) { const a = (w + k) * 7; if (WR[a + 6] >= 0) { WR[a + 6] = -1; wireCache.delete(cellOf((WR[a] + WR[a + 3]) / 2, (WR[a + 2] + WR[a + 5]) / 2)); } } };
   function drop(i, why) {
     alive[i] = 0; dropped[why]++;
@@ -565,7 +541,7 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
     for (const w of [P.w0[i], P.w1[i]]) if (w >= 0) killSpan(w, P.kind[i] === 1 ? 4 : 1);
     const hs = headsOf.get(i), cell = cellOf(PX[i], PZ[i]);
     cache[0].delete(cell); cache[1].delete(cell); // (a cell's arrays are rebuilt without it, if they were made already)
-    if (hs) { const a = glowGeo.attributes.size; for (const h of hs) { a.array[h] = 0; poolCache.delete(cellOf(H[h * 5], H[h * 5 + 2])); } a.needsUpdate = true; }
+    if (hs) { const a = glowGeo.attributes.size; for (const h of hs) { a.array[h] = 0; lampLight?.setPower(h, 0); } a.needsUpdate = true; }
   }
   // inside a static solid that is not a pole of ours or a tree trunk
   const inSolid = solids?.solidAt ? (x, y, z) => { const id = solids.solidAt(x, y, z); if (id < 0) return false; const k = solids.kindOf(id); return k !== 'pole' && k !== 'tree'; } : null;
@@ -645,30 +621,6 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
     cache[lod].set(key, g);
     return g;
   }
-  const QUAD = [-1, -1, 1, -1, 1, 1, -1, 1];
-  function cellPools(key) { // a soft patch of light under every head: a rectangle longer along the road, laid on the slope
-    let g = poolCache.get(key);
-    if (g !== undefined) return g;
-    const ids = (cellHeads.get(key) ?? []).filter((h) => alive[H[h * 5 + 4]]), n = ids.length;
-    if (!n) { poolCache.set(key, null); return null; }
-    g = { n: n * 4, position: new Float32Array(n * 12), uv: new Int8Array(n * 8), tint: new Uint8Array(n * 12), idx: new Uint32Array(n * 6) };
-    ids.forEach((h, q) => {
-      const L = LAMPS[headKind[h]], x = H[h * 5], z = H[h * 5 + 2], ry = H[h * 5 + 3], c = Math.cos(ry), s = Math.sin(ry), [ra, rb] = L.pool, col = LENS[L.lens];
-      // the ground's slope from four samples; the patch floats over the highest of them, clear of kerbs and lawns
-      const e = 0.6, hc = heightAt(x, z), hx1 = heightAt(x + c * ra * e, z - s * ra * e), hx0 = heightAt(x - c * ra * e, z + s * ra * e), hz1 = heightAt(x + s * rb * e, z + c * rb * e), hz0 = heightAt(x - s * rb * e, z - c * rb * e);
-      const gx = Math.max(-0.3, Math.min(0.3, (hx1 - hx0) / (2 * ra * e))), gz = Math.max(-0.3, Math.min(0.3, (hz1 - hz0) / (2 * rb * e)));
-      const y0 = Math.max(hc, hx1 - gx * ra * e, hx0 + gx * ra * e, hz1 - gz * rb * e, hz0 + gz * rb * e) + 0.45;
-      for (let k = 0; k < 4; k++) {
-        const u = QUAD[k * 2], w = QUAD[k * 2 + 1], o = (q * 4 + k) * 3;
-        g.position[o] = x + c * ra * u + s * rb * w; g.position[o + 1] = y0 + gx * ra * u + gz * rb * w; g.position[o + 2] = z - s * ra * u + c * rb * w;
-        g.uv[(q * 4 + k) * 2] = u; g.uv[(q * 4 + k) * 2 + 1] = w;
-        g.tint[o] = col[0] * 255; g.tint[o + 1] = col[1] * 255; g.tint[o + 2] = col[2] * 255;
-      }
-      g.idx.set([q * 4, q * 4 + 2, q * 4 + 1, q * 4, q * 4 + 3, q * 4 + 2], q * 6);
-    });
-    poolCache.set(key, g);
-    return g;
-  }
   function cellWire(key) { // a hanging wire is four straight pieces on a parabola, a taut one a single piece
     let g = wireCache.get(key);
     if (g !== undefined) return g;
@@ -688,35 +640,34 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
   }
 
   // ---- streaming
-  const DEF = { near: 120, far: 560, wires: 220, pools: 320, glow: 3500 }, detail = { ...DEF };
+  const DEF = { near: 120, far: 560, wires: 220, glow: 3500 }, detail = { ...DEF };
   let ci = NaN, cj = NaN, dirty = true, refreshes = 0;
   function refresh() {
     // the sites first: every cell that may be drawn, hold a wire's far pole or be parked on gets their say
     const rk = Math.ceil(Math.max(CHECK_R, detail.far + 100) / CELL);
     if (solids && solids.count !== solidCount) { solidCount = solids.count; solids.topAt(0, 0); checked.clear(); rechecks++; } // new solids (the fences landed): the grid is rebuilt by that query, every cell is asked again
     for (let j = -rk; j <= rk; j++) for (let i = -rk; i <= rk; i++) { const key = ckey(ci + i, cj + j); if (!checked.has(key) && Math.hypot(i, j) <= rk) check(key); }
-    const lists = [[], [], [], []], rc = Math.ceil(Math.max(detail.far, detail.wires, detail.pools) / CELL) + 1;
+    const lists = [[], [], []], rc = Math.ceil(Math.max(detail.far, detail.wires) / CELL) + 1;
     for (let j = -rc; j <= rc; j++) for (let i = -rc; i <= rc; i++) {
       const d = Math.hypot(i, j) * CELL, key = ckey(ci + i, cj + j);
-      // the wires and the pools fade by their real distance (the shaders), so a cell joins when any of it can be in reach
+      // the wires fade by their real distance (the shader), so a cell joins when any of it can be in reach
       const dn = Math.hypot(Math.max(0, Math.abs(i) - 1), Math.max(0, Math.abs(j) - 1)) * CELL;
       if (d <= detail.near) { const g = cellGeo(key, 0); if (g) lists[0].push(g); }
       else if (d <= detail.far) { const g = cellGeo(key, 1); if (g) lists[1].push(g); }
       if (dn <= detail.wires) { const g = cellWire(key); if (g) lists[2].push(g); }
-      if (detail.pools > 0 && dn <= detail.pools) { const g = cellPools(key); if (g) lists[3].push(g); }
     }
-    near.fill(lists[0]); far.fill(lists[1]); wireBuf.fill(lists[2]); poolBuf.fill(lists[3]);
+    near.fill(lists[0]); far.fill(lists[1]); wireBuf.fill(lists[2]);
     refreshes++;
     // the caches hold what the camera has passed; past a couple of thousand cells they start over
-    for (const m of [cache[0], cache[1], poolCache, wireCache]) if (m.size > 2500) m.clear();
+    for (const m of [cache[0], cache[1], wireCache]) if (m.size > 2500) m.clear();
   }
   function update(dt, camera) {
     const p = camera?.position; if (!p) return;
     const i = Math.floor(p.x / CELL), j = Math.floor(p.z / CELL);
     if (dirty || i !== ci || j !== cj || (solids && solids.count !== solidCount)) { ci = i; cj = j; dirty = false; refresh(); }
     const n = nightFactor(), on = n > 0.004;
-    poolU.uNight.value = 0.19 * n; glowU.uNight.value = 1.5 * n;
-    glow.visible = on && detail.glow > 0; poolBuf.obj.visible = on && detail.pools > 0 && poolBuf.verts > 0;
+    glowU.uNight.value = 1.5 * n;
+    glow.visible = on && detail.glow > 0;
   }
   const ms = Math.round(performance.now() - t0);
   console.log(`[cherkasy] street furniture: ${counts.lamps} lamps, ${counts.poles} utility poles (${counts.poleLamps} with a lamp), ${nWires} wires, ${counts.shelters} shelters, ${counts.stops} stop signs, ${counts.cross} crossing signs, ${counts.benches} benches, ${counts.bins} bins, ${counts.containers} container sites; ${nSolids} solids in ${ms} ms`);
@@ -724,14 +675,14 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
     root, lampCount: nHeads, update, view: (camera) => update(0, camera),
     setDetail(d = {}) {
       Object.assign(detail, DEF, d);
-      wireU.uReach.value = Math.max(1, detail.wires); poolU.uReach.value = Math.max(1, detail.pools); glowU.uReach.value = Math.max(1, detail.glow);
+      wireU.uReach.value = Math.max(1, detail.wires); glowU.uReach.value = Math.max(1, detail.glow);
       dirty = true;
     },
-    checkAll() { if (solids && solids.count !== solidCount) { solidCount = solids.count; solids.topAt(0, 0); checked.clear(); } for (const key of cellProps.keys()) if (!checked.has(key)) check(key); for (const m of [cache[0], cache[1], poolCache, wireCache]) m.clear(); dirty = true; },
+    checkAll() { if (solids && solids.count !== solidCount) { solidCount = solids.count; solids.topAt(0, 0); checked.clear(); } for (const key of cellProps.keys()) if (!checked.has(key)) check(key); for (const m of [cache[0], cache[1], wireCache]) m.clear(); dirty = true; },
     spans: () => { const out = []; for (let i = 0; i < N; i++) if (P.kind[i] === 1 && alive[i] && P.w1[i] >= 0) for (const k of [0, 3]) { const a = (P.w1[i] + k) * 7; if (WR[a + 6] >= 0) out.push(Array.from(WR.subarray(a, a + 7))); } return out; },
     doorHits: (D) => { let n = 0; if (D?.n) for (let i = 0; i < N; i++) if (alive[i] && inDoor(D, PX[i], PZ[i], PR[i], P.hx[i], P.hz[i])) n++; return n; },
     props: (kind = null) => { const out = []; for (let i = 0; i < N; i++) if (!kind || KIND[P.kind[i]] === kind) out.push({ x: PX[i], y: PY[i], z: PZ[i], ry: PR[i], kind: KIND[P.kind[i]], alive: !!alive[i], solid: P.solid[i], hx: P.hx[i], hz: P.hz[i] }); return out; },
     stats: () => ({ props: { ...counts, heads: nHeads, wires: nWires }, solids: nSolids, door: { ...door }, dropped: { ...dropped }, checked: checked.size, rechecks: Math.max(0, rechecks), ms, checkMs: +checkMs.toFixed(1), cells: cellProps.size, refreshes,
-      drawn: { near: near.count, far: far.count, wires: wireBuf.verts / 2, pools: poolBuf.count, glow: glow.visible ? nHeads : 0 }, detail: { ...detail } }),
+      drawn: { near: near.count, far: far.count, wires: wireBuf.verts / 2, glow: glow.visible ? nHeads : 0 }, detail: { ...detail } }),
   };
 }

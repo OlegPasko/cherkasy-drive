@@ -142,9 +142,7 @@ export function createPostProcessing({ renderer, scene, camera, quality = 'high'
     const k = 1 - Math.exp(-Math.min(dt, 0.25) / 0.8);
     exposure += ((daylight?.state.exposure ?? 1) * Math.pow(2, ev) - exposure) * k;
     renderer.toneMappingExposure = exposure;   // read by the tone mapping shader
-    // from the air the picture is mostly haze and mid tones: a little more contrast and no lifted shade
-    if (film) { const h = Math.min(1, Math.max(0, (camera.position.y - 45) / 260)); tone.look.punch = 1.15 + 1.1 * h; tone.look.lifts = 0.3 - 0.16 * h; }
-    if (film) { tone.exposure = exposure; if (daylight) tone.setBalance(...balanceFor(daylight.state, gains)); }
+    if (film) { tone.exposure = exposure; tone.air = clamp((camera.position.y - 45) / 260, 0, 1); if (daylight) { tone.setBalance(...balanceFor(daylight.state, gains)); tone.dusk = clamp(1 - daylight.state.sunDir.y / 0.35, 0, 1); } }
     bloom.intensity = bloomBase * (1 + 0.8 * nightFactor());
     bloom.luminanceMaterial.threshold = bloomThreshold / exposure; // same on-screen brightness triggers bloom day or night
     renderer.info.reset();

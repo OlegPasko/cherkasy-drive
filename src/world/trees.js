@@ -279,11 +279,13 @@ float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75)))
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a) + 0.03125; }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 ${leafy ? CARD_CUT : ''}
-${leafy && far ? `if (vLk.x > 0.5 && abs(dot(normalize(vNormal), normalize(vViewPosition))) + leafTx.g * 2.4 < 0.92) discard; // a ragged rim, not a ball's` : ''}
+${leafy && far ? `float clump = texture(uLeaves, vec3(vCard.xy * 0.19 + 0.37, 12.0)).g; // the same picture blown up: boughs and gaps that still show from half a kilometre
+if (vLk.x > 0.5 && abs(dot(normalize(vNormal), normalize(vViewPosition))) + clump * 2.6 < 0.95) discard; // a ragged rim, not a ball's` : ''}
 if (vFadeIn < 1.0 || vFadeOut < 1.0) { float th = bayer4(gl_FragCoord.xy); if (vFadeIn < 1.0 - th || vFadeOut <= th) discard; }`);
     if (plus) sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
 // (the detail fades with distance, vLk.z: beyond it no hash is worked out)
 ${leafy ? `diffuseColor.rgb *= leafTx.rgb * mix(4.0, ${far ? '6.6' : '4.9'}, vLk.x);` : ''} // (a crown shades itself: its tints come up for it; a far one has no lit tips to do it)
+${leafy && far ? 'if (vLk.x > 0.5) diffuseColor.rgb *= clamp(0.2 + 3.3 * clump, 0.3, 1.45);' : ''}
 if (vLk.x > 0.5) { // leaves: two skewed cell lattices, small flecks over broad patches
   if (${leafy ? 'false' : 'vLk.z > 0.0'}) {
     float n1 = thash(floor(vec3(dot(vLp, vec3(2.3, 1.0, 0.7)), dot(vLp, vec3(-0.8, 2.4, 0.9)), dot(vLp, vec3(-0.6, -1.0, 2.5)))));

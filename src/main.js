@@ -341,7 +341,7 @@ export async function startGame({ container = document.getElementById('app') || 
   ctx.events.on('quality', () => perf.restart()); // F9 too, not only G
   // the photo mode (P): the world freezes, the HUD hides, a free camera; Esc / P back to the car's camera
   const photo = createPhotoMode({ ctx, world, camera, input, renderer, post: ctx.post,
-    canOpen: () => !hud.map.isOpen && !quests.isOpen && !news?.isOpen && !warn?.isOpen });
+    canOpen: () => !hud.map.isOpen && !quests.isOpen && !news?.isOpen && !warn?.isOpen && !fly.active });
   ctx.photo = photo;
   hud.onPhoto = () => photo.open();
   const sim = () => world.life?.traffic;
@@ -349,11 +349,12 @@ export async function startGame({ container = document.getElementById('app') || 
   let warn = null; // the "no graphics card" card (software rendering), before the news: the same hold
   // the opening flight from the loading screen's still down to the car (?nofly: none); it overrides the chase camera
   const home = world.carSpawn ?? world.spawn;
-  const fly = createFlyIn({ camera, car, input, overlay, enabled: inCity && !params.has('nofly') && !params.has('paused'), home: home ? [home.x, home.z] : null });
+  const fly = createFlyIn({ camera, car, overlay, collision: world.collision, cut: () => ctx.post.resetHistory(), enabled: inCity && !params.has('nofly') && !params.has('paused'), home: home ? [home.x, home.z] : null });
   ctx.fly = fly;
   ctx.addSystem((dt) => car.update(dt, !!news?.isOpen || !!warn?.isOpen || fly.active), 'car');
   ctx.addSystem((dt) => fly.update(dt), 'fly');
   ctx.addSystem(() => { // traffic yields to / collides with the player
+    world.setHeadlights?.(car.state.p, car.state.yaw, car.grounded ? 0 : car.state.alt);
     const s = sim(); if (!s?.setPlayer) return;
     const p = car.state.p;
     s.setPlayer(p, car.velocity, car.grounded ? p.y : world.groundHeight(p.x, p.z, p.y + 0.5));
@@ -364,9 +365,10 @@ export async function startGame({ container = document.getElementById('app') || 
   ctx.addSystem((dt) => explore.update(dt), 'explore');
   ctx.addSystem((dt) => quests.update(dt), 'quests');
   ctx.addSystem((dt) => audio.update(dt), 'audio');
-  ctx.addSystem(() => { if (input.pressed('simpler')) perf.cycle(); perf.update(); }, 'perf');
+  ctx.addSystem(() => { if (fly.active) return; if (input.pressed('simpler')) perf.cycle(); perf.update(); }, 'perf');
   let quiet = false;
   ctx.addSystem((dt) => {
+    if (fly.active) return; // the opening flight: the HUD is hidden and any key only hurries it
     const shooting = photo.isOpen; // the photo mode has its own keys (photo.update, the next system)
     if (input.pressed('quests') && !hud.map.isOpen && !shooting) { quests.toggle(); if (quests.isOpen) input.unlock(); } // the quest book wants the mouse
     if (input.pressed('map') && !quests.isOpen && !shooting) { hud.map.toggle(); if (hud.map.isOpen) input.unlock(); } // the map wants the mouse

@@ -41,20 +41,32 @@ const tick = (self, dt) => { CLOCK.owner ??= self; if (CLOCK.owner === self && N
 let NORMALS = null;
 export function waterNormalTexture(size = 256) {
   if (NORMALS) return NORMALS;
-  // sums of periodic waves with integer wave numbers tile seamlessly; the ripple slopes are analytic derivatives
-  const rnd = rng32(9173), TAU = Math.PI * 2;
-  const ripples = Array.from({ length: 44 }, () => { const kk = 2 + Math.floor(rnd() * 22), dir = rnd() * TAU; return [Math.round(Math.cos(dir) * kk), Math.round(Math.sin(dir) * kk), rnd(), rnd() * TAU]; })
-    .filter(([kx, kz]) => kx || kz).map(([kx, kz, amp, ph]) => [kx, kz, Math.pow(Math.hypot(kx, kz), -1.4) * (0.6 + amp * 0.8), ph]);
-  const lowWaves = Array.from({ length: 8 }, () => [(1 + Math.floor(rnd() * 3)) * (rnd() < 0.5 ? -1 : 1), Math.floor(rnd() * 4) - 1, 0.5 + rnd(), rnd() * TAU]);
-  const foamWaves = Array.from({ length: 14 }, () => [Math.floor(rnd() * 25) - 12, Math.floor(rnd() * 25) - 12, 0.5 + rnd(), rnd() * TAU]);
-  const count = size * size, chan = [new Float32Array(count), new Float32Array(count), new Float32Array(count), new Float32Array(count)];
-  const wave = (list, u, v) => list.reduce((acc, [kx, kz, amp, ph]) => acc + Math.sin(kx * u + kz * v + ph) * amp, 0);
-  for (let idx = 0; idx < count; idx += 1) {
-    const u = (idx % size) / size * TAU, v = Math.floor(idx / size) / size * TAU;
-    let gx = 0, gz = 0;
-    for (const [kx, kz, amp, ph] of ripples) { const c = Math.cos(kx * u + kz * v + ph) * amp; gx += c * kx; gz += c * kz; }
-    chan[0][idx] = gx; chan[1][idx] = gz; chan[2][idx] = wave(foamWaves, u, v); chan[3][idx] = wave(lowWaves, u, v);
+  // sums of periodic waves with integer wave numbers tile seamlessly; the ripple slopes are analytic derivatives. Many
+  // waves of every length, most of them along the wind: seen from the air only the longest survive the mip levels, and a
+  // few pure sines there would draw a lattice over the whole river. sin / cos of k * u come from tables: ~25 ms
+  const rnd = rng32(9173), TAU = Math.PI * 2, N = size, S = new Float32Array(N), C = new Float32Array(N);
+  for (let i = 0; i < N; i += 1) { S[i] = Math.sin(i / N * TAU); C[i] = Math.cos(i / N * TAU); }
+  const ripples = [];
+  for (let kk = 3; kk < 25; kk += 1) for (let j = 0; j < 9; j += 1) {
+    const dir = j < 6 ? 0.6 + (rnd() + rnd() + rnd() - 1.5) * 1.5 : rnd() * TAU, r = kk + rnd() - 0.5, kx = Math.round(Math.cos(dir) * r), kz = Math.round(Math.sin(dir) * r);
+    if (kx || kz) ripples.push([kx, kz, Math.pow(Math.hypot(kx, kz), -1.4) * (0.3 + 1.1 * rnd()), Math.floor(rnd() * N)]);
   }
+  const lowWaves = Array.from({ length: 8 }, () => [(1 + Math.floor(rnd() * 3)) * (rnd() < 0.5 ? -1 : 1), Math.floor(rnd() * 4) - 1, 0.5 + rnd(), Math.floor(rnd() * N)]);
+  const foamWaves = Array.from({ length: 14 }, () => [Math.floor(rnd() * 25) - 12, Math.floor(rnd() * 25) - 12, 0.5 + rnd(), Math.floor(rnd() * N)]);
+  const count = N * N, chan = [new Float32Array(count), new Float32Array(count), new Float32Array(count), new Float32Array(count)];
+  const at = (q) => ((q % N) + N) % N;
+  // adds amp * T(kx u + kz v + phase) to channel A times fa, and to B times fb
+  const add = (T, [kx, kz, amp, ph], A, fa, B = null, fb = 0) => {
+    const step = at(kx), wa = amp * fa, wb = amp * fb;
+    for (let z = 0, o = 0; z < N; z += 1) {
+      let q = at(kz * z + ph);
+      if (B) for (let x = 0; x < N; x += 1, o += 1) { const w = T[q]; A[o] += w * wa; B[o] += w * wb; q += step; if (q >= N) q -= N; }
+      else for (let x = 0; x < N; x += 1, o += 1) { A[o] += T[q] * wa; q += step; if (q >= N) q -= N; }
+    }
+  };
+  for (const w of ripples) add(C, w, chan[0], w[0], chan[1], w[1]);
+  for (const w of foamWaves) add(S, w, chan[2], 1);
+  for (const w of lowWaves) add(S, w, chan[3], 1);
   // slopes share one symmetric scale (keeps their ratio); foam and wind masks are stretched to 0..1
   const range = (arr) => arr.reduce(([lo, hi], x) => [Math.min(lo, x), Math.max(hi, x)], [Infinity, -Infinity]);
   const sMax = Math.max(...range(chan[0]).map(Math.abs), ...range(chan[1]).map(Math.abs));
@@ -71,25 +83,32 @@ const RIPPLE_GLSL = `
 uniform sampler2D tRipple; uniform float uTime;
 varying vec3 vWPos;
 vec2 rip(vec2 p, float s, float ang, vec2 flow) { float c = cos(ang), d = sin(ang); vec2 q = mat2(c, -d, d, c) * p / s + flow * uTime; return texture2D(tRipple, q).rg * 2.0 - 1.0; }
+// the same without its tile showing: two shifted copies of it, which ones a slow noise (k, 0..1) decides from place to place
+vec2 ripFree(vec2 p, float s, float ang, vec2 flow, float k) {
+  float c = cos(ang), d = sin(ang); vec2 q = mat2(c, -d, d, c) * p / s, gx = dFdx(q), gy = dFdy(q);
+  float l = k * 9.0, i = floor(l); q += flow * uTime;
+  return mix(textureGrad(tRipple, q + sin(vec2(3.0, 7.0) * i), gx, gy).rg, textureGrad(tRipple, q + sin(vec2(3.0, 7.0) * (i + 1.0)), gx, gy).rg, smoothstep(0.2, 0.8, l - i)) * 2.0 - 1.0;
+}
 // world-space slope field: micro ripples near the camera, mid chop, broad swell; a slow low-frequency mask makes calm
 // patches and wind bands. Returns (slope.x, slope.z, wind 0..1, roughness).
 vec4 waterField(vec2 p, float dist) {
-  float w1 = texture2D(tRipple, p / 900.0 + vec2(0.0011, 0.0007) * uTime).a, w2 = texture2D(tRipple, p / 310.0 * mat2(0.8, -0.6, 0.6, 0.8) - vec2(0.002, 0.0013) * uTime).a;
-  float wind = smoothstep(0.3, 0.72, w1 * 0.65 + w2 * 0.35);
-  float fNear = 1.0 - smoothstep(40.0, 260.0, dist), fMid = 1.0 - smoothstep(250.0, 1400.0, dist);
+  float w1 = texture2D(tRipple, p / 2300.0 + vec2(0.0004, 0.0003) * uTime).a; // (it bends the next one, so the wind's patches never line up into a grid)
+  float w2 = texture2D(tRipple, p / 710.0 * mat2(0.8, -0.6, 0.6, 0.8) + 0.45 * w1 - vec2(0.0009, 0.0006) * uTime).a;
+  float wind = smoothstep(0.3, 0.72, w1 * 0.55 + w2 * 0.45);
+  float fNear = 1.0 - smoothstep(40.0, 260.0, dist), fMid = 1.0 - smoothstep(200.0, 1000.0, dist);
   // layers at irrational scales / odd angles so their tiles never line up into a grid
   vec2 s = rip(p, 4.3, 0.41, vec2(0.021, 0.013)) * 0.28 * fNear * mix(0.35, 1.1, wind)
-         + rip(p, 13.7, 1.13, vec2(-0.012, 0.009)) * 0.3 * fMid * mix(0.45, 1.0, wind)
+         + ripFree(p, 13.7, 1.13, vec2(-0.012, 0.009), w2) * 0.3 * fMid * mix(0.45, 1.0, wind)
          // (each layer ends where its own tile would start to show as a grid: from the air that was the river's look)
-         + rip(p, 41.0, 2.37, vec2(0.006, -0.004)) * 0.24 * mix(0.6, 1.0, wind) * (1.0 - smoothstep(500.0, 2000.0, dist))
-         + rip(p, 173.0, 3.9, vec2(0.0012, 0.0009)) * 0.18 * (1.0 - smoothstep(1500.0, 5000.0, dist))
+         + ripFree(p, 41.0, 2.37, vec2(0.006, -0.004), w1 * 1.7) * 0.24 * mix(0.6, 1.0, wind) * (1.0 - smoothstep(500.0, 2200.0, dist))
+         + ripFree(p, 173.0, 3.9, vec2(0.0012, 0.0009), w1) * 0.18 * (1.0 - smoothstep(1500.0, 5000.0, dist))
          + rip(p, 947.0, 0.77, vec2(0.0003, 0.0002)) * 0.05;
   float rough = mix(0.035, 0.1, wind) + smoothstep(200.0, 4000.0, dist) * 0.17;
   return vec4(s * 0.4, wind, rough);
 }`;
 
 function waterMaterial({ planar, skirt }) {
-  const m = new MeshStandardMaterial({ color: new Color(0.016, 0.03, 0.028), roughness: 0.06, metalness: 0, envMapIntensity: 1 });
+  const m = new MeshStandardMaterial({ color: new Color(0.02, 0.05, 0.054), roughness: 0.06, metalness: 0, envMapIntensity: 1 });
   const u = {
     tRipple: { value: waterNormalTexture() }, uTime: CLOCK.uTime,
     tRefl: { value: null }, uReflMat: { value: new Matrix4() }, uReflW: { value: 0 },
@@ -126,6 +145,7 @@ if (uReflW > 0.0) {
   vec4 rp = uReflMat * vec4(vWPos, 1.0);
   vec2 ruv = rp.xy / rp.w + wN.xz * 0.03 * (1.0 - smoothstep(200.0, 2000.0, wDist));
   float edge = smoothstep(0.0, 0.07, ruv.x) * smoothstep(1.0, 0.93, ruv.x) * smoothstep(0.0, 0.07, ruv.y) * smoothstep(1.0, 0.93, ruv.y);
+  edge *= 1.0 - smoothstep(900.0, 2200.0, wDist); // far off the mirror is a few blurred texels (the dam stood in white blocks)
   radiance = mix(radiance, texture2D(tRefl, ruv).rgb, uReflW * edge * (1.0 - wLand));
 }
 #endif

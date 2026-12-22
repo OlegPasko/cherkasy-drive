@@ -4,8 +4,13 @@
 //   new FilmEffect({ hdr = true }) -> a postprocessing Effect (merge it after the bloom in one EffectPass)
 //     film.exposure      the base exposure (the daylight's, with the user's EV); the meter works on top of it
 //     film.setBalance(r, g, b)   white balance gains (see balanceFor)
-//     film.look          { key, holds, lifts, contrast, toe, punch, saturation, vignette, grain, auto: [darkest, brightest EV] }:
-//                        uniforms' values, live
+//     film.look          { key, holds, lifts, contrast, toe, punch, split, saturation, vignette, grain, auto: [darkest, brightest EV],
+//                        air: { punch, lifts }, night: { keep, auto } }   plain values, live (keep: how much a bright colour holds
+//                        its hue on the way to white)
+//     film.air           0 at street level .. 1 high over the city: adds look.air (from up there the picture is haze and mid
+//                        tones, so it takes more contrast and no lifted shade)
+//     film.dusk          0 by day .. 1 with the sun down: the light has its own colours then, so no split tone; lit windows
+//                        keep their warmth (look.night.keep) and the meter lifts a dark place less (look.night.auto)
 //     film.snap()        forget the adaptation (a camera cut, a teleport, a time jump): the next frames settle at once
 //   balanceFor(daylight.state, out = [r, g, b])   gains that take most of the light's own tint out of the picture by day
 //     and leave most of it at sunrise and in the evening, the way an eye or a camera set to "daylight" sees it
@@ -14,8 +19,8 @@
 // picture's log luminance, eased over ~0.6 s to a brighter scene and ~1.2 s to a darker one, within look.auto) -> local
 // exposure (dodge and burn: a wide blur of the log luminance says how bright the neighbourhood is; bright ones are held
 // back by `holds` of their distance to the key, dark ones lifted by `lifts`, so a street's shade stays readable without
-// burning the sky) -> balance -> the curve (Uchimura's: a soft toe, a straight middle, a soft shoulder; half of it on
-// the brightest channel, which keeps hues from skewing) -> saturation, vignette and a grain that also hides banding.
+// burning the sky) -> balance -> the curve (Uchimura's: a soft toe, a straight middle, a soft shoulder; part of it on
+// the brightest channel, which keeps hues from skewing) -> an S-curve, saturation, a split tone (cool shade, warm light), vignette and a grain that also hides banding.
 // Cost: four passes at 1/4 and 1/16 size and one 1x1, plus the merged fragment; nothing is read back to the CPU.
 import * as THREE from 'three';
 import { Effect, BlendFunction } from 'postprocessing';
@@ -25,7 +30,7 @@ const QUAD_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(
 
 const FRAG = /* glsl */`
 uniform sampler2D uArea, uMeter;
-uniform float uExposure, uKey, uHolds, uLifts, uContrast, uToe, uSat, uVignette, uGrain, uTick, uPunch;
+uniform float uExposure, uKey, uHolds, uLifts, uContrast, uToe, uSat, uVignette, uGrain, uTick, uPunch, uSplit, uKeep;
 uniform vec3 uBalance;
 // Uchimura's curve: toe, linear section from m over length l, shoulder up to 1
 vec3 filmCurve( vec3 x ) {
@@ -49,13 +54,14 @@ void mainImage( const in vec4 inputColor, const in vec2 uv, out vec4 outputColor
 	c = mix( vec3( y ), c, 0.95 ); // a little crosstalk, as in film: very saturated light does not clip to a flat patch
 	float top = max( max( c.r, c.g ), max( c.b, 1e-5 ) );
 	vec3 keep = c * ( filmCurve( vec3( top ) ).r / top );
-	c = clamp( mix( filmCurve( c ), keep, 0.5 ), 0.0, 1.0 );
+	c = clamp( mix( filmCurve( c ), keep, uKeep ), 0.0, 1.0 );
 	// an S round the picture's middle, in display values: deeper darks and cleaner lights without clipping either
 	vec3 e = pow( c, vec3( 0.4545 ) );
 	e += uPunch * e * ( 1.0 - e ) * ( e - 0.4 );
 	c = pow( clamp( e, 0.0, 1.0 ), vec3( 2.2 ) );
 	y = dot( c, ${LUMA} );
 	c = clamp( mix( vec3( y ), c, uSat ), 0.0, 1.0 );
+	c *= mix( vec3( 1.0 ), mix( vec3( 0.93, 0.985, 1.09 ), vec3( 1.035, 1.0, 0.94 ), smoothstep( 0.02, 0.42, y ) ), uSplit ); // cool shade, warm light
 	vec2 q = ( uv - 0.5 ) * vec2( min( 1.6, resolution.x / resolution.y ), 1.0 );
 	c *= 1.0 - dot( q, q ) * uVignette;
 	float g = filmHash( floor( uv * resolution ) ) - 0.5, s = sqrt( y );
@@ -101,13 +107,12 @@ export class FilmEffect extends Effect {
     super('FilmEffect', FRAG, {
       blendFunction: BlendFunction.SRC,
       uniforms: new Map([
-        ['uArea', U(null)], ['uMeter', U(null)], ['uExposure', U(1)], ['uKey', U(0.2)], ['uHolds', U(0.26)], ['uLifts', U(0.3)],
-        ['uContrast', U(1.08)], ['uToe', U(1.3)], ['uSat', U(1.04)], ['uVignette', U(0.16)], ['uGrain', U(0.02)], ['uTick', U(0)],
-        ['uBalance', U(new THREE.Vector3(1, 1, 1))], ['uPunch', U(1.1)],
+        ['uArea', U(null)], ['uMeter', U(null)], ['uTick', U(0)], ['uBalance', U(new THREE.Vector3(1, 1, 1))],
+        ...['uExposure', 'uKey', 'uHolds', 'uLifts', 'uContrast', 'uToe', 'uSat', 'uVignette', 'uGrain', 'uPunch', 'uSplit', 'uKeep'].map((k) => [k, U(1)]),
       ]),
     });
-    this.exposure = 1;
-    this.auto = [-0.9, 0.9];
+    this.exposure = 1; this.air = 0; this.dusk = 0;
+    this.look = { key: 0.16, holds: 0.28, lifts: 0.3, contrast: 1.1, toe: 1.3, punch: 1.7, split: 0.6, keep: 0.5, saturation: 1.05, vignette: 0.16, grain: 0.02, auto: [-0.9, 0.9], air: { punch: 0.6, lifts: -0.1 }, night: { keep: 0.38, auto: 0.7 } };
     const type = hdr ? THREE.HalfFloatType : THREE.UnsignedByteType; // (without float targets the area map is off: see update)
     this.usable = hdr;
     const rt = (name, filter = THREE.LinearFilter) => {
@@ -128,11 +133,6 @@ export class FilmEffect extends Effect {
     this.stage = new THREE.Scene(); this.stage.add(this.quad); this.stage.matrixWorldAutoUpdate = false;
     this.lens = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); // (the vertex shader ignores it)
     this.w = this.h = 1;
-    const u = this.uniforms, link = (k) => ({ enumerable: true, get: () => u.get(k).value, set: (v) => { u.get(k).value = v; } });
-    this.look = Object.defineProperties({}, {
-      key: link('uKey'), holds: link('uHolds'), lifts: link('uLifts'), contrast: link('uContrast'), toe: link('uToe'), saturation: link('uSat'),
-      vignette: link('uVignette'), grain: link('uGrain'), punch: link('uPunch'), auto: { enumerable: true, get: () => this.auto, set: (v) => { this.auto = v; } },
-    });
   }
 
   setBalance(r, g, b) { this.uniforms.get('uBalance').value.set(r, g, b); }
@@ -152,8 +152,10 @@ export class FilmEffect extends Effect {
   }
 
   update(renderer, inputBuffer, dt = 1 / 60) {
-    const u = this.uniforms;
-    u.get('uExposure').value = this.exposure;
+    const u = this.uniforms, K = this.look, set = (k, v) => { u.get(k).value = v; };
+    set('uExposure', this.exposure); set('uKey', K.key); set('uHolds', K.holds); set('uLifts', K.lifts + K.air.lifts * this.air);
+    set('uContrast', K.contrast); set('uToe', K.toe); set('uPunch', K.punch + K.air.punch * this.air);
+    set('uSat', K.saturation); set('uSplit', K.split * (1 - this.dusk)); set('uKeep', K.keep + K.night.keep * this.dusk); set('uVignette', K.vignette); set('uGrain', K.grain);
     u.get('uTick').value = (u.get('uTick').value + 1) % 61;
     const { mLog, mDown, mBlur, mMeter, quarter, small, blurA, area } = this;
     const auto = renderer.shadowMap.autoUpdate, need = renderer.shadowMap.needsUpdate; // these little renders must not eat the shadow redraw
@@ -169,8 +171,8 @@ export class FilmEffect extends Effect {
     const was = this.cells[this.turn]; this.turn ^= 1; const now = this.cells[this.turn], M = mMeter.uniforms;
     M.tSrc.value = small.texture; M.tWas.value = was.texture;
     M.uDt.value = this.settle > 0 ? -1 : dt; if (this.settle > 0) this.settle--;
-    M.uKeyLog.value = Math.log2(this.look.key); M.uBase.value = Math.log2(Math.max(this.exposure, 1e-4));
-    M.uLow.value = this.auto[0]; M.uHigh.value = this.auto[1];
+    M.uKeyLog.value = Math.log2(K.key); M.uBase.value = Math.log2(Math.max(this.exposure, 1e-4));
+    M.uLow.value = K.auto[0]; M.uHigh.value = K.auto[1] * (1 - K.night.auto * this.dusk);
     this.pass(renderer, mMeter, now);
     renderer.shadowMap.autoUpdate = auto; renderer.shadowMap.needsUpdate = need;
     u.get('uArea').value = area.texture; u.get('uMeter').value = now.texture;
@@ -190,7 +192,8 @@ export function balanceFor(S, out = [1, 1, 1]) {
   const up = Math.max(0, S.lightDir.y), k = S.lightIntensity * up, a = S.lightColor, z = S.zenithColor, h = S.horizonColor;
   const amb = 1.4 * S.envIntensity;
   const L = [a.r * k + (z.r + h.r) * amb, a.g * k + (z.g + h.g) * amb, a.b * k + (z.b + h.b) * amb];
-  const t = Math.min(1, up / 0.45), share = (0.3 + 0.5 * t * t) * (1 - 0.6 * S.night);
+  const t = Math.min(1, up / 0.45), set = Math.min(1, Math.max(0, -S.sunDir.y / 0.06)); // set: the sun gone, only its purple left in the sky
+  const share = (0.3 + 0.5 * t * t + 0.35 * set * (1 - S.night)) * (1 - 0.6 * S.night);
   const g = Math.max(L[1], 1e-5);
   out[0] = Math.min(1.35, Math.max(0.75, (g / Math.max(L[0], 1e-5)) ** share)); out[1] = 1;
   out[2] = Math.min(1.35, Math.max(0.75, (g / Math.max(L[2], 1e-5)) ** share));
