@@ -22,7 +22,6 @@
 //     -> { open(), close(), toggle(), isOpen, update(dt), dispose() }
 // Rendering: a "base" canvas (tiles, footprints, street names, badges) redrawn only when the view, the toggles or the
 // tiles change; the visible canvas composites it and draws the live layer (car, objective, markers, pulses) on top.
-import { enuToWorld } from '../render/daylight.js';
 import { COL, LEVELS, layAlong } from './mapdraw.js';
 import { botLink, pointLink } from './botlink.js';
 import { track } from '../analytics.js';
@@ -38,12 +37,11 @@ const STREET = [ // per road rank: min zoom, font, colour
   { s: 2.0, font: `500 10.5px ${LABEL_FONT}`, fill: '#c9d3e4' },
 ];
 const STORE_KEY = 'cherkasy.map';
-const NORTH = enuToWorld(0, 1, 0);
-const ROT = -Math.PI / 2 - Math.atan2(NORTH.z, NORTH.x); // canvas rotation that puts north up
 const fmtDist = (m) => (m >= 1000 ? `${(m / 1000).toFixed(1).replace('.', ',')} км` : `${Math.round(m / 10) * 10} м`);
 
 export function createBigMap({ painter, player, container, map = null, getObjective, getMarkers, home = { x: 0, z: 0 }, onGo = null, getWaypoint = null, setWaypoint = null, peek = null, getZones = null }) {
   const doc = container.ownerDocument;
+  const ROT = -(map?.frame?.rot ?? 49.4) * Math.PI / 180; // the map is turned by frame.rot: this turns north back up (no three.js here: the phone page)
   const canGo = (p) => !!(player && onGo && p && p.kind === 'ad' && p.rings?.length); // paid partners only
   const touch = !!globalThis.matchMedia?.('(pointer: coarse)').matches;
   const keysHint = touch ? 'пальцем – рух · двома пальцями чи кнопками + і − – масштаб · торкніться значка – опис'
@@ -564,7 +562,7 @@ export function createBigMap({ painter, player, container, map = null, getObject
     if (tipFor !== best.p) {
       tipFor = best.p;
       const unknown = best.p.kind === 'sight' && best.p.visited === false; // the explore quest: found by driving there
-      el.tipB.textContent = unknown ? 'Невідома пам’ятка' : best.p.name; el.tipS.textContent = unknown ? '' : best.p.note || '';
+      el.tipB.textContent = unknown ? 'Невідома пам’ятка' : best.p.name; el.tipS.textContent = unknown ? '' : (best.p.note || '').replaceAll(' · ', '\u00a0· '); // (a line never starts with the dot)
       el.tip.classList.toggle('ad', best.p.kind === 'ad');
       el.tip.classList.toggle('imp', best.p.kind === 'improved');
       el.tipU.textContent = canGo(best.p) ? (touch ? 'Торкніться ще раз – переміститись сюди' : 'Клік – переміститись сюди')
@@ -575,7 +573,8 @@ export function createBigMap({ painter, player, container, map = null, getObject
     const seen = best.p.kind !== 'sight' ? null : best.p.visited ?? null; // the explore quest's mark (game/explore.js)
     el.tipE.textContent = [P ? `${fmtDist(Math.hypot(best.p.x - P.x, best.p.z - P.z))} від вас` : '',
       seen === true ? '✓ відвідано' : seen === false ? 'ще не відвідано – під’їдьте ближче' : ''].filter(Boolean).join(' · ');
-    el.tip.style.transform = `translate(${Math.round(best.x)}px, ${Math.round(best.y - best.r - 8)}px)`;
+    const half = el.tip.offsetWidth / 2 + 8, x = Math.max(half, Math.min(W - half, best.x)), y = Math.max(el.tip.offsetHeight + 8, best.y - best.r - 8); // (all of it on the screen)
+    el.tip.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     el.tip.classList.add('on');
   }
 
