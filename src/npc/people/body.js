@@ -1,5 +1,5 @@
 // Procedural low-poly people rendered as instanced geometry posed on the GPU.
-//   buildBodyGeometry(q) -> THREE.InstancedBufferGeometry   q: 2 near (tapered limbs with smooth shading, face, all clothing parts),
+//   buildBodyGeometry(q) -> THREE.InstancedBufferGeometry   q: 2 near (tapered limbs, face, all clothing parts),
 //     1 mid (box limbs), 0 far (legs, torso, arms, head only). Vertices carry aBone (limb segment), aSlot (colour
 //     slot, looks.js SLOT) and aFeat (0 = always, k = shown only when look mask bit k-1 is set).
 //   createCrowdMaterials() -> { mat, depth, uniforms }   one shader for every LOD; uniforms.uTime.value = seconds
@@ -71,20 +71,6 @@ export class Geo {
     return this;
   }
   mirrorX(fn) { fn(1); fn(-1); return this; }
-  // shading smoothed across the edges flatter than `crease` degrees: the lofts read as round limbs and cloth, the boxes
-  // (shoes, bags, glasses) keep their corners
-  smooth(crease = 70) {
-    const { position: P, normal: N, aBone, aFeat } = this.buf, lim = Math.cos(crease * Math.PI / 180), at = new Map(), out = [];
-    const nrm = (i) => [N[i * 3], N[i * 3 + 1], N[i * 3 + 2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const key = (i) => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]].map((v) => Math.round(v * 1e4)).join() + ',' + aBone[i] + ',' + aFeat[i];
-    for (let i = 0; i < aBone.length; i++) { const k = key(i), faces = at.get(k) ?? at.set(k, []).get(k), n = nrm(i); if (!faces.some((f) => dot(f, n) > 0.999)) faces.push(n); }
-    for (let i = 0; i < aBone.length; i++) {
-      const n = nrm(i), s = at.get(key(i)).filter((f) => dot(f, n) > lim).reduce((a, f) => [a[0] + f[0], a[1] + f[1], a[2] + f[2]], [0, 0, 0]), l = Math.hypot(...s) || 1;
-      out.push(s[0] / l, s[1] / l, s[2] / l);
-    }
-    this.buf.normal = out;
-    return this;
-  }
   geometry() {
     const g = new THREE.InstancedBufferGeometry();
     for (const [name, list] of Object.entries(this.buf)) g.setAttribute(name, new THREE.Float32BufferAttribute(list, name === 'position' || name === 'normal' ? 3 : 1));
@@ -176,7 +162,7 @@ function far(G) {
 export function buildBodyGeometry(q) {
   const G = new Geo();
   (q === 2 ? near : q === 1 ? mid : far)(G);
-  return (q === 2 ? G.smooth() : G).geometry();
+  return G.geometry();
 }
 
 // ------------------------------------------------------------------ shader
