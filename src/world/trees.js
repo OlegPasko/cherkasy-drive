@@ -6,6 +6,8 @@
 //     floorY: the lowest height a tree shadow can fall on (default: 5 m under the lowest tree base)
 //     plus: false -> the trees as they were before the greenery upgrade (the ?notreeplus A/B): the old geometry
 //       (nature/treegeo_legacy.js), the old shader, no limewash, no shrubs
+//     leaves: the leaf pictures (kit/photo.js) -> leafy crowns: photographic sprays on the limbs instead of smooth
+//       puffs (nature/treegeo.js); without them, or with leafy: false, the puffs
 //     shrubs: { data: Float32Array of nature/shrubs.js records, kinds: [name of SHRUBS, ...] } | null; they can also
 //       come later, trees.setShrubs(shrubs | null) (the city lays them out after the load)
 //     spots: [{ x, z, y?, kind, sc | s, pal?, s3 | scale3?, ry?, rx?, rz?, hedge?, variant?, wash? }]
@@ -60,11 +62,12 @@
 // LOD and caster bands switch exactly as without culling; a pool that would overflow repacks without culling. The
 // dithered fades depend on distance alone, so a re-included tree shows no fade.
 // Exports: buildTrees, TREE_PALETTES, PARK_GREENS, PARK_PINE, PAL, BARK_REF, SHRUBS, hedgeSpots.
-import { BufferGeometry, DynamicDrawUsage, Euler, Group, InstancedInterleavedBuffer, InstancedMesh, InterleavedBufferAttribute, Matrix4, MeshDepthMaterial, MeshStandardMaterial, Quaternion, RGBADepthPacking, Sphere, Vector3, Vector4 } from 'three';
+import { BufferGeometry, DoubleSide, DynamicDrawUsage, Euler, Group, InstancedInterleavedBuffer, InstancedMesh, InterleavedBufferAttribute, Matrix4, MeshDepthMaterial, MeshStandardMaterial, Quaternion, RGBADepthPacking, ShaderChunk, Sphere, Vector3, Vector4 } from 'three';
 import { buildTreeGeometries, buildShrubGeometries, RECIPES } from './nature/treegeo.js';
 import { buildTreeGeometries as buildLegacyGeometries, RECIPES as LEGACY_RECIPES } from './nature/treegeo_legacy.js';
 import { createShrubLayer, shrubRecords } from './nature/shrubs.js';
 import { getDaylight } from '../render/daylight.js';
+import { blankLeaves } from '../kit/photo.js';
 
 // ---------------------------------------------------------------------------------------------------------- palettes
 // linear-RGB crown albedos [darker/inner A, sunlit B]
@@ -162,7 +165,31 @@ for (const k of LIVE) Object.defineProperty(TreeItem.prototype, k, {
 });
 
 // ---------------------------------------------------------------------------------------------------------- shader
-const U = { uTime: { value: 0 }, uWind: { value: new Vector3(0.8, 0.6, 1) }, uNight: { value: 0 } }; // uNight: how dark it is (daylight.js state.night)
+const U = { uTime: { value: 0 }, uWind: { value: new Vector3(0.8, 0.6, 1) }, uNight: { value: 0 }, uLeaves: { value: null } }; // uNight: how dark it is (daylight.js state.night); uLeaves: the leaf pictures (kit/photo.js)
+// Leafy crowns (`leafy`): every surface reads its picture through aCard (nature/treegeo.js). A spray is cut out by its
+// alpha, raised with the mip level so a far crown keeps its cover instead of thinning out; the normals are the crown's
+// (never flipped for a card seen from behind); and light coming from behind a leaf shines through it, most toward the
+// sun: the bright yellow-green rim of a tree against the light.
+const CARD_VERT = (mode) => `vCard = aCard;
+if (aCard.z > 11.5 && aCard.z < 12.5) { vec3 lp = position * iScl; vec2 q = aCard.x < 0.5 ? lp.zy : (aCard.x < 1.5 ? lp.xz : lp.xy); vCard = vec3(q * ${mode === 'F' ? '0.17' : '0.65'} + aTintA.w * 1.7, 12.0); }
+${mode === 'S' ? 'if (aTintB.w > 0.2 && aCard.z < 11.5) vCard.z = 11.0;' : ''}`;
+const CARD_CUT = `vec4 leafTx = texture(uLeaves, vCard);
+if (vCard.z < 11.5) {
+  vec2 tx = vCard.xy * 512.0, tdx = dFdx(tx), tdy = dFdy(tx);
+  leafTx.a *= 1.0 + 0.25 * max(0.0, 0.5 * log2(max(dot(tdx, tdx), dot(tdy, tdy))));
+  if (leafTx.a < 0.5) discard;
+} else if (vCard.z < 12.5 && leafTx.g < 0.135) discard; // the dark gaps of a leafy surface are holes: a ragged outline`;
+const LEAF_LIGHT = `
+float leafK = 0.0; // how much light a surface lets through (0: bark)
+void RE_Direct_Leaf(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
+  RE_Direct_Physical(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+  float nl = dot(geometryNormal, directLight.direction), to = max(dot(-geometryViewDir, directLight.direction), 0.0);
+  float through = 0.3 * clamp(0.35 - nl, 0.0, 1.0) + 0.75 * to * to * to * clamp(0.8 - nl, 0.0, 1.0);
+  reflectedLight.directDiffuse += directLight.color * (leafK * through) * material.diffuseColor * vec3(1.25, 1.2, 0.5) * RECIPROCAL_PI;
+}
+#undef RE_Direct
+#define RE_Direct RE_Direct_Leaf
+`;
 // mode: 'N' near / mid tree, 'F' far tree, 'S' shrub. plus: the greenery upgrade's look (off: the picture before it).
 //   Per tree, keyed by its phase and weighted by aLeaf.z (0 at the trunk foot): a squash across a random axis, a
 //   twist, a sweep of the crown and a stretch, so a row of one species is not one stamp. In the fragment: leaf
@@ -180,10 +207,19 @@ transformed.y *= 1.0 + 0.1 * sin(aTintA.w * 9.7) * wz;`;
 const TAPER = `transformed.xz *= mix(1.0, 1.42 * (1.0 - clamp(position.y, 0.0, 1.0)) + 0.06, aTintB.w);`;
 // a shrub layer's arrival (uGrow 0 -> 1): each bush has its own moment, 0 before it and 1 once it is in
 const GROW = 'clamp(uGrow * 1.6 - 0.6 * fract(aTintA.w * 0.618), 0.0, 1.0)';
-function depthMaterial(shrub, uGrow = null) {
+function depthMaterial(shrub, uGrow = null, leafy = false) {
   const m = new MeshDepthMaterial({ depthPacking: RGBADepthPacking });
   m.onBeforeCompile = (sh) => {
     if (shrub) sh.uniforms.uGrow = uGrow ?? { value: 1 };
+    if (leafy) {
+      sh.uniforms.uLeaves = U.uLeaves;
+      // only the sprays of a crown cast: the light falls through between them (its core would throw one solid blot)
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aCard; varying vec3 vCard;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvec3 iScl = vec3(1.0);\n${CARD_VERT(shrub ? 'S' : 'N')}`)
+        .replace('#include <project_vertex>', `#include <project_vertex>\n${shrub ? '' : 'if (vCard.z > 11.5 && vCard.z < 12.5 && aTintB.w > -0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);'}`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform mediump sampler2DArray uLeaves; varying vec3 vCard;')
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${CARD_CUT}`);
+    }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec3 aLeaf; attribute vec4 aTintA; attribute vec4 aTintB;${shrub ? ' uniform float uGrow;' : ''}`)
@@ -191,12 +227,12 @@ attribute vec3 aLeaf; attribute vec4 aTintA; attribute vec4 aTintB;${shrub ? ' u
 ${shrub ? `${TAPER}
 transformed *= ${GROW};` : WARP}`); // (the shadow grows from the bush's foot while the bush dithers in)
   };
-  m.customProgramCacheKey = () => 'tree-depth' + (shrub ? 'S' : '');
+  m.customProgramCacheKey = () => 'tree-depth' + (shrub ? 'S' : '') + (leafy ? 'L' : '');
   return m;
 }
-function treeMaterial(fade, mode, plus = true, uGrow = null) {
+function treeMaterial(fade, mode, plus = true, uGrow = null, leafy = false) {
   const far = mode === 'F', shrub = mode === 'S';
-  const m = new MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 });
+  const m = new MeshStandardMaterial({ vertexColors: true, roughness: leafy ? 0.72 : 0.82, metalness: 0, ...(leafy && !far ? { side: DoubleSide } : {}) });
   const uFade = { value: new Vector4(...fade) };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U, { uFade });
@@ -206,7 +242,7 @@ function treeMaterial(fade, mode, plus = true, uGrow = null) {
 attribute vec3 aLeaf; attribute vec4 aTintA; attribute vec4 aTintB;
 uniform float uTime; uniform vec3 uWind; uniform vec4 uFade;${shrub ? ' uniform float uGrow;' : ''}
 varying float vFadeIn; varying float vFadeOut;
-${plus ? 'varying vec3 vLp; varying vec3 vLk;' : ''}${shrub ? ' varying vec4 vFl;' : ''}`)
+${plus ? 'varying vec3 vLp; varying vec3 vLk;' : ''}${shrub ? ' varying vec4 vFl;' : ''}${leafy ? ' attribute vec3 aCard; varying vec3 vCard;' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vec3 iOrg = vec3(instanceMatrix[3]);
 ${far ? `if (aLeaf.x > 0.5) transformed.y = aTintA.w + transformed.y * (1.0 - aTintA.w); else transformed.y *= aTintA.w;` : `
@@ -222,7 +258,8 @@ vFadeIn = smoothstep(uFade.x, uFade.y, dCam); vFadeOut = 1.0 - smoothstep(uFade.
 vFadeOut *= ${GROW};` : ''}
 ${plus ? `vec3 iScl = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
 vLp = position * iScl + aTintA.w * 3.0;
-vLk = vec3(aLeaf.x, ${far || shrub ? '1e3' : 'aTintB.w > 1.9 ? position.y * iScl.y : 1e3'}, 1.0 - smoothstep(${shrub ? '25.0, 90.0' : '70.0, 240.0'}, dCam));` : ''}`)
+vLk = vec3(aLeaf.x, ${far || shrub ? '1e3' : 'aTintB.w > 1.9 ? position.y * iScl.y : 1e3'}, 1.0 - smoothstep(${shrub ? '25.0, 90.0' : '70.0, 240.0'}, dCam));` : ''}
+${leafy ? CARD_VERT(mode) : ''}`)
       .replace('#include <color_vertex>', `#include <color_vertex>
 ${shrub ? `vColor.rgb = color.rgb * aTintA.rgb * (0.9 + 0.5 * aLeaf.y);
 vFl = vec4(aTintB.rgb * (0.5 + 0.7 * color.r), smoothstep(0.2, 0.75, aLeaf.y));`
@@ -235,17 +272,20 @@ if (vFadeIn <= 0.0 || vFadeOut <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`)
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 varying float vFadeIn; varying float vFadeOut;
-${shrub ? 'varying vec4 vFl; uniform float uNight;' : ''}
+${shrub ? 'varying vec4 vFl; uniform float uNight;' : ''}${leafy ? ' uniform mediump sampler2DArray uLeaves; varying vec3 vCard;' : ''}
 ${plus ? `varying vec3 vLp; varying vec3 vLk;
 float thash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }` : ''}
 float bayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a) + 0.03125; }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+${leafy ? CARD_CUT : ''}
+${leafy && far ? `if (vLk.x > 0.5 && abs(dot(normalize(vNormal), normalize(vViewPosition))) + leafTx.g * 2.4 < 0.92) discard; // a ragged rim, not a ball's` : ''}
 if (vFadeIn < 1.0 || vFadeOut < 1.0) { float th = bayer4(gl_FragCoord.xy); if (vFadeIn < 1.0 - th || vFadeOut <= th) discard; }`);
     if (plus) sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
 // (the detail fades with distance, vLk.z: beyond it no hash is worked out)
+${leafy ? `diffuseColor.rgb *= leafTx.rgb * mix(4.0, ${far ? '6.6' : '4.9'}, vLk.x);` : ''} // (a crown shades itself: its tints come up for it; a far one has no lit tips to do it)
 if (vLk.x > 0.5) { // leaves: two skewed cell lattices, small flecks over broad patches
-  if (vLk.z > 0.0) {
+  if (${leafy ? 'false' : 'vLk.z > 0.0'}) {
     float n1 = thash(floor(vec3(dot(vLp, vec3(2.3, 1.0, 0.7)), dot(vLp, vec3(-0.8, 2.4, 0.9)), dot(vLp, vec3(-0.6, -1.0, 2.5)))));
     float n2 = thash(floor(vec3(dot(vLp, vec3(0.8, 0.3, -0.35)), dot(vLp, vec3(-0.2, 0.9, 0.3)), dot(vLp, vec3(0.4, -0.25, 0.85)))));
     diffuseColor.rgb *= 1.0 + ((n1 - 0.5) * 0.4 + (n2 - 0.5) * 0.26) * vLk.z;
@@ -272,7 +312,20 @@ if (vLk.x > 0.5) { // leaves: two skewed cell lattices, small flecks over broad 
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.74, 0.73, 0.68) * (0.86 + 0.28 * n), 1.0 - smoothstep(1.12, 1.2, vLk.y + (col - 0.5) * 0.16));
 }`);
   };
-  m.customProgramCacheKey = () => 'tree' + mode + (plus ? '+' : '');
+  if (leafy) {
+    const base = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      base(sh, r);
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <normal_fragment_begin>', ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
+        .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>${LEAF_LIGHT}`)
+        // leaves are dull and their gaps deep: a third of the mirror light, or a shaded crown turns the sky's blue-grey
+        .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\nleafK = vLk.x;\nmaterial.specularColor *= mix(1.0, 0.3, leafK); material.specularF90 *= mix(1.0, 0.25, leafK);`)
+        // and what reaches them has come through or off other leaves: the sky's blue is mostly gone from it
+        .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n#ifdef RE_IndirectDiffuse\n{ float iy = dot(iblIrradiance + irradiance, vec3(0.2126, 0.7152, 0.0722)); iblIrradiance = mix(iblIrradiance, iy * vec3(0.98, 1.06, 0.72), 0.7 * leafK); }\n#endif`);
+    };
+  }
+  m.customProgramCacheKey = () => 'tree' + mode + (plus ? '+' : '') + (leafy ? 'L' : '');
   m.userData.uFade = uFade;
   return m;
 }
@@ -308,9 +361,10 @@ function flush(P) {
 }
 
 // ---------------------------------------------------------------------------------------------------------- build
-export function buildTrees({ scene, spots = [], shrubs = null, plus = true, maxScale = 1, shadows = true, heightAt = null, floorY = Infinity } = {}) {
+export function buildTrees({ scene, spots = [], shrubs = null, plus = true, leaves = null, leafy = plus && !!leaves, maxScale = 1, shadows = true, heightAt = null, floorY = Infinity } = {}) {
   const t0 = (globalThis.performance ?? Date).now();
-  const G = plus ? buildTreeGeometries() : buildLegacyGeometries(), RC = plus ? RECIPES : LEGACY_RECIPES;
+  U.uLeaves.value = leaves ?? (U.uLeaves.value || blankLeaves());
+  const G = plus ? buildTreeGeometries({ leafy }) : buildLegacyGeometries(), RC = plus ? RECIPES : LEGACY_RECIPES;
   const VN = Object.keys(G.variants), vIndex = Object.fromEntries(VN.map((v, i) => [v, i]));
   const FAR = ['round', 'cone'];
   // conservative extents at scale 1 over every LOD of a variant: horizontal radius, 3D radius, top; leaf sway weight
@@ -422,9 +476,9 @@ export function buildTrees({ scene, spots = [], shrubs = null, plus = true, maxS
   const vCount = new Int32Array(VN.length); for (const it of out.items) vCount[it._v]++;
   const cap = (n, lim) => Math.max(1, Math.min(n, Math.floor(lim * Math.max(1, maxScale))));
   const lod = { ...LOD }; // the live distances (setDetail)
-  const matNear = treeMaterial([-2, -1, lod.nearOut[0], lod.nearOut[1]], 'N', plus);
-  const matMid = treeMaterial([lod.nearOut[0], lod.nearOut[1], lod.midOut[0], lod.midOut[1]], 'N', plus);
-  const matFar = treeMaterial([lod.midOut[0], lod.midOut[1], lod.farOut[0], lod.farOut[1]], 'F', plus);
+  const matNear = treeMaterial([-2, -1, lod.nearOut[0], lod.nearOut[1]], 'N', plus, null, leafy);
+  const matMid = treeMaterial([lod.nearOut[0], lod.nearOut[1], lod.midOut[0], lod.midOut[1]], 'N', plus, null, leafy);
+  const matFar = treeMaterial([lod.midOut[0], lod.midOut[1], lod.farOut[0], lod.farOut[1]], 'F', plus, null, leafy);
   const near = [], mid = [], far = [];
   VN.forEach((v, i) => {
     if (!vCount[i]) { near.push(null); mid.push(null); return; }
@@ -434,7 +488,7 @@ export function buildTrees({ scene, spots = [], shrubs = null, plus = true, maxS
   FAR.forEach((f, i) => far.push(farCount[i] ? makePool(G.far[f], matFar, farCount[i], `trees far ${f}`, false) : null));
   const NP = near.filter(Boolean), MP = mid.filter(Boolean), NM = [...NP, ...MP], FP = far.filter(Boolean);
   for (const P of [...NM, ...FP]) out.group.add(P.mesh);
-  const matDepth = plus && shadows ? depthMaterial(false) : null; // the warped shapes cast their own shadows
+  const matDepth = plus && shadows ? depthMaterial(false, null, leafy) : null; // the warped shapes cast their own shadows
   if (matDepth) for (const P of NM) P.mesh.customDepthMaterial = matDepth;
   // the shrub layer: its own records, cells and two pools (nature/shrubs.js); shrubJob builds it in small steps
   let shrubLayer = null, gone = false, growRate = 0;
@@ -445,8 +499,8 @@ export function buildTrees({ scene, spots = [], shrubs = null, plus = true, maxS
     yield;
     if (gone) return; // the trees were disposed while the job ran
     const layer = createShrubLayer({
-      group: out.group, records, geos: buildShrubGeometries(), shadows, depth: shadows ? depthMaterial(true, uGrow) : null, drop,
-      near: LOD.shrubNear, out: LOD.shrubOut, material: (fade) => treeMaterial(fade, 'S', true, uGrow),
+      group: out.group, records, geos: buildShrubGeometries({ leafy }), shadows, depth: shadows ? depthMaterial(true, uGrow, leafy) : null, drop,
+      near: LOD.shrubNear, out: LOD.shrubOut, material: (fade) => treeMaterial(fade, 'S', true, uGrow, leafy),
     });
     shrubLayer?.dispose(); // the old layer goes in the step the new one is in: no frame without shrubs
     shrubLayer = layer;

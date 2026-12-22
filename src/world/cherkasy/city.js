@@ -52,6 +52,8 @@
 import * as THREE from 'three';
 import { nightFactor } from '../../render/daylight.js';
 import { loadCityTextures } from '../../kit/textures.js';
+import { loadPhotoTextures, dressWalls } from '../../kit/photo.js';
+import { WALL_LAYERS } from '../../kit/textures.js';
 import { createFacadeMaterial } from '../facade.js';
 import { createDetailMaterial } from '../materials.js';
 import { createCollisionWorld, createCollisionDebug } from '../collision.js';
@@ -158,13 +160,17 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   // undefined until it lands, then the parsed file, or null if there is none
   let streetData;
   const streetP = params.has('nostreet') ? null : asset('map_street.json').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => (streetData = d));
-  const [T, map, buildingsJson, demBuf, S] = await Promise.all([
+  // the photographic textures (?nolook: none, the procedural look): beside the map; a strip that fails is just missing
+  const [T, photo, map, buildingsJson, demBuf, S] = await Promise.all([
     loadCityTextures(renderer),
+    params.has('nolook') ? {} : loadPhotoTextures({ renderer }),
     asset('map.json').then((r) => r.json()),
     asset('map_buildings.json').then((r) => r.json()),
     asset('dem.bin').then((r) => r.arrayBuffer()),
     loadSites(),
   ]);
+  T.photo = photo; // (the ground and facade materials pick theirs up from the bundle)
+  dressWalls(T, photo.walls, WALL_LAYERS);
   map.buildings = buildingsJson;
   stage('load', 0.12, 'Рельєф і вулиці…');
 
@@ -322,7 +328,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   const spots = treeSpots({ map, ground, footprints: B.footprints, occ, clear: cleared, plus: treePlus, doors: doorClear,
     extra: sites.flatMap((s) => s.spots ?? []).concat(hedges), sparse: shore ? (x, z) => shore.lowK(x, heightAt(x, z), z) : null });
   // floorY: the lowest terrain (carved ravines included) bounds how far a tree shadow can fall
-  const trees = buildTrees({ scene: root, T, spots, plus: treePlus, maxScale: 3.2, heightAt, floorY: hf.data.grid.reduce((m, h) => Math.min(m, h), Infinity) - 5 });
+  const trees = buildTrees({ scene: root, T, spots, plus: treePlus, leaves: photo.leaves ?? null, maxScale: 3.2, heightAt, floorY: hf.data.grid.reduce((m, h) => Math.min(m, h), Infinity) - 5 });
   // The shrub layer (shrubbery.js: bushes by the houses, front gardens, park belts) is not waited for: it is laid
   // out once the world is up, in slices between the frames (~0.3 s of work, 5-12 ms a slice: it is in about a
   // second after the start, sooner while nothing renders yet) and joins the trees then, dithering in over a second
@@ -426,6 +432,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
     groundHeight: (x, z, yHint) => collision.groundHeight(x, z, yHint),
     surfaceAt: (x, z, yHint) => collision.surfaceAt(x, z, yHint),
     spawn, spawnYaw, carSpawn, carSpawnYaw, viewpoints,
+    photo, // the photographic textures (kit/photo.js), {} without them: the sky takes its clouds from here
     // traffic first, then the moving sites (the yacht): the static solids grid cannot hold a body that keeps moving
     collideDynamic: traffic || movers.length ? (p, r, h) => traffic?.collideDynamic(p, r, h) ?? movers.reduce((hit, s) => hit ?? s.collide(p, r, h), null) : null,
     ram(q) {

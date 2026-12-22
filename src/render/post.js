@@ -29,6 +29,7 @@ import {
 } from 'postprocessing';
 import { N8AOPostPass } from 'n8ao';
 import { nightFactor } from './daylight.js';
+import { FilmEffect, balanceFor } from './film.js';
 import { isReversedDepth } from './renderer.js';
 
 // aoGlass: n8ao's transparency mode (AO stays off glass and other see-through surfaces). It costs two extra renders of the
@@ -41,7 +42,7 @@ const QUALITY = {
 const MID_H = 1300, BIG_H = 1900; // window heights (CSS px) from which the adaptive floor drops to 0.75 and 0.5
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
-export function createPostProcessing({ renderer, scene, camera, quality = 'high', daylight = null } = {}) {
+export function createPostProcessing({ renderer, scene, camera, quality = 'high', daylight = null, film = true } = {}) {
   const hdr = renderer.userData?.caps?.hdrTarget !== null;
   const composer = new EffectComposer(renderer, { frameBufferType: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType });
   const size = new THREE.Vector2();
@@ -80,7 +81,9 @@ export function createPostProcessing({ renderer, scene, camera, quality = 'high'
     try { aoRender(...args); } finally { scene.fog = haze; }
   };
   const bloom = new BloomEffect({ luminanceThreshold: 2.2, luminanceSmoothing: 0.4, intensity: 0.35, mipmapBlur: true, radius: 0.62, levels: 7 });
-  const tone = new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL }); // Khronos PBR Neutral: keeps contrast and hue (AgX read flat)
+  // the film stage (film.js: metering, local exposure, balance, curve); film: false keeps the plain Khronos PBR Neutral curve
+  const tone = film ? new FilmEffect({ hdr }) : new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL });
+  const gains = [1, 1, 1];
   const gradePass = new EffectPass(camera, bloom, tone);
   const smaa = new SMAAEffect({ preset: SMAAPreset.HIGH, edgeDetectionMode: EdgeDetectionMode.COLOR });
   const smaaPass = new EffectPass(camera, smaa);
@@ -139,6 +142,9 @@ export function createPostProcessing({ renderer, scene, camera, quality = 'high'
     const k = 1 - Math.exp(-Math.min(dt, 0.25) / 0.8);
     exposure += ((daylight?.state.exposure ?? 1) * Math.pow(2, ev) - exposure) * k;
     renderer.toneMappingExposure = exposure;   // read by the tone mapping shader
+    // from the air the picture is mostly haze and mid tones: a little more contrast and no lifted shade
+    if (film) { const h = Math.min(1, Math.max(0, (camera.position.y - 45) / 260)); tone.look.punch = 1.15 + 1.1 * h; tone.look.lifts = 0.3 - 0.16 * h; }
+    if (film) { tone.exposure = exposure; if (daylight) tone.setBalance(...balanceFor(daylight.state, gains)); }
     bloom.intensity = bloomBase * (1 + 0.8 * nightFactor());
     bloom.luminanceMaterial.threshold = bloomThreshold / exposure; // same on-screen brightness triggers bloom day or night
     renderer.info.reset();
@@ -170,7 +176,7 @@ export function createPostProcessing({ renderer, scene, camera, quality = 'high'
       if (radius !== undefined) ao.configuration.aoRadius = clamp(radius, 0.3, 4);
       if (intensity !== undefined) ao.configuration.intensity = clamp(intensity, 0, 6);
     },
-    resetHistory() { if (ao.configuration.accumulate) ao.configuration.accumulate = false; },
+    resetHistory() { if (ao.configuration.accumulate) ao.configuration.accumulate = false; if (film) tone.snap(); },
     passes: { renderPass, ao, gradePass, smaaPass, fxaaPass, bloom, tone, smaa },
     dispose() { composer.dispose(); },
   };

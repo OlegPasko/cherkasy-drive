@@ -124,6 +124,67 @@ vec3 surfYard(vec2 p, vec4 m, vec4 n, bool plots) {
   if (plots) c = mix(c, e * 0.9, step(0.5, fract(p.x / 1.6)) * 0.5);
   gRough = 0.95; return c;
 }
+// ---- the photographic surfaces (kit/photo.js GROUND layers): the same surfaces from real pictures. Two takes of each
+// tile, one turned and rescaled, are patched together by the noise, so no grid shows; the noise also carries the tone
+// over tens of metres. gRelief: how high the bright parts of the picture stand (m), for the relief below.
+#ifdef GROUND_PHOTO
+uniform mediump sampler2DArray gPhoto;
+float gRelief; vec3 gTexel;
+#ifdef GROUND_FAR
+#define PX(l, k) textureGrad(gPhoto, vec3(p * (k), l), gDx * (k), gDy * (k)).rgb
+#define PXR(l, k) textureGrad(gPhoto, vec3(vec2(p.y, -p.x) * (k) + 0.37, l), vec2(gDx.y, -gDx.x) * (k), vec2(gDy.y, -gDy.x) * (k)).rgb
+#else
+#define PX(l, k) texture(gPhoto, vec3(p * (k), l)).rgb
+#define PXR(l, k) texture(gPhoto, vec3(vec2(p.y, -p.x) * (k) + 0.37, l)).rgb
+#endif
+#define TILE(l, k, t) mix(PX(l, k), PXR(l, (k) * 0.77), smoothstep(0.38, 0.62, t))
+vec3 photoSurface(int s, vec2 p, vec4 m, vec4 n) {
+  float wide = 0.86 + 0.28 * n.g, mid = 0.88 + 0.24 * n.r;
+  vec3 c;
+  if (s == 0 || s == 15) { // worn asphalt with darker, younger stretches and patches
+    vec3 old = TILE(0.0, 0.4, m.r); float young = smoothstep(0.52, 0.66, n.g * 0.55 + m.g * 0.45);
+    c = mix(old * vec3(0.66, 0.70, 0.76), TILE(1.0, 0.4, m.g) * 1.75, young * 0.7);
+    c *= (0.84 + 0.32 * m.r) * (0.93 + 0.14 * n.b);
+    if (s == 15) c *= 1.1;
+    gRough = 0.9 - 0.12 * young; gRelief = 0.010; gTexel = c; return c;
+  }
+  if (s == 1) { // the centre: 200 x 100 mm blocks, grey fields with red ones; the outskirts: patched asphalt walks
+    float centre = 1.0 - smoothstep(1100.0, 1700.0, length(p - vec2(-150.0, 700.0)));
+    vec2 k = vec2(0.625, 0.5);
+    float red = step(0.72, gh(floor(p / vec2(4.8, 6.0))));
+    vec3 pav = mix(PX(8.0, k) * vec3(0.98, 0.97, 0.98), PX(9.0, k) * vec3(0.82, 1.08, 1.2), red);
+    vec3 asph = TILE(0.0, 0.42, n.b) * vec3(0.86, 0.9, 0.95) * (0.85 + 0.3 * m.r);
+    c = mix(asph, pav, centre) * (0.8 + 0.34 * n.r) * (0.9 + 0.2 * m.g);
+    gRough = 0.86; gRelief = mix(0.010, 0.016, centre); gTexel = c; return c;
+  }
+  if (s == 2 || s == 11 || s == 16) { // lawns: mown grass, drier and longer in places
+    c = TILE(2.0, 0.5, n.b) * vec3(0.72, 0.72, 1.2);
+    vec3 dry = TILE(3.0, 0.4, m.r) * vec3(0.92, 1.0, 0.95);
+    c = mix(c, dry, smoothstep(0.42, 0.72, n.g * 0.6 + n.r * 0.4 + (s == 16 ? 0.25 : 0.0)) * 0.75) * wide * mid;
+    if (s == 11) { vec2 cl = floor(p * 5.0); float h = gh(cl); vec3 fl = mix(lin3(0.85, 0.2, 0.25), lin3(0.95, 0.8, 0.2), step(0.5, gh(floor(p / 2.4)))); vec2 f = fract(p * 5.0) - 0.5; c = mix(c * 0.8, fl, step(0.45, h) * smoothstep(0.42, 0.3, length(f)) * 0.85); }
+    gRough = 0.95; gRelief = 0.03; gTexel = c; return c;
+  }
+  if (s == 3 || s == 14 || s == 18) { // yards: rough grass worn through to the earth
+    vec3 g = TILE(3.0, 0.4, n.b) * vec3(0.92, 1.0, 0.9), e = TILE(4.0, 0.5, m.r) * vec3(0.72, 0.70, 0.68);
+    float bare = 0.85 * smoothstep(0.46, 0.7, n.r * 0.6 + n.b * 0.4 + (m.g - 0.5) * 0.5);
+    if (s == 18) bare = 0.0;
+    if (s == 14) bare = max(bare, 0.75 * smoothstep(0.3, 0.6, abs(fract(p.x / 1.6) - 0.5) * 2.0));
+    c = mix(g, e, bare) * wide * mid; if (s == 18) c *= vec3(0.8, 0.9, 0.8);
+    gRough = 0.95; gRelief = 0.03; gTexel = c; return c;
+  }
+  if (s == 4) { c = TILE(5.0, 0.45, n.b) * vec3(0.78, 0.77, 0.75) * (0.82 + 0.26 * n.r); gRough = 0.98; gRelief = 0.05; gTexel = c; return c; }
+  if (s == 5) { // needles over pale sand, moss and grass in the damp spots
+    c = mix(TILE(6.0, 0.5, n.b), TILE(5.0, 0.45, n.r) * vec3(0.78, 0.74, 0.7), 0.7 * smoothstep(0.55, 0.8, n.b * 0.6 + n.r * 0.4));
+    c = mix(c, TILE(3.0, 0.4, n.r) * 0.85, smoothstep(0.55, 0.8, n.g) * 0.65) * wide * mid;
+    gRough = 0.97; gRelief = 0.03; gTexel = c; return c;
+  }
+  if (s == 6) { c = TILE(7.0, 0.35, n.b) * vec3(0.62, 0.62, 0.61) * wide * mid; gRough = 0.9; gRelief = 0.01; gTexel = c; return c; }
+  if (s == 7) { c = texture(gPhoto, vec3(vec2(p.x + p.y, vGW.y) * vec2(0.5, 1.0), 7.0)).rgb * vec3(0.82, 0.81, 0.8); gRough = 0.8; gRelief = 0.0; gTexel = c; return c; }
+  if (s == 9) { c = TILE(4.0, 0.5, n.b) * vec3(0.8, 0.77, 0.73) * wide * mid; gRough = 0.97; gRelief = 0.03; gTexel = c; return c; }
+  if (s == 8) { vec3 g = TILE(2.0, 0.5, n.b); c = g * vec3(0.6, 0.95, 1.5) * (0.92 + 0.14 * step(0.5, fract(p.x / 5.0))); gRough = 0.92; gRelief = 0.015; gTexel = c; return c; }
+  return vec3(-1.0);
+}
+#endif
 vec3 surfFields(vec2 p, vec4 n) {
   float r = gh(floor(p / 180.0 + vec2(n.g * 0.6, 0.0)));
   vec3 c = r < 0.33 ? lin3(0.42, 0.36, 0.27) : r < 0.66 ? lin3(0.66, 0.60, 0.40) : lin3(0.33, 0.42, 0.22);
@@ -143,6 +204,18 @@ vec3 groundColour() {
 #endif
   vec4 n = vec4(texture(gNoise, p / 37.0).r, texture(gNoise, p / 211.0).g, texture(gNoise, p / 9.0).b, 0.0);
   vec4 m = texture(gNoise, p / 64.0 + 0.21);
+#ifdef GROUND_PHOTO
+  gRelief = 0.0; gTexel = vec3(0.0);
+  if (gStrip.x < 0.5 || (s != 3 && s != 5)) { vec3 c = photoSurface(s, p, m, n); if (c.r >= 0.0) return c; }
+  else { // the sandy strip under the escarpment, below
+    vec2 e = gStripB - gStripA; float t = dot(p - gStripA, e) / dot(e, e);
+    float k = smoothstep(-0.08, -0.02, t) * (1.0 - smoothstep(1.0, 1.06, t)) * (1.0 - smoothstep(gStrip.y, gStrip.z, vGW.y));
+    k *= smoothstep(0.3, 0.52, n.r * 0.55 + n.b * 0.3 + n.g * 0.15 + 0.1);
+    vec3 c = photoSurface(s, p, m, n);
+    if (k > 0.01) { c = mix(c, TILE(5.0, 0.45, n.b) * (0.82 + 0.26 * n.r), k); gTexel = c; }
+    return c;
+  }
+#endif
   if (s == 0 || s == 15) return surfAsphalt(p, m, n, s == 15);
   if (s == 1) return surfPavers(p, m, n);
   if (s == 2 || s == 11 || s == 16) return surfLawn(p, n, s);
@@ -185,11 +258,13 @@ export function createGroundMaterial(T, strip = null, far = null) {
     gStripA: { value: new THREE.Vector2(...(strip?.A ?? [0, 0])) }, gStripB: { value: new THREE.Vector2(...(strip?.B ?? [0, 0])) },
     gStrip: { value: new THREE.Vector3(strip ? 1 : 0, strip?.y0 ?? 4.5, strip?.y1 ?? 7) },
   };
+  const photo = T.photo?.ground ?? null; // the photographic surfaces (kit/photo.js); without them the painted ones
+  if (photo) { mat.defines = { ...mat.defines, GROUND_PHOTO: '' }; U.gPhoto = { value: photo }; }
   if (far) {
     mat.defines = { ...mat.defines, GROUND_FAR: '' };
     U.gIds = far.ids; U.gIds2 = far.ids2; U.gFar = { value: new THREE.Vector3(far.x, far.z, 1 / far.size) };
   }
-  return patchMaterial(mat, far ? 'cherkasy-ground-far-v2' : 'cherkasy-ground-v2', (sh) => {
+  return patchMaterial(mat, (far ? 'cherkasy-ground-far-v2' : 'cherkasy-ground-v2') + (photo ? '-photo' : ''), (sh) => {
     for (const name in U) sh.uniforms[name] = U[name];
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGW;\nattribute float aSurf;\nvarying float vSurf;')
@@ -198,6 +273,17 @@ export function createGroundMaterial(T, strip = null, far = null) {
       .replace('#include <common>', '#include <common>\n' + GROUND_GLSL)
       .replace('#include <map_fragment>', '#include <map_fragment>\n  gRough = 0.9;\n  diffuseColor.rgb *= groundColour();')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = gRough;');
+    // relief: the picture's own light and dark tilt the normal (as a bump map does), near the camera only
+    if (photo && !far) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  if (gRelief > 0.0) {
+    vec2 rw = fwidth(vGW.xz); float rk = gRelief * (1.0 - smoothstep(0.012, 0.05, max(rw.x, rw.y)));
+    if (rk > 0.0) {
+      float rh = sqrt(dot(gTexel, vec3(0.33))); vec2 dH = vec2(dFdx(rh), dFdy(rh)) * rk;
+      vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx);
+      float det = dot(sx, r1);
+      normal = normalize(abs(det) * normal - sign(det) * (dH.x * r1 + dH.y * r2));
+    }
+  }`);
   });
 }
 

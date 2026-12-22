@@ -28,6 +28,25 @@
     #loading { position: fixed; inset: 0; display: grid; place-content: center; gap: 14px; text-align: center;
       background: radial-gradient(circle at 50% 40%, #1d2a3a, #0d1117 70%); transition: opacity .6s; z-index: 10; }
     #loading.done { opacity: 0; pointer-events: none; }
+    /* the opening (src/ui/flyin.js): a still of the city from the air zooms while it loads, thin clouds pass over it */
+    #loading { isolation: isolate; }
+    #loading .open { position: absolute; inset: 0; overflow: hidden; z-index: -1; }
+    #loading .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .5s; will-change: transform; }
+    #loading .still.in { opacity: 1; animation: zoom 26s cubic-bezier(.16, .6, .4, 1) forwards; }
+    #loading .drift { position: absolute; inset: -10% -60%; background: url(/assets/look/veil.webp) repeat-x 0 30% / auto 90%; opacity: .5; animation: drift 90s linear infinite; will-change: transform; }
+    #loading .drift.b { opacity: .32; background-size: auto 150%; animation-duration: 46s; }
+    #loading .shade { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, #0d111799, #0d111733 70%); transition: opacity .35s; }
+    #loading.with-consent .shade { background: #0d1117cc; }
+    #loading .white { position: absolute; inset: 0; background: #eef4fa; opacity: 0; transition: opacity .4s ease-in; }
+    #loading.veiled .white { opacity: 1; }
+    #loading.veiled > :not(.open), #loading.done > :not(.open) { opacity: 0; transition: opacity .25s; }
+    #loading.done .shade { opacity: 0; }
+    @keyframes zoom { from { transform: scale(1); } to { transform: scale(1.18); } }
+    @keyframes drift { from { transform: translateX(-12%); } to { transform: translateX(12%); } }
+    @media (prefers-reduced-motion: reduce) { #loading .still.in, #loading .drift { animation: none; } }
+    body.flying > :not(#app):not(#loading) { opacity: 0 !important; pointer-events: none !important; }
+    body.landed > :not(#app):not(#loading) { animation: arrive .7s ease-out; }
+    @keyframes arrive { from { opacity: 0; } }
     #loading .title { font-size: 34px; font-weight: 700; letter-spacing: .04em; }
     #loading .msg { opacity: .75; min-height: 1.4em; }
     #loading .bar { width: 220px; height: 3px; margin: 0 auto; background: #ffffff1a; overflow: hidden; border-radius: 2px; }
@@ -38,6 +57,15 @@
 <body>
   <div id="app"></div>
   <div id="loading">
+    <div class="open"><img class="still" alt=""><i class="drift"></i><i class="drift b"></i><i class="shade"></i><i class="white"></i></div>
+    <script>
+      // at once, before any module: the picture is the first thing a player sees (the phone map has none)
+      (() => {
+        const s = document.querySelector('#loading .still'), q = new URLSearchParams(location.search);
+        if (q.has('mobile') || q.has('nofly') || /Android.+Mobile|iPhone|iPod|Mobi/i.test(navigator.userAgent)) { s.parentNode.remove(); return; }
+        s.onload = () => s.classList.add('in'); s.onerror = () => s.remove(); s.src = '/assets/look/opening.webp';
+      })();
+    </script>
     <div class="title">Черкаси Драйв</div>
     <div class="msg">Завантаження…</div>
     <div class="bar"><i></i></div>

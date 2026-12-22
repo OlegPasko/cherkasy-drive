@@ -80,9 +80,11 @@ vec4 waterField(vec2 p, float dist) {
   // layers at irrational scales / odd angles so their tiles never line up into a grid
   vec2 s = rip(p, 4.3, 0.41, vec2(0.021, 0.013)) * 0.28 * fNear * mix(0.35, 1.1, wind)
          + rip(p, 13.7, 1.13, vec2(-0.012, 0.009)) * 0.3 * fMid * mix(0.45, 1.0, wind)
-         + rip(p, 41.0, 2.37, vec2(0.006, -0.004)) * 0.24 * mix(0.6, 1.0, wind)
-         + rip(p, 173.0, 3.9, vec2(0.0012, 0.0009)) * 0.18;
-  float rough = mix(0.035, 0.1, wind) + smoothstep(300.0, 5000.0, dist) * 0.1;
+         // (each layer ends where its own tile would start to show as a grid: from the air that was the river's look)
+         + rip(p, 41.0, 2.37, vec2(0.006, -0.004)) * 0.24 * mix(0.6, 1.0, wind) * (1.0 - smoothstep(500.0, 2000.0, dist))
+         + rip(p, 173.0, 3.9, vec2(0.0012, 0.0009)) * 0.18 * (1.0 - smoothstep(1500.0, 5000.0, dist))
+         + rip(p, 947.0, 0.77, vec2(0.0003, 0.0002)) * 0.05;
+  float rough = mix(0.035, 0.1, wind) + smoothstep(200.0, 4000.0, dist) * 0.17;
   return vec4(s * 0.4, wind, rough);
 }`;
 

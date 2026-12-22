@@ -2,7 +2,8 @@
 // domes, facade-kit dressing and Oleg's hand-built Cherkasy sites.
 //
 // Exports
-//   DP = { PAINT, WOOD, STEEL, GLASS, CONC, GALV, CANVAS, BRICK, GRATE, WIRE, LIGHT }  part ids (MeshBuilder.setPart)
+//   DP = { PAINT, WOOD, STEEL, GLASS, CONC, GALV, CANVAS, BRICK, GRATE, WIRE, LIGHT, ROOFMETAL, SLATE }  part ids
+//        (MeshBuilder.setPart); the last two are pitched roofs: seamed sheet and corrugated slate laid down the slope
 //   cityUniforms   { nightFactor, skyTop, skyHorizon, reflect, glow }: one set of uniforms shared by the facade and
 //                  detail materials, so a single write per frame drives every city material
 //   setNightFactor(v)  v in [0, 1] (render/daylight.js nightFactor()); setSkyColors(top, horizon) linear THREE.Color
@@ -11,9 +12,10 @@
 //   patchMaterial(mat, key, fn(shader)) – onBeforeCompile that survives later assignments (CSM.setupMaterial sets
 //                  its own onBeforeCompile: both run) and gets its own program cache key
 import * as THREE from 'three';
+import { WALLS } from '../kit/photo.js';
 
 // order is the stored Uint8 id: append new parts at the end
-export const DP = Object.freeze(Object.fromEntries('PAINT WOOD STEEL GLASS CONC GALV CANVAS BRICK GRATE WIRE LIGHT'.split(' ').map((k, i) => [k, i])));
+export const DP = Object.freeze(Object.fromEntries('PAINT WOOD STEEL GLASS CONC GALV CANVAS BRICK GRATE WIRE LIGHT ROOFMETAL SLATE'.split(' ').map((k, i) => [k, i])));
 
 export const cityUniforms = {
   nightFactor: { value: 0 },
@@ -63,15 +65,16 @@ export function bindCityUniforms(shader) {
 
 export function createDetailMaterial(T = null) {
   const mat = Object.assign(new THREE.MeshStandardMaterial(), { name: 'city-detail', vertexColors: true, roughness: 0.8, metalness: 0 });
-  const noise = T?.noise ?? null;
-  patchMaterial(mat, 'city-detail-v1', (s) => {
+  const noise = T?.noise ?? null, walls = T?.photo?.walls ?? null;
+  patchMaterial(mat, 'city-detail-v1' + (walls ? 'p' : ''), (s) => {
     bindCityUniforms(s);
     s.uniforms.tNoise = { value: noise };
+    if (walls) s.uniforms.tWalls = { value: walls };
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float part;\nflat varying float vPart;\nvarying vec3 vDWPos;\nvarying vec3 vDWN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPart = part;\nvDWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvDWN = normalize(mat3(modelMatrix) * objectNormal);');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${GLSL_COMMON}\nuniform sampler2D tNoise;\nflat varying float vPart;\nvarying vec3 vDWPos;\nvarying vec3 vDWN;\n` + (noise ? '#define HAS_NOISE\n' : ''))
+      .replace('#include <common>', `#include <common>\n${GLSL_COMMON}\nuniform sampler2D tNoise;\nflat varying float vPart;\nvarying vec3 vDWPos;\nvarying vec3 vDWN;\n` + (noise ? '#define HAS_NOISE\n' : '') + (walls ? '#define HAS_WALLS\nuniform mediump sampler2DArray tWalls;\n' : ''))
       .replace('#include <color_fragment>', `#include <color_fragment>
   int dp = int(vPart + 0.5);
   vec3 dN = normalize(vDWN);
@@ -97,6 +100,18 @@ export function createDetailMaterial(T = null) {
   }
   else if (dp == ${DP.GRATE}) { vec2 f = fract(dUv * 8.0); diffuseColor.rgb *= 0.6 + 0.4 * step(0.3, min(f.x, f.y)); dRough = 0.6; dMetal = 0.5; }
   else if (dp == ${DP.WIRE}) { diffuseColor.rgb *= 0.5; dRough = 0.5; dMetal = 0.6; }
+  else if (dp == ${DP.ROOFMETAL} || dp == ${DP.SLATE}) {
+    dRough = dp == ${DP.SLATE} ? 0.95 : 0.55;
+#ifdef HAS_WALLS
+    vec3 along = normalize(cross(vec3(0.0, 1.0, 0.0), dN) + vec3(1e-5, 0.0, 0.0)), down = cross(dN, along);
+    vec2 ruv = vec2(dot(vDWPos, along), dot(vDWPos, down)) / (dp == ${DP.SLATE} ? 2.1 : 2.6);
+    float layer = dp == ${DP.SLATE} ? ${WALLS.slate}.0 : ${WALLS.metal}.0;
+    vec3 rt = texture(tWalls, vec3(ruv, layer)).rgb;
+    diffuseColor.rgb *= rt * (dp == ${DP.SLATE} ? 2.7 : 1.95) * (0.8 + 0.4 * dn);
+#else
+    diffuseColor.rgb *= 0.95 + 0.1 * dn;
+#endif
+  }
   else if (dp == ${DP.LIGHT}) { dEmit += diffuseColor.rgb * (0.15 + 3.0 * nightFactor); }
   else { diffuseColor.rgb *= 0.95 + 0.1 * dn; dRough = 0.7; }
 `)

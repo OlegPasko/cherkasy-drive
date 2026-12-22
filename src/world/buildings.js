@@ -375,7 +375,7 @@ function pitchedRoof(t, E, o, eave, A, wallP) {
   const W = (s, q, y) => [cx + ux * s + vx * q, y, cz + uz * s + vz * q];
   const hip = A.roof === 'hip', rl = hip ? Math.max(0, hl - hw) : hl;
   const grey = /^#8[ce]9/.test(A.roofCol ?? '#8c8f8b');
-  D.setPart(grey ? DP.GALV : DP.PAINT).setColor(hexLin(A.roofCol ?? '#8c8f8b'));
+  D.setPart(grey ? DP.SLATE : DP.ROOFMETAL).setColor(hexLin(A.roofCol ?? '#8c8f8b'));
   const faces = [];
   for (const sg of [-1, 1]) faces.push([W(-hl, sg * hw, yE), W(hl, sg * hw, yE), W(rl, 0, yR), W(-rl, 0, yR)]);
   if (hip) for (const sg of [-1, 1]) faces.push([W(sg * hl, -hw, yE), W(sg * hl, hw, yE), W(sg * rl, 0, yR)]);

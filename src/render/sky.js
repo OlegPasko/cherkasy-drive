@@ -6,6 +6,8 @@
 //                                 running clock's drift and the clouds' motion only every 2 min)
 //     sky.refreshEnvironment()    force a new environment map on the next update
 //     sky.setQuality('low' | 'medium' | 'high'), sky.setCloudCover(0..1), sky.setHaze({ start, density })
+//     sky.setCloudShade(0..0.9)   the clouds' drifting shadows on the ground (faint at street level, full from the air)
+//     sky.setClouds(texture | null)   photographic clouds from a panorama (kit/photo.js) instead of the noise ones
 //     sky.mesh, sky.material, sky.fog (Haze), sky.envMap (current PMREM texture), sky.stats { envRefreshes, envMs }
 //     sky.dispose()
 //   Haze (extends THREE.Fog) – scene.fog replacement. near = clear radius around the eye (m), far = extinction per metre
@@ -84,6 +86,31 @@ export function installHazeChunks() {
 }
 installHazeChunks();
 
+// ---------------------------------------------------------------------------------------------- cloud shadows
+// Large soft shadows of the clouds drift over everything the sun lights: from above the city gets its light and dark
+// quarters. Two octaves of noise in world space, no texture; the values sit in one plain object that every material of
+// ShaderLib shares by reference (a Vector4 would be cloned per material), so one write a frame moves them all.
+//   cloudShade = { x, y: drift (cells), z: 1 / cell size (m), w: strength, 0 = none (and no cost) }
+export const cloudShade = { x: 0, y: 0, z: 1 / 620, w: 0 };
+let shadeInstalled = false;
+export function installCloudShade() {
+  if (shadeInstalled) return;
+  shadeInstalled = true;
+  const C = THREE.ShaderChunk;
+  C.lights_pars_begin = `uniform vec4 uCloudSh;
+float csHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
+float csNoise( vec2 p ) { vec2 i = floor( p ), f = p - i; f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( csHash( i ), csHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( csHash( i + vec2( 0.0, 1.0 ) ), csHash( i + 1.0 ), f.x ), f.y ); }
+float cloudLight( vec3 viewPos ) {
+	if ( uCloudSh.w <= 0.0 ) return 1.0;
+	vec2 p = ( cameraPosition + viewPos * mat3( viewMatrix ) ).xz * uCloudSh.z + uCloudSh.xy;
+	return 1.0 - uCloudSh.w * smoothstep( 0.5, 0.72, csNoise( p ) * 0.72 + csNoise( p * 3.1 + 7.0 ) * 0.28 );
+}
+` + C.lights_pars_begin;
+  C.lights_fragment_begin = C.lights_fragment_begin.replace('getSunLightInfo( sunLight, directLight );', 'getSunLightInfo( sunLight, directLight );\n\t\tdirectLight.color *= cloudLight( geometryPosition );');
+  for (const k of ['standard', 'physical', 'lambert', 'phong', 'toon']) if (THREE.ShaderLib[k]) THREE.ShaderLib[k].uniforms.uCloudSh = { value: cloudShade };
+}
+installCloudShade();
+
 // ---------------------------------------------------------------------------------------------- dome shader
 const CLOUD_ALT = 1600.0;
 
@@ -155,6 +182,30 @@ vec3 starField( vec3 d ) {
 	return tint * glow * mag;
 }
 
+#ifdef CLOUD_PHOTO
+// Clouds from a panorama (kit/photo.js clouds: r the cumulus' own light, g its cover, b the cirrus' cover; 180 degrees
+// of azimuth, up to 60 above the horizon). The light in the picture is only where the cloud is bright or grey: the
+// colours are this sky's, so they go gold and grey with the sun. Two layers drift at their own pace.
+uniform sampler2D uClouds;
+vec4 cloudLayer( vec3 d, vec3 behind ) {
+	if ( d.y < 0.001 || uCloudCover <= 0.001 ) return vec4( 0.0 );
+	float az = atan( d.z, d.x ) / 3.14159265, v = asin( min( d.y, 1.0 ) ) / 1.0471976;
+	float lod = max( 0.0, log2( length( fwidth( d ) ) * 652.0 ) - 0.5 ); // (explicit: the azimuth jumps at its seam)
+	float top = 1.0 - smoothstep( 0.8, 1.0, v ), mu = max( dot( d, uSunDir ), 0.0 );
+	vec2 c = textureLod( uClouds, vec2( az + uTime * 0.0004, v ), lod ).rg;
+	float ci = textureLod( uClouds, vec2( az * 1.0 + 0.31 + uTime * 0.00019, v ), lod ).b;
+	float a = c.g * top * smoothstep( 0.02, 0.3, uCloudCover ), thin = ci * top * 0.8 * smoothstep( 0.0, 0.25, uCloudCover );
+	float lit = c.r * c.r; // display value -> light
+	lit *= 1.0 - 0.45 * smoothstep( 0.75, 1.0, mu ) * a; // against the sun a thick cloud shows its shaded side ...
+	float rim = 4.0 * c.g * ( 1.0 - c.g ) * pow( mu, 10.0 ); // ... in a bright rim
+	vec3 cum = uCloudSun * ( 1.15 * lit + 1.6 * rim ) + uCloudAmb * ( 0.55 + 0.45 * c.r );
+	vec3 cir = uCloudSun * ( 0.72 + 1.2 * pow( mu, 8.0 ) ) + uCloudAmb * 0.8;
+	float far = exp( - d.y * 11.0 ); // low clouds are far ones: they sink into the haze
+	cum = mix( cum, behind, 0.85 * far ); cir = mix( cir, behind, far );
+	float cover = a + thin * ( 1.0 - a );
+	return vec4( mix( cir * thin, cum, a ) / max( mix( thin, 1.0, a ), 1e-3 ), cover * smoothstep( 0.0, 0.03, d.y ) );
+}
+#else
 // rgb = lit cloud colour, a = coverage
 vec4 cloudLayer( vec3 d, vec3 behind ) {
 	if ( d.y < 0.015 || uCloudCover <= 0.001 ) return vec4( 0.0 );
@@ -173,6 +224,7 @@ vec4 cloudLayer( vec3 d, vec3 behind ) {
 	col = mix( col, behind, 1.0 - exp( - t * 0.00005 ) ); // aerial perspective over the long slant
 	return vec4( col, dens * smoothstep( 0.015, 0.12, d.y ) );
 }
+#endif
 
 void main() {
 	vec3 d = normalize( vDir );
@@ -245,7 +297,7 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
   scene.add(mesh);
 
   const fog = new Haze(0xbfd0e0, 120, 0.0001);
-  let baseDensity = 0.0001;
+  let baseDensity = 0.0001, shade = 0;
   scene.fog = fog;
 
   // env capture: the same material on a dome at the origin of a private scene
@@ -306,7 +358,11 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
     if (camera) mesh.position.copy(camera.position);
     pushUniforms(camera);
     fog.color.copy(S.fogColor);
-    fog.far = baseDensity * (1 + 1.8 * S.overcast);
+    // from high up the haze would lie over the whole city like milk: it thins with the camera's height
+    const high = camera ? THREE.MathUtils.smoothstep(camera.position.y, 60, 420) : 0;
+    fog.far = baseDensity * (1 + 1.8 * S.overcast) * (1 - 0.45 * high);
+    cloudShade.x = u.uTime.value * 0.0075; cloudShade.y = u.uTime.value * 0.0031;
+    cloudShade.w = shade * (0.25 + 0.75 * THREE.MathUtils.smoothstep(camera?.position.y ?? 0, 25, 160)) * (1 - S.overcast) * (1 - S.night);
     scene.environmentIntensity = S.envIntensity;
 
     envClock += dt; envAge += dt;
@@ -325,6 +381,13 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
     update,
     setQuality,
     refreshEnvironment() { envDirty = true; },
+    // the cloud panorama (kit/photo.js clouds); null: back to the painted clouds
+    setClouds(tex) {
+      u.uClouds = { value: tex };
+      if (tex) material.defines.CLOUD_PHOTO = 1; else delete material.defines.CLOUD_PHOTO;
+      material.needsUpdate = true; envDirty = true;
+    },
+    setCloudShade(k) { shade = Math.min(0.9, Math.max(0, k)); }, // how dark the clouds' shadows are (0: none)
     setCloudCover(v) { u.uCloudCover.value = Math.min(1, Math.max(0, v)); },
     setHaze({ start, density } = {}) {
       if (start !== undefined) fog.near = Math.min(400, Math.max(0, start));

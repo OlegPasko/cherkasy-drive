@@ -93,7 +93,7 @@ export const ATMO = {
   moonLux: 0.16,
   nightSky: [0.0016, 0.0026, 0.0058],
   blueHour: [0.012, 0.02, 0.05],
-  groundAlbedo: [0.1, 0.11, 0.09],
+  groundAlbedo: [0.125, 0.115, 0.09],  // (walls and asphalt bounce warm light into the shade)
 };
 
 export function airMass(s) {
@@ -206,7 +206,7 @@ export function createDaylight({ preset = 'day', dayOfYear = 180, timeScale = 0 
     S.lamps = Math.max(S.night, ramp(ss, 0.17, 0));
     S.starVis = ramp(ss, -0.08, -0.2) * (1 - oc);
     S.exposure = Math.exp(mix(0, Math.log(2.6), n)) * (1 + 0.25 * oc);
-    S.envIntensity = mix(0.35, 2.2, n); // day ambient low against the sun: readable shadows
+    S.envIntensity = mix(0.55, 2.2, n); // the sky's share of the day light: about a sixth of the sun's, as on a clear day
     rotM.makeRotationAxis(pole, -(ha + 2 * Math.PI * doy / 365));
     S.starRot.setFromMatrix4(rotM);
     S.version++;

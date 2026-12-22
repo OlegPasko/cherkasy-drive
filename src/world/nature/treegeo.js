@@ -14,16 +14,24 @@
 //   color  bark: linear albedo; foliage: grey shade multiplier (the per-tree crown tints are applied in the shader)
 //   aLeaf  x: 1 foliage / 0 bark, y: mix factor tint A -> tint B, z: wind sway weight (also the weight of the
 //          per-tree shape warp in the shader: 0 at the trunk foot, so trunks stay on their colliders)
+//   aCard  where the leaf picture is read (kit/photo.js LEAF, an array texture): z the layer. A spray card (layers
+//          0..11): x, y its corner in the picture. A leafy surface (LEAF.foliage): x the axis it is projected along
+//          (0 x, 1 y, 2 z), the shader lays the tiling foliage over it at its real size. Bark: x round, y up, in tiles.
+// Leafy crowns (the `leafy` option, on by default): the puffs shrink to a dark core and photographic twig sprays stand
+// all over them like shingles, tips out and down, folded along the stem so they never vanish edge-on. A card's shade
+// runs from its root (deep in the crown) to its tip, its normals are the crown's, not the card's.
 // Far shapes live in a unit box (crown half-width 1, trunk + crown heights both 0..1); the tree shader stretches the
 // crown over [cb, 1] of the tree height with a per-instance cb, so one far mesh fits every broadleaf / conifer.
 import { IcosahedronGeometry } from 'three';
 import { meshData, rng32, hashF } from './util.js';
+import { LEAF } from '../../kit/photo.js';
 
 // vertex streams of a triangle soup, in attribute order
-const STREAMS = ['position', 'normal', 'color', 'aLeaf'];
+const STREAMS = ['position', 'normal', 'color', 'aLeaf', 'aCard'];
+const PLAIN = [0, 0, LEAF.bark];
 class Soup {
   constructor() { this.buf = STREAMS.map(() => []); }
-  v(...vecs) { vecs.forEach((q, k) => this.buf[k].push(q[0], q[1], q[2])); }
+  v(p, n, c, l, k = PLAIN) { [p, n, c, l, k].forEach((q, i) => this.buf[i].push(q[0], q[1], q[2])); }
   geometry() {
     const geo = meshData(Object.fromEntries(STREAMS.map((name, k) => [name, [this.buf[k], 3]])));
     geo.computeBoundingSphere();
@@ -55,11 +63,14 @@ function tube(S, pts, rs, sides, colFn, swayFn) {
       return { p: c.map((v, j) => v + dir[j] * rad), n: dir, c: colFn(i, k) };
     });
   });
+  // the bark picture goes round a whole number of times (0.9 m a tile) and up by the length along the tube
+  const turns = Math.max(1, Math.round(rs[0] * 6.283 / 0.9)), up = [0];
+  for (let i = 1; i < pts.length; ++i) up.push(up[i - 1] + Math.hypot(...sub(pts[i], pts[i - 1])) / 0.9);
   rings.slice(1).forEach((top, i) => {
     const bot = rings[i];
     for (let k = 0; k < sides; ++k) {
-      const k1 = (k + 1) % sides;
-      for (const q of [bot[k], bot[k1], top[k1], bot[k], top[k1], top[k]]) S.v(q.p, q.n, q.c, [0, 0, swayFn(q.p)]);
+      const k1 = (k + 1) % sides, a = k / sides * turns, b = (k + 1) / sides * turns;
+      for (const [q, x, y] of [[bot[k], a, up[i]], [bot[k1], b, up[i]], [top[k1], b, up[i + 1]], [bot[k], a, up[i]], [top[k1], b, up[i + 1]], [top[k], a, up[i + 1]]]) S.v(q.p, q.n, q.c, [0, 0, swayFn(q.p)], [x, y, LEAF.bark]);
     }
   });
 }
@@ -80,15 +91,58 @@ function puff(S, ctr, rad, detail, r, ctx, o = {}) {
   const C = ICO[detail];
   for (let i = 0; i < C.length; i += 3) {
     const tri = [corner(C[i]), corner(C[i + 1]), corner(C[i + 2])];
-    const fn = norm(cross(sub(tri[1].p, tri[0].p), sub(tri[2].p, tri[0].p)));
+    const fn = norm(cross(sub(tri[1].p, tri[0].p), sub(tri[2].p, tri[0].p))), card = leafyFace(fn);
     for (const { dir, p } of tri) {
       const out = sub(p, ctx.c), crown = norm(out), hy = sat((p[1] - ctx.y0) / span);
       const deep = sat(Math.hypot(out[0], out[2]) / crad + 0.25 * hy);          // 0 in the heart of the crown
       const face = dot3(dir, crown);
       const shade = (0.5 + 0.3 * hy + 0.17 * face + 0.1 * dir[1] + jit) * (0.84 + 0.16 * deep) * (dir[1] < -0.45 ? 0.82 : 1) * tone;
       const mixAB = sat(0.16 + 0.42 * hy + 0.3 * (mixT - 0.5) + 0.22 * dir[1] + 0.1 * face + (o.mix ?? 0));
-      S.v(p, wsum([[dir, 0.5], [crown, 0.36], [fn, 0.14]]), [shade, shade, shade], [1, mixAB, o.sway ?? 0.55 + 0.45 * hy]);
+      S.v(p, wsum([[dir, 0.5], [crown, 0.36], [fn, 0.14]]), [shade, shade, shade], [1, mixAB, o.sway ?? 0.55 + 0.45 * hy], card);
     }
+  }
+}
+// a leafy surface: the axis the foliage picture is projected along, per triangle
+const leafyFace = (n) => { const a = n.map(Math.abs); return [a[0] > a[1] && a[0] > a[2] ? 0 : a[1] > a[2] ? 1 : 2, 0, LEAF.foliage]; };
+
+// A spray card: a twig with its leaves, photographed flat. root: where the twig enters the crown, tip: where it ends,
+// face: roughly where the card looks (made square to the twig), w: its width. fold > 0: two halves bent along the stem.
+//   o: { layer, face normal pull, tone, mix, sway, hang: the picture's stem is at its top (willow), u: [u0, u1] }
+function spray(S, root, tip, face, w, g, ctx, o) {
+  const up = sub(tip, root), len = Math.hypot(...up), U = norm(up), side = norm(cross(U, face)), F = cross(side, U);
+  const fold = o.fold ?? 0, hw = w / 2, span = ctx.y1 - ctx.y0 || 1, [u0, u1] = o.u ?? [0, 1], flip = g() < 0.5, tone = (o.tone ?? 1) * (0.88 + 0.24 * g()), mixT = g();
+  const at = (s, t) => { // s -1..1 across, t 0..1 along
+    const b = -Math.abs(s) * fold * hw - (o.curl ?? 0) * len * t * t;
+    const p = [0, 1, 2].map((i) => root[i] + up[i] * t + side[i] * s * hw + F[i] * b);
+    const out = sub(p, ctx.c), hy = sat((p[1] - ctx.y0) / span), deep = sat(Math.hypot(out[0], out[2] ) / (ctx.rad || 1));
+    const n = wsum([[norm([out[0], out[1] * 0.8 + 0.12 * span, out[2]]), 0.62], [F, 0.3], [side, 0.2 * s]]);
+    const shade = (0.52 + 0.3 * hy + 0.2 * deep) * (0.66 + 0.42 * t) * tone;
+    const x = s * 0.5 + 0.5, us = u0 + (u1 - u0) * (flip ? 1 - x : x);
+    return [p, n, [shade, shade, shade], [1, sat(0.12 + 0.36 * hy + 0.3 * t + 0.3 * (mixT - 0.5) + (o.mix ?? 0)), (o.sway ?? 0.55 + 0.45 * hy) + 0.25 * t], [us, o.hang ? t : 1 - t, o.layer]];
+  };
+  const cols = fold > 0 ? [-1, 0, 1] : [-1, 1];
+  for (let c = 1; c < cols.length; c++) {
+    const a = at(cols[c - 1], 0), b = at(cols[c], 0), d = at(cols[c - 1], 1), e = at(cols[c], 1);
+    for (const q of [a, b, e, a, e, d]) S.v(...q);
+  }
+}
+// sprays all over a puff: n of them on a golden spiral, each a shingle: its middle lies on the puff's skin, its tip
+// leans out and (by `droop`) down; the ones that would look into the crown are left out
+function shingle(S, ctr, rad, n, L, g, ctx, o = {}) {
+  const turn = g() * 6.283, w = L.size * (o.scale ?? 1), len = w * (L.long ?? 1);
+  for (let i = 0; i < n; i++) {
+    const y = 1 - 2 * (i + 0.5) / n, r = Math.sqrt(1 - y * y), a = turn + i * 2.39996;
+    const d = norm([r * Math.cos(a) + (g() - 0.5) * 0.35, y + (g() - 0.5) * 0.35, r * Math.sin(a) + (g() - 0.5) * 0.35]);
+    const m = [0, 1, 2].map((k) => ctr[k] + d[k] * rad[k] * 0.86), crown = norm(sub(m, ctx.c));
+    if (dot3(d, crown) < (o.inner ?? -0.1) || (d[1] < -0.75 && g() < 0.6)) continue;
+    // the twig's own direction: out of the puff, sideways at random, and up or down by the species
+    const q = norm([g() - 0.5, g() - 0.5, g() - 0.5]), t = norm(cross(d, q)), z = norm([d[0] * 0.55 + t[0] * 0.75, d[1] * 0.55 + t[1] * 0.75 - (L.droop ?? 0.35) + 0.1, d[2] * 0.55 + t[2] * 0.75]);
+    const k = 0.8 + 0.4 * g(), h = len * k / 2;
+    const root = m.map((v, j) => v - z[j] * h), tip = m.map((v, j) => v + z[j] * h);
+    const low = Math.min(root[1], tip[1]) - (ctx.floor ?? -1e9); // never under the clear trunk height: cars drive there
+    if (low < 0) { root[1] -= low; tip[1] -= low; }
+    const loose = 0.7 + 0.9 * sat(d[1]);
+    spray(S, root, tip, norm([0, 1, 2].map((j) => d[j] * (j === 1 && d[1] > 0 ? 0.5 : 1) + (g() - 0.5) * loose)), w * k, g, ctx, { layer: L.layer, fold: o.fold ?? 0, curl: (L.droop ?? 0.35) * 0.12, tone: o.tone, mix: o.mix });
   }
 }
 
@@ -141,8 +195,8 @@ const barkOf = (R, hy) => (i, k) => {
 
 // broadleaf (and Scots pine / poplar / willow) recipe. The layout (limbs, twigs, puffs) is drawn first, from the
 // seed alone, so both detail levels show the same tree; the mid level keeps the big puffs, a little fatter.
-function broadleaf(R, lod) {
-  const r = rng32(R.seed), S = new Soup(), near = lod === 'near';
+function broadleaf(R, lod, leafy = true) {
+  const r = rng32(R.seed), S = new Soup(), near = lod === 'near', L = leafy ? R.leaf : null;
   const H = R.H, cy0 = R.clear, cy1 = H, W = R.W / 2, env = ENVELOPE[R.shape], ch = cy1 - cy0;
   const ctx = { c: [(R.off?.[0] ?? 0), (cy0 + cy1) / 2, (R.off?.[1] ?? 0)], y0: cy0, y1: cy1, rad: W };
   const sway = (p) => Math.pow(Math.max(0, p[1]) / H, 2) * 0.5 + Math.hypot(p[0], p[2]) / W * 0.25;
@@ -199,6 +253,24 @@ function broadleaf(R, lod) {
   });
   if (near) for (const q of stubs) { const b = trunkAt(q.yy), d = [Math.cos(q.az), 0.25, Math.sin(q.az)]; tube(S, [b, b.map((v, j) => v + d[j] * q.L)], [R.trunkR * 0.2, R.trunkR * 0.06], 3, barkOf(R, () => 0.2), sway); }
   const size = R.cr * Math.min(ch, R.W), wf = R.flat ?? 0.8, lobe = R.lobe ?? 0.22;
+  if (L) { // a leafy crown: the puffs as its dark core, sprays all over them (fewer and larger ones at the mid level)
+    ctx.floor = cy0 - 0.3;
+    const big = near ? 1 : Math.max(1.5, Math.min(1.9, 2.5 / L.size));
+    for (const q of near ? puffs : puffs.filter(p => !p.tw)) {
+      const s = size * q.k * (near ? 1 : 1.2), c = [q.c[0], Math.max(q.c[1], cy0 + s * wf * 0.6), q.c[2]], k = (L.core ?? 0.62) * (near ? 1 : 1.12);
+      if (k > 0) puff(S, c, [s * k, s * wf * k, s * k], 0, g, ctx, { lobe, tone: 0.5, mix: -0.1, sway: 0.4 });
+      shingle(S, c, [s, s * wf, s], Math.max(3, Math.round((L.n ?? 17) * (s / (L.size * big)) ** 2)), L, g, ctx, { scale: big, fold: near ? 0.32 : 0 });
+    }
+    strands.forEach((q, i) => { // weeping willow: hanging bundles from the rim, a second, shorter ring inside
+      if (!near && i % 2) return;
+      for (const [k, dl] of near ? [[1, 1], [0.62, 0.7]] : [[1, 1]]) {
+        const p = [ctx.c[0] + (q.c[0] - ctx.c[0]) * k, q.c[1] + (1 - k) * 1.6, ctx.c[2] + (q.c[2] - ctx.c[2]) * k], out = norm([p[0] - ctx.c[0], 0.01, p[2] - ctx.c[2]]), yaw = (g() - 0.5) * 1.2;
+        const f = [out[0] * Math.cos(yaw) - out[2] * Math.sin(yaw), 0, out[0] * Math.sin(yaw) + out[2] * Math.cos(yaw)], len = q.len * dl;
+        spray(S, p, [p[0] + out[0] * 0.35 * k, p[1] - len, p[2] + out[2] * 0.35 * k], f, (near ? 1.5 : 2.6), g, ctx, { layer: LEAF.willow, hang: true, u: [0.18, 0.82], fold: near ? 0.3 : 0, tone: k < 1 ? 0.8 : 1.05, sway: 0.75, mix: 0.1 });
+      }
+    });
+    return S.geometry();
+  }
   // mid: the twig puffs go, the rest grow to cover them
   for (const q of near ? puffs : puffs.filter(p => !p.tw)) {
     const s = size * q.k * (near ? 1 : 1.3);
@@ -218,13 +290,31 @@ function broadleaf(R, lod) {
 }
 
 // spruce: drooping tiers of boughs on a tapering trunk (each tier a skirt: apex -> shoulder ring -> jagged rim)
-function spruce(R, lod) {
+function spruce(R, lod, leafy = true) {
   const r = rng32(R.seed), S = new Soup(), near = lod === 'near';
   const H = R.H, W = R.W / 2, y0 = R.clear, n = R.tiers - (near ? 0 : 3), sides = near ? 9 : 6;
   tube(S, [[0, -0.4, 0], [0, H * 0.5, 0], [0, H * 0.97, 0]], [R.trunkR * 1.3, R.trunkR * 0.6, R.trunkR * 0.12], near ? 6 : 4, (i, k) => R.bark.map(v => v * (k % 2 ? 0.8 : 1)), () => 0);
   const span = (H - y0) / n;
   const hy = (yy) => sat((yy - y0) / (H - y0));
-  const leaf = (p, n3, sh, mixAB, sw) => S.v(p, n3, [sh, sh, sh], [1, mixAB, sw]);
+  if (leafy) { // whorls of flat drooping boughs round a slim dark core; the leader is the trunk's own tip
+    const g = rng32(R.seed * 5 + (near ? 1 : 2)), ctx = { c: [0, (y0 + H) / 2, 0], y0, y1: H, rad: W }, rows = near ? 17 : 9;
+    const cone = (yb, yt, rad) => { for (let k = 0; k < 6; k += 1) {
+      const a = k / 6 * 6.283, b = (k + 1) / 6 * 6.283, A = [Math.cos(a) * rad, yb, Math.sin(a) * rad], B = [Math.cos(b) * rad, yb, Math.sin(b) * rad], T = [0, yt, 0], fn = norm(cross(sub(B, T), sub(A, T)));
+      for (const p of [T, B, A]) S.v(p, fn, [0.42, 0.42, 0.42], [1, 0.05, 0.15], leafyFace(fn));
+    } };
+    cone(y0 + 0.2, H * 0.62, W * 0.55); cone(H * 0.4, H * 0.9, W * 0.36);
+    for (let row = 0; row < rows; row += 1) {
+      const f = 1 - Math.pow(1 - row / rows, 1.18), yy = y0 + (H - y0) * f * 0.93, rad = Math.max(0.55, W * Math.pow(1 - f, 0.85) * 1.08 + 0.1), m = Math.max(4, Math.round((near ? 8 : 6) * (1 - f * 0.45)));
+      for (let k = 0; k < m; k += 1) {
+        const a = (k + 0.5 * (row % 2) + (g() - 0.5) * 0.4) / m * 6.283, L = rad * (0.85 + 0.3 * g()), drop = (0.75 - 0.35 * f) * (0.8 + 0.4 * g()), dir = [Math.cos(a), 0, Math.sin(a)];
+        const root = [dir[0] * 0.08, yy + 0.32 * L, dir[2] * 0.08], tip = [dir[0] * L, yy + 0.32 * L - drop * L, dir[2] * L];
+        spray(S, root, tip, norm([dir[0] * 0.5 + (g() - 0.5) * 0.5, 1, dir[2] * 0.5 + (g() - 0.5) * 0.5]), Math.max(0.6, L * (near ? 1.05 : 1.3)), g, ctx, { layer: LEAF.spruce, fold: 0.5, tone: 1.02, sway: 0.2 + 0.4 * f });
+      }
+    }
+    for (let k = 0; k < 3; k += 1) { const a = k / 3 * 3.1416, f = [Math.cos(a), 0, Math.sin(a)]; spray(S, [0, H - 1.7, 0], [0, H + 0.1, 0], f, 0.95, g, ctx, { layer: LEAF.spruce, tone: 1.1, sway: 0.6 }); }
+    return S.geometry();
+  }
+  const leaf = (p, n3, sh, mixAB, sw) => S.v(p, n3, [sh, sh, sh], [1, mixAB, sw], leafyFace(n3));
   for (let tier = 0; tier < n; tier += 1) {
     const f = tier / n, yb = y0 + tier * span * 0.96, rad = W * Math.pow(1 - f, 0.9) * (0.9 + r() * 0.2), top = yb + span * (1.75 - f * 0.4), turn = tier * 0.7 + r();
     // rim: branch tips and notches between them, the tips hanging lowest; shoulder: where the bough turns down
@@ -267,7 +357,7 @@ function farRound() {
   const corner = (d) => { const f = 1 + (hashF(...d) - 0.5) * 0.25; return { d, p: [d[0] * f, 0.5 + d[1] * 0.5 * f, d[2] * f] }; };
   for (let i = 0; i < ICO[0].length; i += 3) {
     const tri = [corner(ICO[0][i]), corner(ICO[0][i + 1]), corner(ICO[0][i + 2])], fn = norm(cross(sub(tri[1].p, tri[0].p), sub(tri[2].p, tri[0].p)));
-    for (const { d, p } of tri) { const sh = 0.7 + 0.25 * p[1]; S.v(p, wsum([[d, 0.7], [fn, 0.3]]), [sh, sh, sh], [1, 0.25 + 0.4 * p[1], 0]); }
+    for (const { d, p } of tri) { const sh = 0.7 + 0.25 * p[1]; S.v(p, wsum([[d, 0.7], [fn, 0.3]]), [sh, sh, sh], [1, 0.25 + 0.4 * p[1], 0], leafyFace(fn)); }
   }
   return S.geometry();
 }
@@ -278,8 +368,8 @@ function farCone() {
   for (const [yb, yt, rad] of [[0, 0.62, 1], [0.4, 1.02, 0.66]]) for (let k = 0; k < sides; k += 1) {
     const A = onRim(k, rad, yb), B = onRim(k + 1, rad, yb), T = [0, yt, 0], U = [0, yb + 0.08, 0];
     const fn = norm(cross(sub(B, T), sub(A, T)));
-    for (const p of [T, B, A]) { const sh = p === T ? 0.75 : 0.95; S.v(p, norm(mixv(fn, norm([p[0], 0.5, p[2]]), 0.5)), [sh, sh, sh], [1, 0.2 + 0.5 * p[1], 0]); }
-    for (const p of [A, B, U]) S.v(p, [0, -1, 0], [0.5, 0.5, 0.5], [1, 0.1, 0]);
+    for (const p of [T, B, A]) { const sh = p === T ? 0.75 : 0.95; S.v(p, norm(mixv(fn, norm([p[0], 0.5, p[2]]), 0.5)), [sh, sh, sh], [1, 0.2 + 0.5 * p[1], 0], leafyFace(fn)); }
+    for (const p of [A, B, U]) S.v(p, [0, -1, 0], [0.5, 0.5, 0.5], [1, 0.1, 0], leafyFace([0, -1, 0]));
   }
   return S.geometry();
 }
@@ -287,6 +377,17 @@ function farCone() {
 // species recipes (sizes in metres at scale 1; the caller's scale / scale3 multiply them). The second shapes
 // (linden2, chestnut2, pine2) are for rows and stands of one species: the same tree repeated reads as a stamp.
 const BARK = [0.145, 0.113, 0.087];
+// the sprays of a species: layer, size (m), n: how dense, droop: how far the twigs hang (< 0: they reach up), core: the
+// dark puffs' share of the crown
+const LEAVES = {
+  linden: { layer: LEAF.linden, size: 1.45, droop: 0.4 }, linden2: { layer: LEAF.linden, size: 1.4, droop: 0.4 },
+  chestnut: { layer: LEAF.chestnut, size: 1.35, droop: 0.45, n: 17 }, chestnut2: { layer: LEAF.chestnut, size: 1.35, droop: 0.45, n: 17 },
+  maple: { layer: LEAF.maple, size: 1.35, droop: 0.35, n: 15 }, oak: { layer: LEAF.oak, size: 1.45, droop: 0.15, n: 15 },
+  birch: { layer: LEAF.birch, size: 1.45, droop: 1.1, core: 0.5, n: 22 }, elm: { layer: LEAF.elm, size: 1.6, droop: 0.25, n: 14 },
+  sapling: { layer: LEAF.linden, size: 0.95, droop: 0.2, core: 0.6 }, fruit: { layer: LEAF.fruit, size: 1.1, droop: 0.15 },
+  pine: { layer: LEAF.pine, size: 1.2, droop: -0.5, core: 0.62, n: 21 }, pine2: { layer: LEAF.pine, size: 1.15, droop: -0.5, core: 0.62, n: 21 },
+  poplar: { layer: LEAF.elm, size: 1.2, droop: -0.9, n: 13 }, willow: { layer: LEAF.elm, size: 1.7, droop: 0.7, n: 12 },
+};
 export const RECIPES = {
   linden:   { kind: 'broad', seed: 11, H: 9.5, W: 6.4, clear: 2.8, trunkR: 0.23, shape: 'heart', limbs: 5, fill: 5, cr: 0.3, rise: 0.35, lobe: 0.2, sprigs: 12, bark: BARK },
   linden2:  { kind: 'broad', seed: 13, H: 10.2, W: 5.8, clear: 3.1, trunkR: 0.21, shape: 'ovoid', limbs: 4, fill: 6, cr: 0.31, rise: 0.45, lobe: 0.24, sprigs: 12, lean: 0.16, off: [0.35, -0.2], bark: [0.133, 0.109, 0.087] },
@@ -306,11 +407,13 @@ export const RECIPES = {
   hedge:    { kind: 'hedge', seed: 127, H: 1, W: 1, clear: 0, trunkR: 0, bark: BARK },
 };
 
-export function buildTreeGeometries() {
-  const variants = {};
+for (const name in LEAVES) RECIPES[name].leaf = LEAVES[name];
+
+export function buildTreeGeometries({ leafy = true } = {}) {
+  const variants = {}, slim = leafy ? 0.86 : 0.92; // (sprays reach past the crown's solid part)
   for (const [name, R] of Object.entries(RECIPES)) {
     const make = R.kind === 'cone' ? spruce : R.kind === 'hedge' ? hedge : broadleaf;
-    const near = make(R, 'near'), mid = make(R, 'mid');
+    const near = make(R, 'near', leafy), mid = make(R, 'mid', leafy);
     // crown extent from the near foliage -> far fit
     const pos = near.attributes.position.array, leaf = near.attributes.aLeaf.array;
     let hx = 0, hz = 0, y0 = Infinity, y1 = 0;
@@ -321,7 +424,7 @@ export function buildTreeGeometries() {
     }
     variants[name] = {
       near, mid, far: R.kind === 'cone' ? 'cone' : R.kind === 'hedge' ? null : 'round',
-      fit: { hx: hx * 0.92, hz: hz * 0.92, top: y1, cb: Math.max(0.02, y0 / y1) },
+      fit: { hx: hx * slim, hz: hz * slim, top: y1 * (leafy ? 0.97 : 1), cb: Math.max(0.02, y0 / y1) },
       trunk: { r: R.trunkR, h: Math.max(2.2, Math.min(R.clear + 0.8, 4.5)) }, bark: R.bark,
     };
   }
@@ -329,7 +432,7 @@ export function buildTreeGeometries() {
 }
 
 // one bush for the shrub layer (see header): a lobed body and side lumps
-export function buildShrubGeometries() {
+export function buildShrubGeometries({ leafy = true } = {}) {
   const make = (near) => {
     const r = rng32(near ? 211 : 223), S = new Soup(), ctx = { c: [0, 0.3, 0], y0: 0, y1: 1, rad: 0.5 };
     puff(S, [0, 0.52, 0], [0.36, 0.47, 0.36], near ? 1 : 0, r, ctx, { lobe: 0.2, under: 1, sway: 0.5 });
@@ -337,6 +440,10 @@ export function buildShrubGeometries() {
     for (let i = 0; i < lumps; i += 1) {
       const az = (i / lumps) * 6.283 + 0.4, rr = 0.24 + 0.06 * r(), s = 0.19 + 0.07 * r();
       puff(S, [Math.cos(az) * rr, 0.22 + 0.3 * r(), Math.sin(az) * rr], [s, s * 1.25, s], 0, r, ctx, { lobe: 0.25, under: 1, sway: 0.4 });
+    }
+    if (leafy) { // sprays over the body (the shader gives the cones the thuja's)
+      const g = rng32(near ? 307 : 311), L = { layer: LEAF.shrub, size: near ? 0.42 : 0.62, droop: 0 };
+      shingle(S, [0, 0.5, 0], [0.43, 0.5, 0.43], near ? 34 : 13, L, g, ctx, { inner: -0.3, fold: near ? 0.3 : 0 });
     }
     // The bush stands in the ground: the round undersides of the puffs end 0.05-0.15 above y = 0, which under a 3 m
     // lilac is a bush floating half a metre over its shadow. The lower third is drawn out downward, so the mesh

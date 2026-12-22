@@ -61,6 +61,7 @@ import { roadSpotNear } from './game/placeat.js';
 import { worldXZ } from './ui/botlink.js';
 import { createTestWorld } from './game/testworld.js';
 import { createHud } from './ui/hud.js';
+import { createFlyIn } from './ui/flyin.js';
 import { createPerfHint } from './ui/perfhint.js';
 import { createPhotoMode } from './ui/photomode.js';
 import './ui/photomode.css'; // here, not in photomode.js: node tests import the module without a css loader
@@ -97,7 +98,8 @@ export function createCore({ container = document.body, quality = savedQuality()
   const daylight = createDaylight({ preset });
   const sky = createSky({ scene, renderer, daylight, quality });
   const shadows = createShadows({ scene, renderer, daylight, quality });
-  const post = createPostProcessing({ renderer, scene, camera, quality, daylight });
+  const flags = new URLSearchParams(globalThis.location?.search || '');
+  const post = createPostProcessing({ renderer, scene, camera, quality, daylight, film: !flags.has('nofilm') });
   const systems = [];
   const failed = new Set();
   // scene.environment (sky PMREM) already reflects on glass; keep the materials' fake sky reflection as a light top-up
@@ -241,6 +243,7 @@ export async function startGame({ container = document.getElementById('app') || 
   let world = params.has('testworld') ? null : await loadCity({ scene, renderer, camera, ctx, onProgress: (t) => setOverlay(overlay, t) });
   if (!world) world = createTestWorld({ scene });
   ctx.world = world;
+  if (world.photo?.clouds) { ctx.sky.setClouds(world.photo.clouds); ctx.sky.setCloudShade(0.62); }
   ctx.groundAt = (x, z) => world.groundHeight(x, z);
   // the graphics level also sets what the world draws (city.js DETAIL: draw / shadow distances, the river mirror, ...)
   const worldQuality = (q) => world.setQuality?.(q);
@@ -344,7 +347,12 @@ export async function startGame({ container = document.getElementById('app') || 
   const sim = () => world.life?.traffic;
   let news = null; // the Roadster's one-time news card: the car stands still under it (keys held through the load, a gamepad)
   let warn = null; // the "no graphics card" card (software rendering), before the news: the same hold
-  ctx.addSystem((dt) => car.update(dt, !!news?.isOpen || !!warn?.isOpen), 'car');
+  // the opening flight from the loading screen's still down to the car (?nofly: none); it overrides the chase camera
+  const home = world.carSpawn ?? world.spawn;
+  const fly = createFlyIn({ camera, car, input, overlay, enabled: inCity && !params.has('nofly') && !params.has('paused'), home: home ? [home.x, home.z] : null });
+  ctx.fly = fly;
+  ctx.addSystem((dt) => car.update(dt, !!news?.isOpen || !!warn?.isOpen || fly.active), 'car');
+  ctx.addSystem((dt) => fly.update(dt), 'fly');
   ctx.addSystem(() => { // traffic yields to / collides with the player
     const s = sim(); if (!s?.setPlayer) return;
     const p = car.state.p;
@@ -388,10 +396,9 @@ export async function startGame({ container = document.getElementById('app') || 
   });
   ctx.onFrame = (dt, shown, work) => sample.update(dt, shown && !ctx.frozen, work); // the photo mode's still world says nothing
   consent.ready();
-  consent.accepted.then(() => { // the loop starts only once the terms are accepted (at once for a returning player)
+  consent.accepted.then(async () => { // the loop starts only once the terms are accepted (at once for a returning player)
     if (!params.has('paused')) ctx.start();
-    overlay?.classList.add('done');
-    setTimeout(() => overlay?.remove(), 700);
+    await fly.start(); // (takes the overlay away)
     // the Roadster's news, once (any key closes it; V or the button there switches at once)
     const showNews = () => { news = showRoadsterNews({ onSwitch: () => { if (garage.kind !== 'roadster') garage.toggle(); } }); };
     // software rendering: say how to turn the graphics acceleration on first (?softwarn shows the card in dev builds)
