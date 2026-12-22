@@ -13,6 +13,7 @@ the Dnipro, +z south-east, origin at Soborna square).
         events.js             tiny pub/sub used between systems
       render/
         renderer.js           WebGLRenderer setup (reversed depth, shadows, colour space)
+        warmup.js             the first frame's shader programs: fewer of them, built behind the loading screen
         post.js               post chain: SSAO (n8ao), bloom, tone mapping, AA (postprocessing lib)
         adaptive.js           adaptive render resolution: steps the pixel ratio down on a machine that misses 48 fps
         gpuinfo.js            the graphics card's name, software rendering and the screen (analytics, renderer caps.device)

@@ -114,9 +114,11 @@ const deg = (r) => r * 180 / Math.PI;
   ok(m.polygonOffset && m.polygonOffsetUnits === 0 && m.polygonOffsetFactor === -2, 'reversed: slope-only polygon offset');
   const sh = { vertexShader: 'void main(){\n#include <project_vertex>\n}' };
   m.onBeforeCompile(sh);
-  ok(sh.vertexShader.includes('DECAL_DEPTH_REL') && m.defines.DECAL_DEPTH_REL, 'reversed: vertex depth bias injected');
+  ok(/uniform float uDecalRel;[\s\S]*1\.0 \+ uDecalRel/.test(sh.vertexShader) && sh.uniforms.uDecalRel.value === 8e-5, 'reversed: vertex depth bias injected');
+  ok(m.customProgramCacheKey() === decalBias(new THREE.MeshBasicMaterial(), rev, 1).customProgramCacheKey() && !m.defines?.DECAL_DEPTH_REL, 'every level shares one program');
   const m2 = decalBias(new THREE.MeshBasicMaterial(), fwd, 1);
-  ok(m2.polygonOffsetUnits === -4 && !m2.defines?.DECAL_DEPTH_REL, 'standard depth: classic polygon offset');
+  const sh2 = { vertexShader: 'void main(){\n#include <project_vertex>\n}' }; m2.onBeforeCompile(sh2);
+  ok(m2.polygonOffsetUnits === -4 && !sh2.vertexShader.includes('uDecalRel'), 'standard depth: classic polygon offset');
 }
 
 // ---------------------------------------------------------------- shadow reach

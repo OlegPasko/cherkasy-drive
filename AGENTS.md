@@ -34,6 +34,16 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   - `gpuinfo.js` – what the game runs on (`renderer.userData.caps.device`, `ctx.device`): the graphics card's short name,
     whether the browser draws in software, the screen, cores. `perfsample.js` – the real frame rate after 60 s and 300 s of
     play. Both go to analytics (`game_ready`, `perf`), so slow machines can be told by their hardware; `tests/perfsample.test.mjs`.
+  - `warmup.js` – the shader programs of the first frame. A first visit has no shader cache: a program costs ~100 ms, half
+    to compile and half at its first draw. The first frame needed ~200 of them and stood still for 10–20 s on a fast
+    laptop; now it is ~90 and they are ready behind the loading screen. `unifyMaterials` gives the hand-built sites'
+    plain materials one set of features (a blank texture, a blank glow map and white vertex colours where they have
+    none: the same picture), so they share a few programs; `warmupShaders` (`renderer.js`) compiles for a render target,
+    as the post chain draws into one (a program for the screen is another program); `warmupDraws` draws one thing per
+    program a few a frame, so the loading screen moves; then one whole frame is drawn before it opens. So: a value that
+    differs per material goes into a uniform, never into a define or `customProgramCacheKey` (`decalBias`'s level and
+    `floodlit`'s lamps are done so), and a patch that works with any set of textures says `userData.unify = true`.
+    `isBlank(texture)` tells the blank one for code that reads a material's textures. `tests/warmup.test.mjs`.
   - Shadows use three's `SunLight` with 2 cascades.
   - Graphics levels (`QUALITY_LEVELS` low / medium / high in `main.js`; G steps down, F9 cycles, both live, no reload).
     The player's own choice is saved as `cd.quality` and always wins. Without one the game picks (`ctx.qualityBy`

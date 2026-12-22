@@ -14,7 +14,7 @@
 // (with both groups ~8k verts of bronze) with the face modelled into the head surface; the bronze carries a vertex-colour patina (patina()).
 //   BOHDAN_SKIP: empty (no OSM building is replaced)
 //   buildBohdan({ root, map, solids, heightAt }) -> { update(dt), clear(x, z), spots } | null
-//   Shared with the other bronze monuments (boyan.js): graniteTex(), slabTex(), floodlit(mat, lamps, reach, key),
+//   Shared with the other bronze monuments (boyan.js): graniteTex(), slabTex(), floodlit(mat, lamps, reach),
 //   put(dst, src, T), mapper(m4), sweep(s, path, sec, seg, { caps, wob }), ell(s, c, r, rot, seg, rows), patina(geo).
 // The site frame: a (across, +a = the viewer's right = world +z) and d (toward the boulevard = world -x) from ORIGIN.
 import * as THREE from 'three';
@@ -86,8 +86,9 @@ const inscriptionTex = () => canvasTex(1024, 224, (c, w, h) => {
 
 // Floodlight wash: emissive scaled per fragment by how squarely it faces the projector points (and how near they are),
 // so the lit side of the bronze glows and the back stays dark; the emissive intensity itself follows nightK.
-export function floodlit(mat, lamps, reach, key = 'bohdan') {
-  const n = lamps.length, U = { uFlood: { value: lamps.map((p) => new THREE.Vector3(...p)) }, uReach: { value: reach } };
+// Every monument shares one program: at least four slots, the empty ones far below the ground.
+export function floodlit(mat, lamps, reach) {
+  const n = Math.max(4, lamps.length), U = { uFlood: { value: Array.from({ length: n }, (_, i) => new THREE.Vector3(...(lamps[i] ?? [0, -1e4, 0]))) }, uReach: { value: reach } };
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = 'varying vec3 vFlP;\nvarying vec3 vFlN;\n' + sh.vertexShader.replace('#include <project_vertex>',
@@ -101,7 +102,8 @@ export function floodlit(mat, lamps, reach, key = 'bohdan') {
     totalEmissiveRadiance *= wash;
   }`);
   };
-  mat.customProgramCacheKey = () => `${key}-flood-${n}`;
+  mat.customProgramCacheKey = () => `flood-${n}`;
+  mat.userData.unify = true; // the patch goes with any set of textures (render/warmup.js)
   return mat;
 }
 
