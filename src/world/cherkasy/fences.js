@@ -46,9 +46,9 @@ export function startFences({ url, root, params = new URLSearchParams(globalThis
   { // (a point-sized triangle under the map keeps the material in the scene until the chunks arrive)
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, -500, 0, 0.01, -500, 0, 0, -500, 0.01]), 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array([0, 127, 0, 0, 127, 0, 0, 127, 0]), 3, true));
+    g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array([0, 127, 0, 0, 0, 127, 0, 0, 0, 127, 0, 0]), 4, true));
     g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
-    g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(9).fill(255), 3, true));
+    g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(12).fill(255), 4, true));
     group.add(warm = Object.assign(new THREE.Mesh(g, material), { name: 'fences-warmup', customDepthMaterial: depthMat, frustumCulled: false, castShadow: true, receiveShadow: true }));
   }
   const stats = { state: 'loading', pieces: 0, dead: 0, chunks: 0, verts: 0, tris: 0, liteTris: 0, solids: 0, km: 0, ms: {} };
@@ -83,7 +83,7 @@ export function startFences({ url, root, params = new URLSearchParams(globalThis
     for (const c of res.chunks) {
       const g = new THREE.BufferGeometry(), b = c.box;
       const attr = (name, array, size, norm) => { const a = new THREE.BufferAttribute(array, size, norm); a.onUpload(function () { this.array = null; }); g.setAttribute(name, a); }; // the copy on the CPU goes once the GPU has it
-      attr('position', c.position, 3, false); attr('normal', c.normal, 3, true); attr('uv', c.uv, 2, false); attr('color', c.color, 3, true);
+      attr('position', c.position, 3, false); attr('normal', c.normal, 4, true); attr('uv', c.uv, 2, false); attr('color', c.color, 4, true);
       g.setIndex(new THREE.BufferAttribute(c.index, 1));
       g.boundingBox = new THREE.Box3(new THREE.Vector3(b[0], b[1], b[2]), new THREE.Vector3(b[3], b[4], b[5]));
       g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());

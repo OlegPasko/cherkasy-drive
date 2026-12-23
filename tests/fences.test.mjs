@@ -153,7 +153,7 @@ const ms = performance.now() - t0;
 let tris = 0, lite = 0, verts = 0, bad = 0, maxTris = 0;
 for (const c of res.chunks) {
   const nv = c.position.length / 3;
-  if (c.index.length % 3 || c.lite % 3 || c.lite > c.index.length || c.normal.length !== nv * 3 || c.uv.length !== nv * 2 || c.color.length !== nv * 3 || c.box.length !== 6) bad++;
+  if (c.index.length % 3 || c.lite % 3 || c.lite > c.index.length || c.normal.length !== nv * 4 || c.uv.length !== nv * 2 || c.color.length !== nv * 4 || c.box.length !== 6) bad++;
   let hi = 0; for (let i = 0; i < c.index.length; i++) if (c.index[i] > hi) hi = c.index[i];
   if (hi >= nv) bad++;
   for (let i = 0; i < c.position.length; i++) if (!Number.isFinite(c.position[i])) { bad++; break; }

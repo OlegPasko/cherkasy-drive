@@ -37,7 +37,10 @@ export function unifyMaterials(root) {
   for (const [m, G] of users) if (!m.vertexColors && [...G].every(unread)) { white.push(m); for (const g of G) bare.add(g); }
   for (const m of white) m.vertexColors = true;
   let most = 0; for (const g of bare) most = Math.max(most, g.attributes.position?.count ?? 0);
-  if (most) { const data = new THREE.InterleavedBuffer(new Uint8Array(4 * most).fill(255), 4); for (const g of bare) g.setAttribute('color', new THREE.InterleavedBufferAttribute(data, 3, 0, true)); } // (one small buffer for them all)
+  if (most) { const data = new THREE.InterleavedBuffer(new Uint8Array(4 * most).fill(255), 4); for (const g of bare) g.setAttribute('color', new THREE.InterleavedBufferAttribute(data, 4, 0, true)); } // (one small buffer for them all; four components, as the sites' own colours are packed: world/release.js)
+  // a see-through surface seen from both sides is drawn once: three draws its back and then its front, and builds the
+  // material's program key anew for each, every frame
+  root.traverse((o) => { for (const m of [].concat(o.material ?? [])) if (m?.transparent && m.side === THREE.DoubleSide) m.forceSinglePass = true; });
   for (const m of users.keys()) { m.map ??= BLANK; m.emissiveMap ??= BLANK; m.needsUpdate = true; families.add([m.customProgramCacheKey(), m.side, m.alphaTest > 0, m.vertexColors].join()); }
   return { materials: users.size, families: families.size, white: bare.size };
 }

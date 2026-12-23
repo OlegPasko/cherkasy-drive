@@ -60,12 +60,13 @@ const TROLLEY_Y = 5.75; // the trolleybus contact wires over the road
 const CHECK_R = 640; // a cell is checked against the sites' own ground when the camera first comes this near (m)
 
 // ---------------------------------------------------------------------------------------------- templates
-// a MeshBuilder's content as flat arrays: normals as bytes, colours as bytes (linear), the detail material's part ids
+// a MeshBuilder's content as flat arrays: normals and colours (linear) as bytes, four a vertex (three make the browser
+// convert them on Windows, D3D has no such format), the detail material's part ids
 function take(b) {
-  const n = b.v, src = b.buf.a, pos = new Float32Array(n * 3), nrm = new Int8Array(n * 3), col = new Uint8Array(n * 3);
+  const n = b.v, src = b.buf.a, pos = new Float32Array(n * 3), nrm = new Int8Array(n * 4), col = new Uint8Array(n * 4).fill(255);
   for (let i = 0; i < n; i++) {
-    const o = i * 11, k = i * 3;
-    pos[k] = src[o]; pos[k + 1] = src[o + 1]; pos[k + 2] = src[o + 2];
+    const o = i * 11, p = i * 3, k = i * 4;
+    pos[p] = src[o]; pos[p + 1] = src[o + 1]; pos[p + 2] = src[o + 2];
     nrm[k] = Math.round(src[o + 3] * 127); nrm[k + 1] = Math.round(src[o + 4] * 127); nrm[k + 2] = Math.round(src[o + 5] * 127);
     col[k] = Math.min(255, Math.round(src[o + 8] * 255)); col[k + 1] = Math.min(255, Math.round(src[o + 9] * 255)); col[k + 2] = Math.min(255, Math.round(src[o + 10] * 255));
   }
@@ -518,7 +519,7 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
 
   // ---- the meshes
   const root = new THREE.Group(); root.name = 'street furniture';
-  const GEO = [['position', Float32Array, 3], ['normal', Int8Array, 3, true], ['color', Uint8Array, 3, true], ['part', Uint8Array, 1]];
+  const GEO = [['position', Float32Array, 3], ['normal', Int8Array, 4, true], ['color', Uint8Array, 4, true], ['part', Uint8Array, 1]];
   GEO.indexed = true;
   const mesh = (name, cast) => () => Object.assign(new THREE.Mesh(undefined, detailMat), { name, castShadow: cast, receiveShadow: true, frustumCulled: false, matrixAutoUpdate: false });
   const near = ringBuffer(mesh('street near', true), GEO), far = ringBuffer(mesh('street far', false), GEO);
@@ -639,16 +640,16 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
     let nv = 0, ni = 0;
     for (const i of ids) { const T = TPL[PT[i]][lod]; nv += T.n; ni += T.idx.length; }
     if (!nv) { cache[lod].set(key, null); return null; }
-    g = { n: nv, position: new Float32Array(nv * 3), normal: new Int8Array(nv * 3), color: new Uint8Array(nv * 3), part: new Uint8Array(nv), idx: new Uint32Array(ni) };
+    g = { n: nv, position: new Float32Array(nv * 3), normal: new Int8Array(nv * 4), color: new Uint8Array(nv * 4), part: new Uint8Array(nv), idx: new Uint32Array(ni) };
     let v = 0, k = 0;
     for (const i of ids) {
       const T = TPL[PT[i]][lod], x = PX[i], y = PY[i], z = PZ[i], c = Math.cos(PR[i]), s = Math.sin(PR[i]), Tp = T.pos, Tn = T.nrm, gp = g.position, gn = g.normal;
-      for (let a = 0, o = v * 3; a < T.n * 3; a += 3, o += 3) { // local +x -> (cos, -sin), +z -> (sin, cos)
-        const lx = Tp[a], lz = Tp[a + 2], nx = Tn[a], nz = Tn[a + 2];
+      for (let a = 0, o = v * 3, e = 0, q = v * 4; a < T.n * 3; a += 3, o += 3, e += 4, q += 4) { // local +x -> (cos, -sin), +z -> (sin, cos)
+        const lx = Tp[a], lz = Tp[a + 2], nx = Tn[e], nz = Tn[e + 2];
         gp[o] = x + lx * c + lz * s; gp[o + 1] = y + Tp[a + 1]; gp[o + 2] = z - lx * s + lz * c;
-        gn[o] = nx * c + nz * s; gn[o + 1] = Tn[a + 1]; gn[o + 2] = -nx * s + nz * c;
+        gn[q] = nx * c + nz * s; gn[q + 1] = Tn[e + 1]; gn[q + 2] = -nx * s + nz * c;
       }
-      g.color.set(T.col, v * 3); g.part.set(T.part, v);
+      g.color.set(T.col, v * 4); g.part.set(T.part, v);
       for (let a = 0; a < T.idx.length; a++) g.idx[k + a] = T.idx[a] + v;
       v += T.n; k += T.idx.length;
     }

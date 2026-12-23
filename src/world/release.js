@@ -7,18 +7,41 @@
 //     R.take(object)    everything under a freshly built, not yet drawn site: each painted canvas goes as soon as every
 //                       texture that shows it is on the card. scale < 1 (the lower graphics levels, city.js): a canvas of
 //                       BIG pixels or more is first copied into one `scale` times its size, so the card holds less too –
-//                       a quarter at 0.5. Its geometry is watched, nothing of it goes yet (cherkasy/proxies.js reads it)
+//                       a quarter at 0.5. Its static normals and colours are packed: four bytes and four 16-bit numbers a
+//                       vertex for the 24 bytes of floats, the same values for the shader (four components, because D3D
+//                       has no three-component byte or short: the browser would convert them on Windows). The geometry is
+//                       watched, nothing of it goes yet (cherkasy/proxies.js reads it)
 //     R.free(object)    its static vertex arrays go too: now if they are on the card, else when they get there
 //     R.stats() -> { canvases, scaled, gone, MB (pixels taken in), freedMB (canvases let go or scaled down), geometries, freed }
-// Left alone: a texture with userData.live (painted again later: logos, the balloon's band) and a geometry with an attribute whose
-// usage is not StaticDrawUsage (cloth, rigging: it is written every frame). Whatever goes cannot be uploaded again, so
-// a lost WebGL context reloads the page (render/renderer.js).
-import { StaticDrawUsage } from 'three';
+// Left alone: a texture with userData.live (painted again later: logos, the balloon's band), an object with userData.live
+// (the ground: sites cut into its meshes, and it uploads a far unit's again when the camera is back), a geometry with an
+// attribute whose usage is not StaticDrawUsage (cloth, rigging: it is written every frame) or with an onUpload of its own
+// (kit/batch.js, cherkasy/fences.js: they let go of their arrays themselves). Whatever goes cannot be uploaded again,
+// so a lost WebGL context reloads the page (render/renderer.js).
+import { BufferAttribute, DataUtils, Float16BufferAttribute, StaticDrawUsage } from 'three';
 
 const BIG = 256 * 256;
 const SLOTS = ['map', 'emissiveMap', 'alphaMap', 'normalMap', 'bumpMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'lightMap', 'displacementMap'];
 const isCanvas = (i) => !!i && typeof i.getContext === 'function';
 const arraysOf = (g) => [...Object.values(g.attributes), g.index].filter((a) => a && !a.isInterleavedBufferAttribute);
+const owned = (a) => a.usage !== StaticDrawUsage || Object.hasOwn(a, 'onUploadCallback');
+
+// float normals / colours (three components) -> the packed ones
+function pack(g) {
+  const N = g.attributes.normal, C = g.attributes.color, plain = (a) => a && !a.isInterleavedBufferAttribute && a.itemSize === 3 && a.array instanceof Float32Array;
+  if (plain(N)) {
+    const s = N.array, d = new Int8Array(N.count * 4);
+    for (let i = 0, o = 0; i < s.length; i += 3, o += 4) { d[o] = Math.round(s[i] * 127); d[o + 1] = Math.round(s[i + 1] * 127); d[o + 2] = Math.round(s[i + 2] * 127); }
+    g.setAttribute('normal', new BufferAttribute(d, 4, true));
+  }
+  if (plain(C)) {
+    const s = C.array, d = new Uint16Array(C.count * 4);
+    let top = 0; for (let i = 0; i < s.length; i++) if (s[i] > top) top = s[i];
+    if (top <= 1) for (let i = 0, o = 0; i < s.length; i += 3, o += 4) { d[o] = s[i] * 65535 + 0.5; d[o + 1] = s[i + 1] * 65535 + 0.5; d[o + 2] = s[i + 2] * 65535 + 0.5; d[o + 3] = 65535; }
+    else for (let i = 0, o = 0; i < s.length; i += 3, o += 4) { for (let k = 0; k < 3; k++) d[o + k] = DataUtils.toHalfFloat(s[i + k]); d[o + 3] = 15360; } // brighter than white (a tint over a texture): half floats, 15360 = 1
+    g.setAttribute('color', top <= 1 ? new BufferAttribute(d, 4, true) : new Float16BufferAttribute(d, 4));
+  }
+}
 
 export function createReleaser({ scale = 1 } = {}) {
   const canvases = new Map(); // canvas -> { wait: textures not on the card yet, tex: every texture that shows it }
@@ -62,13 +85,14 @@ export function createReleaser({ scale = 1 } = {}) {
   }
 
   function take(root) {
+    if (root.userData.live) return;
     const had = new Set(canvases.keys());
     root.traverse((o) => {
       for (const m of [].concat(o.material ?? [])) for (const k of SLOTS) if (m?.[k]) texture(m[k]);
       const g = o.geometry; if (!g?.attributes) return;
-      const A = arraysOf(g); if (A.some((a) => a.usage !== StaticDrawUsage)) return;
-      for (const a of A) {
-        if (watched.has(a)) continue;
+      if (arraysOf(g).some(owned)) return; // (its own, or seen already: a geometry several meshes share)
+      pack(g);
+      for (const a of arraysOf(g)) {
         const w = { up: false, free: false }; watched.set(a, w);
         a.onUpload(function () { w.up = true; if (w.free) drop(this); });
       }

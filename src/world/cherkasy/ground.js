@@ -596,6 +596,7 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
   const isWater = (x, z) => { const w = wat.get(x, z); return w >= 0 ? w === 1 : land.get(x, z) === 0; };
   const mat = createGroundMaterial(T, strip);
   const root = Object.assign(new THREE.Group(), { name: 'ground' });
+  root.userData.live = true; // sites cut into its meshes, and a unit that was far uploads its arrays again: world/release.js keeps off
   const dd = createDrawDistance(), G = unitGrid(map, hf), units = new Map();
   // static and at the origin: no matrix work in the scene's per-frame update
   const still = { receiveShadow: true, matrixAutoUpdate: false, matrixWorldAutoUpdate: false };
