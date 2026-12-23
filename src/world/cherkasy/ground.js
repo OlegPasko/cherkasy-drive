@@ -311,7 +311,7 @@ function eachEdge(polys, fn) {
 const UNIT = FAR.UNIT, SUB = UNIT / 2, FIELD = UNIT * 8;
 // a unit under FAR_MIN triangles stays as it is (its sheet would not be cheaper); under FAR_FINE its id map is 2 m
 const FAR_MIN = 3000, FAR_FINE = 12000;
-const PIECE = 128; // m, a piece of the full ground over the sheets (detail.near)
+const PIECE = 128, PICK_MS = 1.5; // m, a piece of the full ground over the sheets (detail.near); ms a frame for new ones
 // Within FINE m of the region a triangle is draped on the 16 m lattice, farther out on every fourth line of it. A far
 // sheet stands on the 16 m lattice, so only a unit wholly inside that margin gets one: on the fringe a sheet would
 // lie metres off the coarsely draped tiles it replaces (those units are light anyway: 5-25 thousand triangles).
@@ -692,9 +692,11 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
     pieces.add(q); known.add(q.mesh); lod.pieces++;
   };
   const dropPiece = (q) => { q.mesh.geometry.dispose(); known.delete(q.mesh); pieces.delete(q); q.mesh = null; q.on = false; };
-  // -> did the drawn ones change; a few new ones a frame (`pending` until they are all in), 0.1-0.3 ms each
+  // -> did the drawn ones change; new ones for PICK_MS a frame, one at least (`pending` until they are all in): 0.1-0.3 ms
+  // each on a fast processor, and a tile's first cut a few
   function pick(p) {
-    const R = detail.near; let changed = false, budget = 4;
+    const R = detail.near; let changed = false, t0 = performance.now(), made = 0;
+    const late = () => made++ > 0 && performance.now() - t0 > PICK_MS && (pending = true);
     for (const q of [...pieces]) {
       const d = R < Infinity ? boxDist(q.box, p) : Infinity, on = q.unit.isFar && d <= R * 1.08 + 8;
       if (d > R * 1.3 + 60 || !q.unit.isFar) { changed ||= q.on; dropPiece(q); } else if (q.on !== on) { q.on = on; changed = true; }
@@ -703,10 +705,11 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
     for (const u of units.values()) {
       if (!u.isFar || Math.hypot(Math.max(u.x0 - p.x, 0, p.x - u.x0 - UNIT), Math.max(u.y0 - p.y, 0, p.y - u.y1), Math.max(u.z0 - p.z, 0, p.z - u.z0 - UNIT)) > R) continue;
       for (const m of u.near) {
+        if (!cuts.has(m) && late()) return changed;
         const L = cuts.get(m) ?? cuts.set(m, cellRanges(m.geometry, PIECE).map((r) => ({ ...r, m, unit: u, mesh: null, on: false }))).get(m);
         for (const q of L) {
           if (q.on || boxDist(q.box, p) > R) continue;
-          if (!q.mesh) { if (budget-- <= 0) { pending = true; return changed; } makePiece(q); }
+          if (!q.mesh) { if (late()) return changed; makePiece(q); }
           q.on = changed = true;
         }
       }
