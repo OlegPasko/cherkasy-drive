@@ -147,6 +147,8 @@ const fmt = (log) => log.map((s) => `${s.t.toFixed(0)}s:${s.dpr}/${s.reason}`).j
   // a machine at 3 fps: there every interval is that long
   const w = machine({ hz: 60, cpu: 0.004, gpu: 0.33 }).run(60);
   ok(w.log.length >= 2 && w.log.every((x) => x.reason === 'slow') && w.f < 1, `3 fps: the resolution goes down (${fmt(w.log)})`);
+  const hid = machine(); hid.run(12); for (let i = 0; i < 120; i++) hid.ares.update(1 + 0.001 * (i % 9 - 4), true);
+  ok(hid.log.length === 0 && hid.f === 1, 'a page drawn once a second: nothing to judge');
   const c = machine({ hz: 60, cpu: 0.33, gpu: 0.02 }).run(30);
   ok(c.log.length === 0 && c.ares.cpuBound && c.ares.atFloor, '3 fps of JS: CPU-bound, and said so');
   // the game's own step down a level keeps the resolution it had come to, a player's choice starts at the full one
@@ -230,6 +232,10 @@ const fmt = (log) => log.map((s) => `${s.t.toFixed(0)}s:${s.dpr}/${s.reason}`).j
   let aq3 = 'high'; const p5 = createPerfHint({ container, getQuality: () => aq3, setQuality: (x) => { aq3 = x; }, auto: () => true });
   run(p5, 12, 60); for (let i = 0; i < 40; i++) { clock += i % 2 ? 900 : 4000; p5.update(); run(p5, 0.6, 60); }
   ok(aq3 === 'high', 'pauses do not count');
+  for (let i = 0; i < 120; i++) { clock += 1000 + (i % 13) - 6; p5.update(); }
+  ok(aq3 === 'high', 'a page drawn once a second (nobody sees it) says nothing about the machine');
+  for (let i = 0; i < 60; i++) { clock += 700 + 90 * (i % 5); p5.update(); }
+  ok(aq3 !== 'high', `but a machine that needs about a second a frame does (${aq3})`);
   performance.now = realNow;
 }
 

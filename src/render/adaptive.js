@@ -18,6 +18,7 @@
 //     ares.level (0 = full), ares.factor, ares.dpr, ares.ladder, ares.locked, ares.cpuBound
 //     ares.atFloor             true when no lower step is left (floor, CPU-bound, or a step bought nothing): the G offer
 //                              may show
+//   isPause(dt, typ, limit) -> bool   a pause, or a page drawn once a second (ui/perfhint.js asks it too)
 //   ladder(base, floor = 1) -> effective pixel ratios, base first, ~0.2 apart, down to min(base, floor) (never above the
 //     quality's own base)
 //
@@ -33,8 +34,13 @@
 // PROBE s have passed. A step up followed by a step down within REV_WIN s failed: the next probe waits twice as long, and
 // after MAX_FAIL of them nothing steps up any more (locked; a heavier load can still step down). Intervals over MAX_DT (a pause, a
 // stall, a background tab) restart the watch, unless the frames before were about as long: that is a machine at 3 fps.
-const GRACE = 10, SETTLE = 1, MAX_DT = 0.25, PAUSE = 2, GAP_K = 4, EVAL = 0.5, DOWN_WIN = 4, GAIN_WIN = 3, COOLDOWN = 3, MIN_GAIN = 0.08, STEP = 0.2, KEEP = 8;
+const GRACE = 10, SETTLE = 1, MAX_DT = 0.25, EVAL = 0.5, DOWN_WIN = 4, GAIN_WIN = 3, COOLDOWN = 3, MIN_GAIN = 0.08, STEP = 0.2, KEEP = 8;
 const CPU_K = 0.9, CPU_R = 0.8, UP_WIN = 8, UP_K = 0.85, UP_FIT = 0.8, UP_AFTER = 20, PROBE = 60, REV_WIN = 30, MAX_FAIL = 2;
+
+// Is a frame interval (s) a pause and not a slow frame? On a very weak machine every frame is over the limit, so a pause
+// is one that stands out from the usual interval so far (typ). And a page nobody sees (an embedded browser pane, a
+// covered window) can still call itself visible while it is drawn once a second, to the hundredth: no machine's fault.
+export const isPause = (dt, typ, limit) => dt > 2 || Math.abs(dt - 1) < 0.03 || (dt > limit && dt > 4 * typ);
 
 export function ladder(base, min = 1) {
   const floor = Math.min(base, min);
@@ -75,8 +81,7 @@ export function createAdaptiveRes({ getBase, getFloor = () => 1, apply, onStep =
   function update(dt, active = true, work = 0) {
     if (!(dt > 0) || !Number.isFinite(dt)) return;
     t += dt;
-    // on a very weak machine every frame is over MAX_DT: a pause is one that stands out from those before it
-    const gap = dt > PAUSE || (dt > MAX_DT && dt > GAP_K * typ);
+    const gap = isPause(dt, typ, MAX_DT);
     typ += (Math.min(dt, 1) - typ) * (typ ? 0.2 : 1);
     if (!active || gap) {
       if (!active) pending = null; // what comes back (another place, another load) cannot judge the last step

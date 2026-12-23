@@ -31,7 +31,8 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     lowers the render pixel ratio in ~0.2 steps (1.6 → 1.4 → 1.2 → 1.0 …) down to `post.minDpr` – the level's own floor (`RES` in
     `post.js`: 0.85 at high, 0.7 medium, 0.5 low, 0.4 min), at most 0.7 on a window over 1300 CSS px high and 0.5 over 1900 –
     and gives it back once there is room; reset when the player picks a level, kept when the game steps one down itself,
-    never saved. A pause is an interval that stands out from those before it, so a machine at 3 fps counts as slow.
+    never saved. A pause is an interval that stands out from those before it, so a machine at 3 fps counts as slow; a page
+    drawn once a second to the hundredth (nobody sees it) does not (`isPause`).
     `?noadapt` turns it off.
   - `gpuinfo.js` – what the game runs on (`renderer.userData.caps.device`, `ctx.device`): the graphics card's short name,
     whether the browser draws in software, the screen, cores. `perfsample.js` – the real frame rate after 60 s and 300 s of

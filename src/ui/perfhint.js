@@ -23,8 +23,9 @@
 // and comes back no sooner than the cooldown, which doubles each time. An interval over GAP s is a pause, unless the
 // frames before it were about as long (a machine at 2 fps).
 import { LEVELS, LEVEL_NAMES as NAMES } from '../render/graphics.js';
+import { isPause } from '../render/adaptive.js';
 
-const WINDOW = 2, SLOW_FPS = 40, BAD_FPS = 25, AWFUL_FPS = 15, WORST_FPS = 8, SLOW_RUN = 3, AUTO_RUN = 5, GRACE = 10, SHOW_S = 12, AUTO_S = 7, COOLDOWN = 90, GAP = 0.5, PAUSE = 2;
+const WINDOW = 2, SLOW_FPS = 40, BAD_FPS = 25, AWFUL_FPS = 15, WORST_FPS = 8, SLOW_RUN = 3, AUTO_RUN = 5, GRACE = 10, SHOW_S = 12, AUTO_S = 7, COOLDOWN = 90, GAP = 0.5;
 
 export function createPerfHint({ container, getQuality, setQuality, levels = LEVELS, canAdapt = () => false, auto = () => false }) {
   const doc = container.ownerDocument;
@@ -64,7 +65,7 @@ export function createPerfHint({ container, getQuality, setQuality, levels = LEV
       hide();
     }
     cooldown = Math.max(0, cooldown - dt);
-    const gap = dt > PAUSE || (dt > GAP && dt > 4 * typ);
+    const gap = isPause(dt, typ, GAP);
     typ += (Math.min(dt, 1) - typ) * (typ ? 0.2 : 1);
     if (gap || doc.visibilityState === 'hidden') { restart(1); return; } // a pause or a background tab, not slowness
     if (grace > 0) { grace -= dt; return; }
