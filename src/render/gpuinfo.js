@@ -19,6 +19,8 @@ const SOFT = /swiftshader|llvmpipe|softpipe|software|basic render|microsoft basi
 
 export function gpuName(raw) {
   let s = String(raw || '').trim();
+  const rounded = /, or similar$/i.test(s); // Firefox names a card of the same family
+  if (rounded) s = s.replace(/, or similar$/i, '');
   const angle = /^ANGLE \((.*)\)$/.exec(s);
   if (angle) { // ANGLE (vendor, card + driver API, backend)
     const parts = angle[1].split(',').map((p) => p.trim());
@@ -28,7 +30,7 @@ export function gpuName(raw) {
     .replace(/\s*\(0x[0-9a-f]+\)/gi, '')                                      // the PCI device id
     .replace(/\s+(Direct3D\d*|OpenGL(?: ES)? \d)[^)]*$/i, '')                  // the driver API and shader model
     .replace(/\(R\)|\(TM\)|\(C\)/gi, '').replace(/\s+/g, ' ').trim();
-  return s.slice(0, 100) || 'unknown';
+  return ((s.slice(0, 88) || 'unknown') + (rounded ? ', or similar' : ''));
 }
 
 export const isSoftware = (raw) => SOFT.test(String(raw || ''));
@@ -36,9 +38,13 @@ export const isSoftware = (raw) => SOFT.test(String(raw || ''));
 const SMALL = [/intel(?!.*\b(arc|iris|xe)\b).*\b(u?hd|gma)\b/i, /geforce.*\bgt ?\d+m?\b/i, /radeon.*\b(hd ?\d{4}\w*|r[2-7])\b/i, /\b(mali|adreno|powervr|videocore)\b/i];
 const MODEST = [/intel(?!.*\barc\b).*\b(iris|xe|graphics)\b/i, /radeon(?!.*\b(rx|pro)\b)/i, /radeon.*\brx ?[45]\d{2}\b/i,
   /geforce.*\b(mx ?\d+|[1-9]\d{2}mx?)\b/i, /geforce gtx ?([4-9]\d{2}|10[56]0|16[56]0)\b/i];
+// Firefox has three names a maker, the last one for everything newer: a GTX 980 "or similar" may be an RTX 4090, an HD
+// Graphics 400 an Iris Xe
+const ROUNDED = [[/gtx 980|apple/i, 3], [/hd graphics 400|gtx 480|r9 200/i, 2]];
 export function suggestQuality({ gpu = '', software = false, cores = 0, mem = 0 } = {}) {
   if (software || isSoftware(gpu)) return 'min';
-  const of = (L) => L.some((re) => re.test(gpu)), at = of(SMALL) ? 1 : of(MODEST) ? 2 : 3;
+  const of = (L) => L.some((re) => re.test(gpu));
+  const at = (/or similar$/i.test(gpu) && ROUNDED.find(([re]) => re.test(gpu))?.[1]) || (of(SMALL) ? 1 : of(MODEST) ? 2 : 3);
   const tight = (cores > 0 && cores <= 2) || (mem > 0 && mem <= 4);
   return ['min', 'low', 'medium', 'high'][Math.max(1, at - tight)];
 }

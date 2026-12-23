@@ -12,6 +12,8 @@ const NAMES = [
   ['ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Pro, Unspecified Version)', 'Apple M5 Pro', false],
   ['ANGLE (Intel, Mesa Intel(R) Xe Graphics (TGL GT2), OpenGL 4.6)', 'Mesa Intel Xe Graphics (TGL GT2)', false],
   ['Apple GPU', 'Apple GPU', false],
+  ['ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar', 'NVIDIA GeForce GTX 980, or similar', false],
+  ['Radeon R9 200 Series, or similar', 'Radeon R9 200 Series, or similar', false],
   ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)', 'Vulkan 1.3.0 (SwiftShader Device (Subzero))', true],
   ['ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'Microsoft Basic Render Driver', true],
   ['llvmpipe (LLVM 15.0.7, 256 bits)', 'llvmpipe (LLVM 15.0.7, 256 bits)', true],
@@ -30,6 +32,8 @@ for (const [g, q] of [['Intel UHD Graphics 620', 'low'], ['Intel HD Graphics 400
   ['AMD Radeon RX 6600 XT', 'high'], ['AMD Radeon Pro 5500M', 'high'],
   ['NVIDIA GeForce RTX 3060', 'high'], ['NVIDIA GeForce GTX 1050 Ti', 'medium'], ['NVIDIA GeForce GTX 1650', 'medium'], ['NVIDIA GeForce GTX 1080', 'high'],
   ['NVIDIA GeForce MX150', 'medium'], ['NVIDIA GeForce GT 730', 'low'], ['NVIDIA GeForce 940MX', 'medium'], ['Apple M5 Pro', 'high'], ['Apple GPU', 'high'],
+  ['NVIDIA GeForce GTX 980, or similar', 'high'], ['NVIDIA GeForce GTX 980', 'medium'], ['Intel HD Graphics 400, or similar', 'medium'],
+  ['Intel HD Graphics, or similar', 'low'], ['Radeon R9 200 Series, or similar', 'medium'], ['Apple M1, or similar', 'high'],
   ['Mali-G78', 'low'], ['unknown', 'high'], ['Microsoft Basic Render Driver', 'min'], ['Vulkan 1.3.0 (SwiftShader Device (Subzero))', 'min']]) {
   assert.equal(suggestQuality({ gpu: g }), q, g);
 }
