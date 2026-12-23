@@ -31,7 +31,7 @@
 //     mat.setSigns(tex), mat.setDetail(k = 1): k > 1 trades the window detail (frames, rooms, blinds) for the flat
 //     far average k times nearer – the lower graphics levels; 1 is the full picture
 import * as THREE from 'three';
-import { Grow, triangulateRings } from '../kit/mesh.js';
+import { Grow, markBuilt, triangulateRings } from '../kit/mesh.js';
 import { WALL_LAYERS } from '../kit/textures.js';
 import { GLSL_COMMON, bindCityUniforms, patchMaterial } from './materials.js';
 
@@ -48,9 +48,11 @@ const STREAMS = [['P', Float32Array, 3, false, 'position'], ['N', Int8Array, 3, 
   ['G', Uint8Array, 4, false, 'fgrid'], ['M', Uint8Array, 4, false, 'fmat'], ['T', Uint8Array, 4, true, 'ftint'], ['E', Uint8Array, 4, false, 'fext']];
 
 export class FacadeBuilder {
-  constructor() {
+  constructor() { this.clear(); }
+  clear() {
     for (const [f, Type] of STREAMS) this[f] = new Grow(Type, 1024);
     this.I = new Grow(Uint32Array, 1024); this.v = 0;
+    return this;
   }
   get n() { return this.v; }
 
@@ -155,6 +157,7 @@ export class FacadeBuilder {
     for (const [f, , size, norm, name] of STREAMS) geo.setAttribute(name, new THREE.BufferAttribute(this[f].take(), size, norm));
     geo.setIndex(new THREE.BufferAttribute(this.v > 65535 ? this.I.take() : Uint16Array.from(this.I.view()), 1));
     geo.computeBoundingBox(); geo.computeBoundingSphere();
+    markBuilt(this);
     return geo;
   }
 }

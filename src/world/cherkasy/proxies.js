@@ -11,6 +11,8 @@
 //       the moving ones, and those whose silhouette is the point at any distance – KEEP: the landmarks' towers and
 //       domes, the churches, the monuments, the drama theatre, the New Year tree, the park under Zamkova hora); places: world.places (rings + ringIds); skip: the OSM ids the sites replace (an OSM
 //       ring a site only decorates keeps its city building, so it gets no box)
+//     Made at the end of the load, on every level: it reads the models' walls and textures there and then (~60 ms, the
+//     heights and colours are kept), because the page lets go of both once the card has them (world/release.js).
 //     proxies.set(near)     metres; Infinity (the default, 'high') = every site draws itself. The first finite call
 //                           starts the boxes, built ~4 ms a frame by update(); the sites draw themselves meanwhile.
 //     proxies.update(camPos)   builds on, then re-checks after the camera moved 4 m
@@ -19,7 +21,7 @@
 import * as THREE from 'three';
 import { isBlank } from '../../render/warmup.js';
 import { buildBuildings, inRing } from '../buildings.js';
-import { mergeGeometries } from '../../kit/batch.js';
+import { mergeGeometries, releaseArrays } from '../../kit/batch.js';
 
 const WIDE = 400, CELL = 512, HYST = 1.15, KEEP = /^(landmark-|balloon|plane|yacht|yalynka$|zamkovapark$|andriy$|lotus$|kobzar$|drama$)/, STUCCO = 0.55;
 
@@ -27,10 +29,11 @@ export function createSiteProxies({ parent, roots, places, map, skip, heightAt, 
   let near = Infinity, built = null, lx = Infinity, ly = 0, lz = 0;
   const box = new THREE.Box3(), tmp = new THREE.Box3(), sph = new THREE.Sphere();
 
-  let ms = 0, job = null, worst = [0, ''];
-  // built in slices of a few ms a frame (update), so the first lower-level frame or the load does not wait for it
-  function* build() {
-    const osm = new Map((map.buildings || []).map((b) => [b.id, b]));
+  let ms = 0, job = null, worst = [0, ''], sites = [];
+  const v = new THREE.Vector3(), w = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+
+  // what the models say about their buildings: a height and a wall colour per footprint
+  function read() {
     // each place's boxable rings go to the smallest root that contains them
     const cand = [];
     for (const o of roots) {
@@ -50,7 +53,6 @@ export function createSiteProxies({ parent, roots, places, map, skip, heightAt, 
       const w = box.max.x - box.min.x, d = box.max.z - box.min.z;
       if (w > WIDE || d > WIDE) continue;
       cand.push({ o, b: box.clone(), area: w * d, rings: [], kind: 'apt' });
-      yield 'bounds ' + o.name;
     }
     for (const q of places) {
       q.rings?.forEach((p, i) => {
@@ -70,45 +72,56 @@ export function createSiteProxies({ parent, roots, places, map, skip, heightAt, 
         if (q.kind === 'sight') best.kind = 'public';
       });
     }
-    const sites = cand.filter((c) => c.rings.length);
-    const v = new THREE.Vector3(), w = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+    const found = cand.filter((c) => c.rings.length);
     // a wall's triangles lie on the footprint's edge: inside, or within 1.5 m of it
     const ringAt = (s, x, z) => s.rings.find((R) => x >= R.x0 - 1.5 && x <= R.x1 + 1.5 && z >= R.z0 - 1.5 && z <= R.z1 + 1.5 && (inRing(R.pts, x, z) || nearEdge(R.pts, x, z, 1.5)));
-    for (const s of sites) {
-      const list = [];
-      s.o.traverse((m) => { if (m.isMesh && !m.isInstancedMesh && m.visible) list.push(m); });
-      for (const m of list) {
-        const G = m.geometry, pos = G?.attributes?.position;
-        if (!pos?.array?.length) continue;
-        // walls only (upright triangles over a footprint), area-weighted: their tops give the height (where 97 % of the
-        // wall area ends, so a crane or a spire does not count) and – glass, glow and see-through surfaces aside – the
-        // colour: material colour x vertex colour x the texel under the triangle's centre
-        const mat = Array.isArray(m.material) ? m.material[0] : m.material;
-        const paint = mat?.color && !mat.transparent && isBlank(mat.emissiveMap) && (mat.metalness ?? 0) <= 0.5 && (mat.roughness ?? 1) >= 0.25;
-        const uv = G.attributes.uv, vc = paint && mat.vertexColors ? G.attributes.color : null, img = paint && !isBlank(mat.map) ? texels(mat.map) : null;
-        if (img) mat.map.updateMatrix();
-        const idx = G.index, n = (idx ? idx.count : pos.count) / 3, tstep = Math.max(1, Math.floor(n / 1500));
-        for (let t = 0; t < n; t += tstep) {
-          const I = [0, 1, 2].map((k) => (idx ? idx.getX(t * 3 + k) : t * 3 + k));
-          for (let k = 0; k < 3; k++) w[k].fromBufferAttribute(pos, I[k]).applyMatrix4(m.matrixWorld);
-          e1.subVectors(w[1], w[0]); e2.subVectors(w[2], w[0]); e1.cross(e2);
-          const area = e1.length();
-          if (!(area > 1e-4) || Math.abs(e1.y) > 0.4 * area) continue; // floors, roofs, the yard
-          const R = ringAt(s, (w[0].x + w[1].x + w[2].x) / 3, (w[0].z + w[1].z + w[2].z) / 3);
-          if (!R) continue;
-          R.ys.push([Math.max(w[0].y, w[1].y, w[2].y), area]);
-          if (!paint) continue;
-          let cr = mat.color.r, cg = mat.color.g, cb = mat.color.b;
-          if (vc) { cr *= vc.getX(I[0]); cg *= vc.getY(I[0]); cb *= vc.getZ(I[0]); }
-          if (img && uv) {
-            v.set((uv.getX(I[0]) + uv.getX(I[1]) + uv.getX(I[2])) / 3, (uv.getY(I[0]) + uv.getY(I[1]) + uv.getY(I[2])) / 3, 1).applyMatrix3(mat.map.matrix);
-            const T = img(v.x, v.y); cr *= T[0]; cg *= T[1]; cb *= T[2];
-          }
-          R.col[0] += cr * area; R.col[1] += cg * area; R.col[2] += cb * area; R.col[3] += area;
+    const walls = [];
+    for (const s of found) s.o.traverse((m) => {
+      if (!m.isMesh || m.isInstancedMesh || !m.visible || !m.geometry?.attributes?.position?.array?.length) return;
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+      walls.push({ s, m, mat, paint: mat?.color && !mat.transparent && isBlank(mat.emissiveMap) && (mat.metalness ?? 0) <= 0.5 && (mat.roughness ?? 1) >= 0.25 });
+    });
+    const texels = texelsOf(walls.filter((q) => q.paint && !isBlank(q.mat.map)).map((q) => q.mat.map));
+    for (const { s, m, mat, paint } of walls) {
+      const G = m.geometry, pos = G.attributes.position;
+      // walls only (upright triangles over a footprint), area-weighted: their tops give the height (where 97 % of the
+      // wall area ends, so a crane or a spire does not count) and – glass, glow and see-through surfaces aside – the
+      // colour: material colour x vertex colour x the texel under the triangle's centre
+      const uv = G.attributes.uv, vc = paint && mat.vertexColors ? G.attributes.color : null, img = paint ? texels.get(mat.map) : null;
+      if (img) mat.map.updateMatrix();
+      const idx = G.index, n = (idx ? idx.count : pos.count) / 3, tstep = Math.max(1, Math.floor(n / 600));
+      for (let t = 0; t < n; t += tstep) {
+        const I = [0, 1, 2].map((k) => (idx ? idx.getX(t * 3 + k) : t * 3 + k));
+        for (let k = 0; k < 3; k++) w[k].fromBufferAttribute(pos, I[k]).applyMatrix4(m.matrixWorld);
+        e1.subVectors(w[1], w[0]); e2.subVectors(w[2], w[0]); e1.cross(e2);
+        const area = e1.length();
+        if (!(area > 1e-4) || Math.abs(e1.y) > 0.4 * area) continue; // floors, roofs, the yard
+        const R = ringAt(s, (w[0].x + w[1].x + w[2].x) / 3, (w[0].z + w[1].z + w[2].z) / 3);
+        if (!R) continue;
+        R.ys.push([Math.max(w[0].y, w[1].y, w[2].y), area]);
+        if (!paint) continue;
+        let cr = mat.color.r, cg = mat.color.g, cb = mat.color.b;
+        if (vc) { cr *= vc.getX(I[0]); cg *= vc.getY(I[0]); cb *= vc.getZ(I[0]); }
+        if (img && uv) {
+          v.set((uv.getX(I[0]) + uv.getX(I[1]) + uv.getX(I[2])) / 3, (uv.getY(I[0]) + uv.getY(I[1]) + uv.getY(I[2])) / 3, 1).applyMatrix3(mat.map.matrix);
+          const T = img(v.x, v.y); cr *= T[0]; cg *= T[1]; cb *= T[2];
         }
-        yield 'walls ' + m.name;
+        R.col[0] += cr * area; R.col[1] += cg * area; R.col[2] += cb * area; R.col[3] += area;
       }
     }
+    for (const s of found) for (const R of s.rings) {
+      const ys = R.ys.sort((p, q) => p[0] - q[0]), all = ys.reduce((n, y) => n + y[1], 0);
+      R.top = s.b.max.y; R.ys = null;
+      for (let k = 0, acc = 0; k < ys.length; k++) if ((acc += ys[k][1]) >= 0.97 * all) { R.top = ys[k][0]; break; }
+      // the wall colour as the facade's stucco tint (the layer's albedo is ~STUCCO, tint 0..2)
+      const c = R.col; R.tint = c[3] > 1 ? [0, 1, 2].map((k) => Math.min(2, c[k] / c[3] / STUCCO)) : null;
+    }
+    return found;
+  }
+
+  // built in slices of a few ms a frame (update), so the first lower-level frame or the load does not wait for it
+  function* build() {
+    const osm = new Map((map.buildings || []).map((b) => [b.id, b]));
     // the city generator, one record per footprint, no facade kit, no collision
     const none = () => {};
     const meshes = [], cells = new Map();
@@ -118,22 +131,17 @@ export function createSiteProxies({ parent, roots, places, map, skip, heightAt, 
       for (const R of s.rings) {
         let base = Infinity;
         for (const [x, z] of R.pts) base = Math.min(base, heightAt(x, z));
-        const ys = R.ys.sort((p, q) => p[0] - q[0]), all = ys.reduce((n, y) => n + y[1], 0);
-        let top = box.copy(s.b).max.y;
-        for (let k = 0, acc = 0; k < ys.length; k++) if ((acc += ys[k][1]) >= 0.97 * all) { top = ys[k][0]; break; }
-        const h = top - base;
+        const h = R.top - base;
         if (!(h > 2.5)) continue;
         const ob = R.id != null ? osm.get(R.id) : null;
-        // the wall colour as the facade's stucco tint (the layer's albedo is ~STUCCO, tint 0..2)
-        const c = R.col, tint = c[3] > 1 ? [0, 1, 2].map((k) => Math.min(2, c[k] / c[3] / STUCCO)) : null;
-        s.box.union(tmp.set(v.set(R.x0, base, R.z0), w[0].set(R.x1, top, R.z1)));
-        list.push({ id: R.id ?? -1 - list.length, p: R.p, k: ob?.k ?? s.kind, lv: Math.max(1, Math.round((h - 1.5) / 3)), h, rs: ob?.rs, rc: ob?.rc, bc: ob?.bc, tint });
+        s.box.union(tmp.set(v.set(R.x0, base, R.z0), w[0].set(R.x1, R.top, R.z1)));
+        list.push({ id: R.id ?? -1 - list.length, p: R.p, k: ob?.k ?? s.kind, lv: Math.max(1, Math.round((h - 1.5) / 3)), h, rs: ob?.rs, rc: ob?.rc, bc: ob?.bc, tint: R.tint });
       }
       if (!list.length) continue;
       const res = buildBuildings({ map: { buildings: list }, solids: none, zips: none, heightAt });
       const t = [...res.tiles.values()];
       s.fac = mergeGeometries(t.map((x) => x.fac.build()).filter(Boolean));
-      const det = t.filter((x) => x.det.v).map((x) => x.det.build({ part: true }));
+      const det = t.filter((x) => x.det.v).map((x) => x.det.build({ part: true, uv: false }));
       s.det = det.length ? mergeGeometries(det) : null;
       s.own = mesh(s.fac, s.det, `proxy-${s.o.name || 'site'}`);
       meshes.push(...s.own);
@@ -147,7 +155,7 @@ export function createSiteProxies({ parent, roots, places, map, skip, heightAt, 
       c.meshes = mesh(mergeGeometries(c.sites.map((s) => s.fac.clone())), det.length ? mergeGeometries(det) : null, `proxy-cell-${key}`);
       meshes.push(...c.meshes);
     }
-    for (const m of meshes) { m.visible = false; parent.add(m); }
+    for (const m of meshes) { m.visible = false; parent.add(m); releaseArrays(m.geometry); }
     built = { sites: sites.filter((s) => s.own), cells: [...cells.values()], meshes };
   }
   function mesh(fac, det, name) {
@@ -187,6 +195,8 @@ export function createSiteProxies({ parent, roots, places, map, skip, heightAt, 
     ms += performance.now() - t0;
   }
 
+  { const t0 = performance.now(); sites = read(); ms = performance.now() - t0; worst = [ms, 'read']; }
+
   return {
     flush() { run(Infinity); },
     set(m = Infinity) {
@@ -212,27 +222,27 @@ const nearEdge = (P, x, z, d) => P.some((p, i) => {
   return Math.hypot(x - p[0] - t * ex, z - p[1] - t * ez) < d;
 });
 
-// a texture as a lookup (u, v) -> linear [r, g, b], from a 128 px copy read once; null when it cannot be read
-const TEXELS = new WeakMap();
-function texels(tex) {
-  const img = tex?.image;
-  if (!img || typeof document === 'undefined') return null;
-  if (TEXELS.has(img)) return TEXELS.get(img);
-  let f = null;
-  try {
-    const N = 128, c = document.createElement('canvas'); c.width = c.height = N;
-    const x = c.getContext('2d', { willReadFrequently: true });
-    x.drawImage(img, 0, 0, N, N);
-    const d = x.getImageData(0, 0, N, N).data, srgb = tex.colorSpace === THREE.SRGBColorSpace;
-    const lin = (u) => { u /= 255; return srgb ? (u <= 0.04045 ? u / 12.92 : ((u + 0.055) / 1.055) ** 2.4) : u; };
-    const L = new Float32Array(N * N * 3);
-    for (let i = 0; i < N * N; i++) for (let k = 0; k < 3; k++) L[i * 3 + k] = lin(d[i * 4 + k]);
-    const fr = (u) => u - Math.floor(u), out = [0, 0, 0];
-    f = (u, v) => {
-      const i = Math.min(N - 1, Math.floor(fr(u) * N)), j = Math.min(N - 1, Math.floor((tex.flipY ? 1 - fr(v) : fr(v)) * N)), o = (j * N + i) * 3;
-      out[0] = L[o]; out[1] = L[o + 1]; out[2] = L[o + 2]; return out;
-    };
-  } catch { /* not drawable (a data texture, tainted) */ }
-  TEXELS.set(img, f);
-  return f;
+// textures as lookups (u, v) -> linear [r, g, b]: a Map texture -> fn; not in it: a texture that cannot be read. Each is drawn
+// N px small into one sheet that is read once: a read per texture waited for the graphics card every time (300 ms)
+function texelsOf(list) {
+  const out = new Map(), N = 32, tex = [...new Set(list)];
+  if (typeof document === 'undefined' || !tex.length) return out;
+  const cols = Math.min(32, tex.length), c = document.createElement('canvas');
+  c.width = cols * N; c.height = Math.ceil(tex.length / cols) * N;
+  const x = c.getContext('2d'); if (!x) return out;
+  const lin = Float32Array.from({ length: 256 }, (_, i) => { const u = i / 255; return u <= 0.04045 ? u / 12.92 : ((u + 0.055) / 1.055) ** 2.4; });
+  x.imageSmoothingQuality = 'medium';
+  const ok = tex.map((t, i) => { try { x.drawImage(t.image, (i % cols) * N, Math.floor(i / cols) * N, N, N); return true; } catch { return false; } }); // (a data texture cannot be drawn)
+  let D; try { D = x.getImageData(0, 0, c.width, c.height).data; } catch { return out; } // (a tainted one spoils the sheet)
+  const fr = (u) => u - Math.floor(u), val = [0, 0, 0];
+  tex.forEach((t, i) => {
+    if (!ok[i]) return;
+    const srgb = t.colorSpace === THREE.SRGBColorSpace, ox = (i % cols) * N, oy = Math.floor(i / cols) * N;
+    out.set(t, (u, v) => {
+      const px = ox + Math.min(N - 1, Math.floor(fr(u) * N)), py = oy + Math.min(N - 1, Math.floor((t.flipY ? 1 - fr(v) : fr(v)) * N)), o = (py * c.width + px) * 4;
+      for (let k = 0; k < 3; k++) val[k] = srgb ? lin[D[o + k]] : D[o + k] / 255;
+      return val;
+    });
+  });
+  return out;
 }

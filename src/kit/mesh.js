@@ -28,6 +28,8 @@
 //                           unsigned shorts, normalised: the shader reads the same values out of 12 bytes, not 24
 //                           (four components, because D3D has no three-component byte or short format)
 //     .clear()
+//   dropBuilt()   empties every builder (and facade builder) that has built its geometry. The city calls it at the end
+//                 of its load: the sites' closures (clear, update) keep their builders alive, 110 MB of vertices twice
 //   M4(x,y,z, ry=0, s=1) -> Matrix4 = translate * rotateY(ry) * uniformScale (local +x -> world (cos ry, 0, -sin ry))
 //   rotX(a), rotY(a), rotZ(a) -> Matrix4
 //   srgbToLinear(v), hexLin(c) -> [r,g,b] linear (c: number | '#rrggbb' | [r,g,b] sRGB 0..1)
@@ -66,6 +68,10 @@ export class Grow {
   view() { return this.a.subarray(0, this.n); }
   take() { return this.a.slice(0, this.n); } // exact-size copy for the GPU buffer
 }
+
+const done = [];
+export const markBuilt = (b) => { done.push(new WeakRef(b)); };
+export function dropBuilt() { for (const r of done.splice(0)) r.deref()?.clear(); }
 
 // unit circle samples, closed (first == last) so revolved rows get a clean uv seam
 const circles = new Map();
@@ -270,6 +276,7 @@ export class MeshBuilder {
     for (const [name, arr, size, norm] of layout) geo.setAttribute(name, new THREE.BufferAttribute(arr, size, !!norm));
     geo.setIndex(new THREE.BufferAttribute(n > 65535 ? this.tris.take() : Uint16Array.from(this.tris.view()), 1));
     geo.computeBoundingBox(); geo.computeBoundingSphere();
+    markBuilt(this);
     return geo;
   }
 }

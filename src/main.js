@@ -219,6 +219,10 @@ function setOverlay(overlay, text) {
   if (el) el.textContent = text;
 }
 
+// the hand-built sites' painted textures at half their size, a quarter of their memory, on the lowest level and where the
+// browser reports little memory (navigator.deviceMemory: Chrome only); fixed for a load, a level changed later keeps them
+const textureScale = (ctx) => (ctx.quality === 'low' || (ctx.device.mem > 0 && ctx.device.mem <= 4) ? 0.5 : 1);
+
 // the Cherkasy city (src/world/cherkasy/city.js) when it is present in the build; else null -> the test world
 const CITY = import.meta.glob('./world/cherkasy/city.js');
 async function loadCity(opts) {
@@ -240,7 +244,7 @@ export async function startGame({ container = document.getElementById('app') || 
 
   // world: the city, or (?testworld, or no city in the build) the flat test world
   setOverlay(overlay, 'Будуємо Черкаси…');
-  let world = params.has('testworld') ? null : await loadCity({ scene, renderer, camera, ctx, onProgress: (t) => setOverlay(overlay, t) });
+  let world = params.has('testworld') ? null : await loadCity({ scene, renderer, camera, ctx, textureScale: textureScale(ctx), onProgress: (t) => setOverlay(overlay, t) });
   if (!world) world = createTestWorld({ scene });
   ctx.world = world;
   ctx.groundAt = (x, z) => world.groundHeight(x, z);

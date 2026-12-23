@@ -185,8 +185,23 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
   }
 
   // ------------------------------------------------------------------------------------------- grid
+  // the stores double as they grow, so up to half of them (40 MB in the city) is empty: cut back to what is there, with
+  // room for the solids that join later without a rebuild (EXTRA_MAX)
+  function trim() {
+    if (cap > n * 1.1 + 2048) {
+      const c = n + 2 * EXTRA_MAX, cut = (a, len) => a.slice(0, len);
+      type = cut(type, c); flag = cut(flag, c); kix = cut(kix, c); grp = cut(grp, c);
+      bb = cut(bb, c * 6); par = cut(par, c * 4); vref = cut(vref, c * 2);
+      stamp = cut(stamp, c); gmark = cut(gmark, c); cap = c;
+    }
+    if (vcap > nv * 1.1 + 8192) {
+      const c = nv + 8 * EXTRA_MAX;
+      vx = vx.slice(0, c * 2); ed = ed.slice(0, c * 4); inner = inner.slice(0, c); vcap = c;
+    }
+  }
   function finalize() {
     dirty = false; extra = null; nExtra = 0;
+    trim();
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let i = 0; i < n; i++) { const j = i * 6; x0 = Math.min(x0, bb[j]); z0 = Math.min(z0, bb[j + 2]); x1 = Math.max(x1, bb[j + 3]); z1 = Math.max(z1, bb[j + 5]); }
     if (!n) { gnx = gnz = 0; cstart = new Int32Array(1); items = new Int32Array(0); return; }

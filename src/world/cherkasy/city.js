@@ -2,7 +2,10 @@
 // tools/cherkasy/build_map.mjs; map data (c) OpenStreetMap contributors, ODbL). Frame: +x north-east (toward the
 // Dnipro), +z south-east (down bul. Shevchenka), origin at Soborna square, y up, the river plane at WATER_Y.
 //
-//   buildCherkasy({ scene, renderer, onProgress?(fraction 0..1, text), params? }) -> Promise<world>
+//   buildCherkasy({ scene, renderer, onProgress?(fraction 0..1, text), params?, textureScale = 1 }) -> Promise<world>
+//     textureScale: the hand-built sites' big painted textures at this share of their size (0.5 on the lower graphics
+//       levels and on machines with little memory, main.js), for this load; world/release.js has the rest of the page's
+//       copies gone once the card has them
 //     params: URLSearchParams (default location.search): notraffic, nopeds, blood (blood on pedestrian hits), coll (collision wireframe), cam=x,y,z,tx,ty,tz
 //       nostreet (no street furniture: the A/B switch for its cost)
 //       nodoorclear (street props, generated trees and shrubs stand in front of doors as they fall: the A/B switch
@@ -25,7 +28,7 @@
 //   life { traffic: sim, crowd: people }  (missions: sim.links / cars() / knock / makeMesh, people.spawnActor ...)
 //   traffic (buildCherkasyTraffic api), people (npc/people.js api), trees, water, debris (npc/gibs.js), treeBreak
 //   collision (the collision world: pushBox / pushCylinder / topAt / disable ...), geoDebug { enabled, update }
-//   buildings: [{ min, max, id }], footprints: [{ poly, h, kind, name }], getMapFeatures() (minimap)
+//   footprints: [{ poly, h, kind, name }], getMapFeatures() (minimap)
 //   places: [{ id, kind ('sight' | 'ad'), name, note, icon, url, pitch, x, z, rings, door?, glow?(k) }]  map icons, highlighted
 //     footprints (places.js); door / glow come from the hand-built partner site (restinn.js, tors.js, urban.js: a site's `partners`)
 //     and feed game/partners.js
@@ -52,6 +55,7 @@
 import * as THREE from 'three';
 import { nightFactor } from '../../render/daylight.js';
 import { loadCityTextures } from '../../kit/textures.js';
+import { dropBuilt } from '../../kit/mesh.js';
 import { createFacadeMaterial } from '../facade.js';
 import { createDetailMaterial } from '../materials.js';
 import { createCollisionWorld, createCollisionDebug } from '../collision.js';
@@ -71,6 +75,7 @@ import { loadTrafficVehicles } from '../../npc/vehicles.js';
 import { ringPts, bboxOf } from './geo.js';
 import { resolvePlaces } from './places.js';
 import { createFarCull } from '../farcull.js';
+import { createReleaser } from '../release.js';
 import { createSiteProxies } from './proxies.js';
 import { buildCarParks } from './carparks.js';
 import { buildStreet } from './street.js';
@@ -146,7 +151,7 @@ DETAIL.low.street = { near: 60, far: 240, wires: 100, pools: 0, glow: 1200 };
 // spawn: vul. Serzhanta Zhuzhomy, the far kerb across from tower No 4 (zhuzhoma.js), looking at it
 const SPAWN = [886, 506], SPAWN_LOOK = [831, 530], CAR_DIR = [-0.55, -0.83];
 
-export async function buildCherkasy({ scene, renderer, onProgress = null, params = new URLSearchParams(globalThis.location?.search ?? '') }) {
+export async function buildCherkasy({ scene, renderer, onProgress = null, params = new URLSearchParams(globalThis.location?.search ?? ''), textureScale = 1 }) {
   const t0 = performance.now(), stages = {};
   let tPrev = t0;
   const stage = (name, f, text) => {
@@ -238,9 +243,13 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   // replies get through; the rest (GROUND_SITES) follow once it is in. The list order stays the order of `sites`.
   const base = { root, T, map, solids: collision, zips, heightAt: hf.heightAt, ground: null, geo, facadeMat, detailMat, railLevel };
   const before = new Set(root.children); // what the sites add is theirs (farcull.js); the ground and buildings land meanwhile
+  // each site's painted canvases go, or shrink first, as soon as it is built: all of them at once are 600 MB
+  const release = createReleaser({ scale: textureScale }), taken = new Set(before);
+  const settle = () => { for (const o of root.children) if (!taken.has(o)) { taken.add(o); guard('release', () => release.take(o)); } };
   const landmarks = S.landmarks?.buildLandmarks ? guard('landmarks', () => S.landmarks.buildLandmarks(base), {}) : {};
   const yalynka = S.yalynka?.buildYalynka ? guard('yalynka', () => S.yalynka.buildYalynka(base), {}) : {};
   const hero = S.restinn?.buildRestInn ? guard('Rest Inn', () => S.restinn.buildRestInn(base), {}) : {};
+  settle();
   const list = [['Pagorb Slavy', 'pagorb', 'buildPagorb'], ['Rose Valley', 'rosevalley', 'buildRoseValley'], ['restaurants', 'restaurants', 'buildRestaurants'],
     ['beaches', 'beaches', 'buildBeaches'], ['yacht club', 'yachtclub', 'buildYachtClub'], ['embankment', 'embankment', 'buildEmbankment'],
     ['Stara Prystan', 'prystan', 'buildPrystan'], ['dam', 'dam', 'buildDam'], ['Zhuzhomy street', 'zhuzhoma', 'buildZhuzhoma'],
@@ -274,6 +283,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       const f = S[mod]?.[fn];
       if (!f || GROUND_SITES.has(mod) !== late) continue;
       built[i] = guard(label, () => f(base));
+      settle();
       await nextTask();
     }
   };
@@ -459,7 +469,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
     traffic, people, trees, water, debris, treeBreak, collision, geoDebug,
     bridgeLimit: null, bridgeDeckY: () => null,
     propAnchors: () => [], grabbables: () => [], grabProp: () => null, releaseProp: () => {},
-    buildings: B.boxes, footprints: B.footprints,
+    footprints: B.footprints,
     getMapFeatures: () => mapFeatures(map, B),
     places: guard('places', () => { // + the hand-built door / glow (Rest Inn, and any site that returns `partners`)
       const partners = Object.assign({}, ...sites.map((x) => x.partners), hero.partners);
@@ -521,6 +531,9 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       spots: spots.stats, shrubSpots: shrubStats, carParks: carParks?.stats() ?? null, farCull: farCull.stats(), proxies: proxies?.stats() ?? null, traffic: traffic?.stats() ?? null, people: people?.stats?.() ?? null, treeBreak: treeBreak.stats(), holidays: holidays?.stats() ?? null, sites: sites.length, modules: Object.keys(S) }),
   };
   world.cherkasy.proxies = proxies = guard('proxies', () => createSiteProxies({ parent: root, roots: siteRoots, places: world.places, map, skip, heightAt, facadeMat, detailMat }));
+  for (const o of siteRoots) guard('release', () => release.free(o)); // the stand-ins were the last to read the models' arrays
+  world.cherkasy.release = release;
+  dropBuilt();
   world.street = street; // street.js api (stats, setDetail), null with ?nostreet
   if (streetP && streetData === undefined) streetP.then((d) => { world.street = street = mkStreet(d); if (streetDetail) street?.setDetail(streetDetail); people?.rechart(); });
   { const stats = world.stats; world.stats = () => Object.assign(stats(), { street: street?.stats() ?? null }); }

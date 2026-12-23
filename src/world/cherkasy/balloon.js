@@ -98,6 +98,7 @@ export function buildBalloon({ root, heightAt }) {
     for (let i = 0; i < GORES; i++) g.fillRect(i * gw - 1, 0, 3, Hh);
   }, { repeat: false });
   if (typeof Image !== 'undefined') {
+    skin.userData.live = true; // painted once more: world/release.js leaves its canvas alone
     const img = new Image();
     img.onload = () => { logoAt(img); skin.needsUpdate = true; };
     img.src = `${import.meta.env?.BASE_URL ?? '/'}assets/brand/${AD.logo}.svg`;

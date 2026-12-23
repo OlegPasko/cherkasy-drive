@@ -6,7 +6,7 @@
 //   buildBuildings({ map, solids, zips, heightAt, skip, dress? }) -> { tiles, footprints, boxes: [{ min: [x,y,z], max, id }], landmarks, stats }
 //     the legacy call shape (sync); solids: collision world (box / prism / cyl), zips: anchor store (edge / add)
 //   buildCityBuildings({ root, map, hf, solids, skip, facadeMat, detailMat, useWorkers?, workers?, onProgress?(f), plus? })
-//     -> Promise<{ B: { footprints, boxes, landmarks, doors, stats }, facade, detail (kit/batch.js batches), meshes, update(camPos),
+//     -> Promise<{ B: { footprints, landmarks, doors, stats }, facade, detail (kit/batch.js batches), meshes, update(camPos),
 //        setDetail({ detailFar?, detailShadow?, facadeShadow? }) (the graphics quality's distances below), stats() }>
 //     plus (default: on unless the page has ?nofacadeplus, the A/B flag): the generator's type detail and entrances
 //     (src/world/buildings.js `plus`, docs/cherkasy-facades.md).
@@ -110,9 +110,9 @@ if (inWorker()) {
       const rec = R.take();
       res.stats.fetchMs = Math.round(tb - tf); res.stats.buildMs = Math.round(performance.now() - tb); res.stats.startMs = Math.round(tf);
       transfer.push(rec.num.buffer);
-      const boxes = plainBoxes(res.boxes), doors = Float32Array.from(res.doors);
+      const doors = Float32Array.from(res.doors);
       transfer.push(doors.buffer);
-      self.postMessage({ tiles, rec, footprints: res.footprints, boxes, landmarks: res.landmarks, doors, stats: res.stats }, [...new Set(transfer)]);
+      self.postMessage({ tiles, rec, footprints: res.footprints, landmarks: res.landmarks, doors, stats: res.stats }, [...new Set(transfer)]);
     } catch (err) { self.postMessage({ error: String(err?.stack || err) }); }
   };
 }
@@ -152,13 +152,12 @@ export async function buildCityBuildings({ root, map, hf, solids, skip = null, f
     const stats = { buildings: 0, skipped: 0, invalid: 0, solids: 0, kinds: {}, workers, perWorker: [] };
     const ready = [];
     let next = 0, done = 0;
-    B = { footprints: [], boxes: [], landmarks: [], doors: [], stats };
+    B = { footprints: [], landmarks: [], doors: [], stats };
     const absorb = (o) => {
       if (o.rec) replay(o.rec, solids);
       if (o.doors?.length) B.doors.push(o.doors);
       for (const t of o.tiles) addTile(t.key, t.cx, t.cz, t.fac, t.det, t.near);
       for (const f of o.footprints) B.footprints.push(f);
-      for (const b of o.boxes) B.boxes.push(b);
       for (const l of o.landmarks) B.landmarks.push(l);
       o.tiles = o.rec = null;
       for (const key of ['buildings', 'skipped', 'invalid', 'solids']) stats[key] += o.stats[key] || 0;
@@ -175,7 +174,7 @@ export async function buildCityBuildings({ root, map, hf, solids, skip = null, f
     else if (failed.length) { // the lost shares, here, then the shares after them (same generator, same numbers)
       const res = generate({ map: { buildings: map.buildings.filter((b) => failed.some((p) => inShare(b, p, workers))) }, solids, heightAt: hf.heightAt, skip, dress: await loadDress(), plus, roadAt: roadIndex(roads) });
       absorb({ tiles: [...res.tiles.values()].map((t) => ({ ...t, fac: t.fac.build(), ...detOf(t) })),
-        footprints: res.footprints, boxes: plainBoxes(res.boxes), landmarks: res.landmarks, doors: res.doors, stats: res.stats });
+        footprints: res.footprints, landmarks: res.landmarks, doors: res.doors, stats: res.stats });
       for (; next < workers; next++) if (ready[next]) absorb(ready[next]);
       stats.failed = failed;
     }
@@ -192,7 +191,7 @@ export async function buildCityBuildings({ root, map, hf, solids, skip = null, f
   else {
     const res = await buildBuildingsAsync({ map, solids, heightAt: hf.heightAt, skip, dress: await loadDress(), sliceMs: 30, onProgress, plus, roadAt: roadIndex(roads) });
     parts = [...res.tiles.values()].map((t) => ({ cx: t.cx, cz: t.cz, fac: t.fac.build(), ...detOf(t) }));
-    B = { footprints: res.footprints, boxes: plainBoxes(res.boxes), landmarks: res.landmarks, doors: Float32Array.from(res.doors), stats: res.stats };
+    B = { footprints: res.footprints, landmarks: res.landmarks, doors: Float32Array.from(res.doors), stats: res.stats };
   }
   const t1 = performance.now();
   const centres = parts.map((t) => [t.cx, t.cz]);

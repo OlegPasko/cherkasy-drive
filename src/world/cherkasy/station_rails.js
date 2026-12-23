@@ -384,6 +384,7 @@ export function buildRails({ root, map, heightAt, ground, solids, geo, railLevel
     mesh.updateMatrix(); group.add(mesh);
     if (k[0] === 'r') ground?.drawDist?.add(mesh, 'rails');
   }
+  strips.clear(); // plain arrays, 29 MB, that the returned clear() would keep
   for (const [B, mat, name, shadow] of [[panels, mats.det, 'crossings', false], [signs, mats.det, 'crossing-signs', true],
     [decks, mats.det, 'rail-bridges', true], [cat, mats.det, 'catenary', true]]) {
     if (!B.v) continue;

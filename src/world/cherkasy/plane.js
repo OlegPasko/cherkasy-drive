@@ -351,7 +351,7 @@ export function buildPlane({ root, heightAt }) {
   const LC = new Float32Array(15), BASE = [[3, 0.15, 0.1], [0.15, 3, 0.4], [2.2, 2.2, 2.2]];
   const lightGeo = new THREE.BufferGeometry();
   lightGeo.setAttribute('position', new THREE.BufferAttribute(LP, 3));
-  lightGeo.setAttribute('color', new THREE.BufferAttribute(LC, 3));
+  lightGeo.setAttribute('color', new THREE.BufferAttribute(LC, 3).setUsage(THREE.DynamicDrawUsage)); // the strobes: written every frame
   const lightMat = new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, map: glowTex, vertexColors: true, transparent: true,
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   const lights = new THREE.Points(lightGeo, lightMat);
