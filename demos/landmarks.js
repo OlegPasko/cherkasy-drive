@@ -61,7 +61,7 @@ const ground = await buildGroundAsync({ scene: root, T, map, hf, strip: { A: st.
 const heightAt = ground.heightAt;
 ctx.groundAt = heightAt;
 const water = buildWater({ scene: root, T, renderer, shoreDist: ground.shoreDist, skirtWater: (dx) => dx > 0.15, fine: ctx.graphics.look.photo > 0 });
-const wetBands = buildWetBands({ scene: root, T, segs: ground.wetSegs, isWater: ground.isWater });
+const wetBands = buildWetBands({ scene: root, T, segs: ground.wetSegs, isWater: ground.isWater, fine: ctx.graphics.look.photo > 0 });
 ctx.addSystem((dt) => { water.update(dt, camera); wetBands.update?.(dt); ground.update?.(dt, camera); }, 'water');
 
 // ------------------------------------------------------------------------------------------------ world sinks

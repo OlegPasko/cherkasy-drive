@@ -29,6 +29,8 @@ assert.ok(gpuName('x'.repeat(300)).length <= 100, 'GA4 cuts a value at 100 chara
 for (const [g, q] of [['Intel UHD Graphics 620', 'low'], ['Intel HD Graphics 4000', 'low'], ['Intel HD Graphics', 'low'], ['Intel Iris Xe Graphics', 'medium'],
   ['Mesa Intel Xe Graphics (TGL GT2)', 'medium'], ['Intel Graphics', 'medium'], ['Intel Arc A750 Graphics', 'high'], ['AMD Radeon Graphics', 'medium'],
   ['AMD Radeon Vega 8 Graphics', 'medium'], ['AMD Radeon R5 Graphics', 'low'], ['AMD Radeon HD 8570M', 'low'], ['Radeon RX 580 Series', 'medium'],
+  ['AMD Radeon RX Vega 10 Graphics', 'medium'], ['AMD Radeon RX Vega 11 Graphics', 'medium'], ['Radeon RX Vega', 'high'], ['AMD Radeon RX Vega 56', 'high'], ['Radeon RX 560X', 'medium'],
+  ['Intel Arc Graphics', 'medium'], ['Intel Arc 140V GPU (16GB)', 'medium'], ['Intel Arc B580 Graphics', 'high'], ['Mesa Intel Arc A770 Graphics (DG2)', 'high'], ['Intel Arc Pro A40', 'high'],
   ['AMD Radeon RX 6600 XT', 'high'], ['AMD Radeon Pro 5500M', 'high'],
   ['NVIDIA GeForce RTX 3060', 'high'], ['NVIDIA GeForce GTX 1050 Ti', 'medium'], ['NVIDIA GeForce GTX 1650', 'medium'], ['NVIDIA GeForce GTX 1080', 'high'],
   ['NVIDIA GeForce MX150', 'medium'], ['NVIDIA GeForce GT 730', 'low'], ['NVIDIA GeForce 940MX', 'medium'], ['Apple M5 Pro', 'high'], ['Apple GPU', 'high'],

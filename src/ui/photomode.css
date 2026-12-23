@@ -1,7 +1,7 @@
 /* The photo mode (photomode.js): body.photo-mode hides every other layer the game put on the page (HUD, chips, cards,
-   pills); the canvas lives in #app and stays. visibility + an id in the selector beat the HUD's own !important rules. */
-body.photo-mode > :not(#app):not(.photo-ui),
-body.photo-mode > :not(#app):not(.photo-ui) * { visibility: hidden !important; pointer-events: none !important; }
+   pills); the canvas lives in #app and stays, and so does the lost-card message (contextlost.js). visibility + an id in the selector beat the HUD's own !important rules. */
+body.photo-mode > :not(#app):not(.photo-ui):not(.sw-lost),
+body.photo-mode > :not(#app):not(.photo-ui):not(.sw-lost) * { visibility: hidden !important; pointer-events: none !important; }
 body.photo-mode #app canvas { cursor: grab; }
 body.photo-mode #app canvas:active { cursor: grabbing; }
 

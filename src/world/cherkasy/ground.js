@@ -790,11 +790,11 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
   function pick(p) {
     const R = detail.near; let changed = false, t0 = performance.now(), made = 0;
     const late = () => made++ > 0 && performance.now() - t0 > PICK_MS && (pending = true);
+    if (R === Infinity) { for (const q of [...pieces]) { changed ||= q.on; dropPiece(q); } return changed; }
     for (const q of [...pieces]) {
-      const d = R < Infinity ? boxDist(q.box, p) : Infinity, on = q.unit.isFar && d <= R * 1.08 + 8;
+      const d = boxDist(q.box, p), on = q.unit.isFar && d <= R * 1.08 + 8;
       if (d > R * 1.3 + 60 || !q.unit.isFar) { changed ||= q.on; dropPiece(q); } else if (q.on !== on) { q.on = on; changed = true; }
     }
-    if (R === Infinity) return changed;
     for (const u of units.values()) {
       if (!u.isFar || Math.hypot(Math.max(u.x0 - p.x, 0, p.x - u.x0 - UNIT), Math.max(u.y0 - p.y, 0, p.y - u.y1), Math.max(u.z0 - p.z, 0, p.z - u.z0 - UNIT)) > R) continue;
       for (const m of u.near) {

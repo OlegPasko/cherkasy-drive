@@ -252,6 +252,10 @@ const ms = performance.now() - t0, L = g.lod(), G = unitGrid(map, hf);
   ok(parts.length === 2 && parts.every((m) => m.geometry.index.count === 3) && west.near.includes(parts.find((m) => m.geometry.boundingBox.max.x < west.x0 + UNIT)) && east(west).near.includes(parts.find((m) => m.geometry.boundingBox.min.x > west.x0 + UNIT)), 'adopt: a site mesh over two units becomes two, each with its unit');
   cam.position.set(0, 5000, 0); settle();
   ok(parts.every((m) => !m.visible && !g.root.children.includes(m)), 'adopt: the parts go when their units turn far');
+  { // the lower levels lay pieces of the full ground over the sheets; a level up takes every one of them away, also far from the camera
+    cam.position.set(-150, 20, 700); g.setDetail({ near: 300 }); settle(); const held = g.lod().pieces;
+    const was = cam.position.clone(); g.setDetail({ far: 500 }); cam.position.x += 4000; settle(); const left = g.lod().pieces;
+    ok(held.drawn > 0 && left.held === 0 && !g.root.children.some((m) => / piece$/.test(m.name)), `pieces: ${held.drawn} round the camera, none left a level up`); cam.position.copy(was); settle(); }
   g.setDetail({}); settle();
   ok(g.lod().far === 0 && [...g.units.values()].every((q) => q.near.every((m) => m.visible) && !q.far?.mesh?.visible) && g.lod().chunks.hidden === 0
     && parts.every((m) => g.root.children.includes(m)) && g.root.children.find((m) => m.name === 'ground far').children.length === 0, 'pick: setDetail({}) draws everything in full again');

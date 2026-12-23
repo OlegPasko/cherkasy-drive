@@ -47,6 +47,7 @@ const array = (depth) => new THREE.DataArrayTexture(new Uint8Array(4 * depth), 1
   ok(foliage(mound, null) === mound && mound.onBeforeCompile === was && foliage(mound, photo.photo.leaves).onBeforeCompile !== was, 'a shrub mound stays a plain material without leaves');
   const plain = buildWater({}), fine = buildWater({ fine: true });
   ok(!('WATER_FINE' in plain.material.defines) && 'WATER_FINE' in fine.material.defines && plain.material.customProgramCacheKey() !== fine.material.customProgramCacheKey(), 'the water: fine only when asked');
+  ok(plain.material.userData.u.tRipple.value !== fine.material.userData.u.tRipple.value, 'each water with its own waves');
 }
 {
   const P = buildTreeGeometries({ leafy: false }), L = buildTreeGeometries({ leafy: true }), all = (G) => [...Object.values(G.variants).flatMap((V) => [V.near, V.mid]), G.far.round, G.far.cone];
@@ -79,6 +80,25 @@ const at = (F, s) => { F.camera.position.set(0, 3.2, -7); F.camera.lookAt(0, 1.2
   const free = flight({ inside: () => false, terrainHeight: () => 0 }); free.fly.plan(); const p = at(free, 0.6), box = (x, y, z) => Math.abs(x - p.x) < 14 && Math.abs(z - p.z) < 14 && y < p.y + 12;
   const F = flight({ inside: box, terrainHeight: () => 0 }), way = F.fly.plan(); let hit = 0; for (let i = 4; i <= 88; i++) { const q = at(F, i / 100); if (box(q.x, q.y, q.z)) hit++; }
   ok(hit === 0 && way.join() !== free.fly.way.join(), `a tower on the usual way: it takes another one (${way.join(' / ')}) and touches nothing`);
+}
+for (const [name, eye] of [['Cybertruck', [0.42, 1.57, -0.18]], ['Roadster', [0.4, 0.97, -0.3]]]) { // the camera left in the driver's seat (car.js 'cockpit'), beside the car's middle
+  const F = flight({ inside: () => false, terrainHeight: () => 0 }), up = new THREE.Vector3(0, 0.6, 0), seat = new THREE.Vector3(...eye).add(up);
+  const sit = (s) => { F.camera.position.copy(seat); F.camera.lookAt(seat.x, seat.y, seat.z + 10); F.camera.fov = 66; F.fly.pose(s); return F.camera.position.clone(); };
+  const off = sit(0).distanceTo(at(flight({ inside: () => false, terrainHeight: () => 0 }), 0)), late = sit(0.8), look = F.camera.getWorldDirection(new THREE.Vector3());
+  ok(off < 30 && late.z < -6 && Math.abs(late.x) < 1 && look.z > 0.8 && sit(1).distanceTo(seat) < 1e-6, `from the ${name}'s seat: the same start (${off.toFixed(1)} m apart), down behind the car, into the seat`);
+}
+{ // a lost graphics card's card shows even in the middle of the flight, whose class hides the rest of the page
+  const rule = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/body\.flying >[^{]*/)[0];
+  const photoCss = readFileSync(new URL('../src/ui/photomode.css', import.meta.url), 'utf8').match(/body\.photo-mode >[^{]*/)[0].split(',\n');
+  ok(rule.includes(':not(.sw-lost)') && photoCss.length === 2 && photoCss.every((r) => r.includes(':not(.sw-lost)')), 'the flight and the photo mode hide the HUD, not the lost-card message');
+}
+{ // a map opened by a key during the load holds the clock: no flight then
+  const F = flight({ inside: () => false }); await F.fly.start({ skip: true }); ok(!F.fly.active, 'a flight that is skipped never holds the car');
+}
+{ // the headlights' quad keeps its front to the map's camera whichever way a car looks: turned over it is culled
+  const src = readFileSync(new URL('../src/render/worldlight.js', import.meta.url), 'utf8'), [, a, b] = /vOff = f \* vQ\.y \+ vec2\( (-? ?f\.[xy]), (-? ?f\.[xy]) \) \* vQ\.x/.exec(src);
+  const side = (t, fx, fz) => (t.includes('-') ? -1 : 1) * (t.includes('x') ? fx : fz);
+  ok([0, 1, 2, 3, 4, 5].every((k) => { const x = Math.cos(k), z = Math.sin(k); return side(a, x, z) * z - side(b, x, z) * x > 0.9; }), 'the headlights face the map');
 }
 { // 3 frames a second: a flight takes 0.05 s a frame at most, so by its own clock it would last 36 s
   const F = flight({ inside: () => false, terrainHeight: () => 0 }), real = performance.now.bind(performance), raf = globalThis.requestAnimationFrame; let clock = 0;

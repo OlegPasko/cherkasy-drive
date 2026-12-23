@@ -32,7 +32,7 @@
 //     the night uniforms; street.view(camera) is the same for the photo mode's free camera
 //   street.setDetail({ near, far, wires, pools, glow })   distances in m (DETAIL.street in city.js): within `near` the
 //     full models, all props, casting shadows; out to `far` plain stand-ins of the poles, shelters and container
-//     sites, no shadow; the wires fade out toward `wires`, the ground pools toward `pools` (0 = none; with a lampLight there are none at all), the glow
+//     sites, no shadow; the wires fade out toward `wires`, the ground pools toward `pools` (0 = none; none either while a lampLight is on: set that one first), the glow
 //     sprites toward `glow`
 //   street.checkAll()   checks every cell against the sites now (tests, exact counts)
 //   street.doorHits(index) -> how many live props stand in an approach of that index (tests, the A/B census)
@@ -706,7 +706,7 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
   }
 
   // ---- streaming
-  const DEF = { near: 120, far: 560, wires: 220, pools: lampLight ? 0 : 320, glow: 3500 }, detail = { ...DEF };
+  const DEF = { near: 120, far: 560, wires: 220, pools: 320, glow: 3500 }, detail = { ...DEF, pools: lampLight?.on ? 0 : 320 };
   let ci = NaN, cj = NaN, dirty = true, refreshes = 0;
   const standing = () => solids.count - (solids.cuts ?? 0), grown = () => !!solids && standing() !== solidCount; // (the ends of a broken fence are nothing new)
   function refresh() {
@@ -742,7 +742,7 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
   return {
     root, lampCount: nHeads, update, view: (camera) => update(0, camera),
     setDetail(d = {}) {
-      Object.assign(detail, DEF, d); if (lampLight) detail.pools = 0;
+      Object.assign(detail, DEF, d); if (lampLight?.on) detail.pools = 0;
       wireU.uReach.value = Math.max(1, detail.wires); poolU.uReach.value = Math.max(1, detail.pools); glowU.uReach.value = Math.max(1, detail.glow);
       dirty = true;
     },

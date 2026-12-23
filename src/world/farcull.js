@@ -117,7 +117,8 @@ export function createFarCull(roots, { parent = null } = {}) {
     // the camera standing still: only the timer fired, for the moving sites – a mesh whose world position has not
     // changed keeps its verdict, so the pass is three compares per static mesh instead of a bounds transform
     const still = !dirty && cam.distanceToSquared(last) < 64;
-    dirty = false; last.copy(cam); clock = 0;
+    dirty = false; clock = 0;
+    if (!still) last.copy(cam); // (not by the timer alone: a slow approach adds up to the 8 m of the next full check)
     split(cfg.ratio > 0 || cfg.detail > 0);
     if (!still) { hidden = 0; mute = 0; }
     for (const it of items) {

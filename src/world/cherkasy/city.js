@@ -312,7 +312,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
     }
   };
   await runSites(false);
-  waterNormalTexture(); // the shared ripple texture (cached) is pure arithmetic: made here, in the wait, not after it
+  waterNormalTexture(!!look.photo); // the shared ripple texture (cached) is pure arithmetic: made here, in the wait, not after it
   const ground = await groundP;
   const heightAt = ground.heightAt;
   collision.setTerrain({ height: ground.terrainHeight, surface: (x, z) => (ground.onAsphalt(x, z) ? 'asphalt' : ground.isWater(x, z) ? 'water' : 'ground'), minY: ground.band.minY, maxY: ground.band.maxY });
@@ -338,7 +338,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
 
   // water: the reservoir surface, wet bands along the embankments, ponds on the plateau
   const water = buildWater({ scene: root, T, renderer, shoreDist: ground.shoreDist, skirtWater: (dx) => dx > 0.15, fine: !!look.photo });
-  const wet = buildWetBands({ scene: root, T, segs: ground.wetSegs, isWater: ground.isWater, chunk: 1024 });
+  const wet = buildWetBands({ scene: root, T, segs: ground.wetSegs, isWater: ground.isWater, chunk: 1024, fine: !!look.photo });
   for (const m of wet.meshes) ground.drawDist.add(m, 'wet'); // the shore out of sight or far away is not drawn
   for (const m of wet.foams) ground.drawDist.add(m, 'foam');
   if (fences) water.reflectSkip(fences.root); // the fences stay out of the river mirror: nobody sees them there
@@ -568,7 +568,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       people?.setDrawDistance(...L.people); traffic?.setDrawDistance(...L.traffic);
       water.setReflection(W.on, W);
       ground.setDetail(D.ground);
-      streetDetail = D.street; street?.setDetail(streetDetail); lampLight?.setDetail(row('effects').lamps);
+      lampLight?.setDetail(row('effects').lamps); streetDetail = D.street; street?.setDetail(streetDetail); // (the light first: the lamps' pools stand in while it is off)
       fences?.setQuality(of('detail')); holidays?.setQuality(of('detail')); // their own tables (QUALITY in both)
     },
     stats: () => ({ loadMs: world.loadMs, stages, solids: collision.count, buildings: Bld.stats(), ground: ground.stats, trees: trees.stats(),

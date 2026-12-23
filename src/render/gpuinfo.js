@@ -8,7 +8,8 @@
 //   suggestQuality({ gpu, software, cores, mem }) -> 'min' | 'low' | 'medium' | 'high': the graphics level a first start gets
 //     before any frame is measured – 'min' in software; 'low' on the small chips (Intel HD / UHD / GMA, GeForce GT,
 //     Radeon HD / R2-R7, Mali, Adreno); 'medium' on the better integrated ones (Iris, Xe, a Radeon without RX / Pro),
-//     GeForce MX / ...M and the older gaming cards (GTX up to the 1060 and 1660, RX 4xx / 5xx); else 'high'. Two cores or
+//     Arc without an A / B number and RX Vega 3-11 (both built into processors), GeForce MX / ...M and the older gaming
+//     cards (GTX up to the 1060 and 1660, RX 4xx / 5xx); else 'high'. Two cores or
 //     4 GB of memory (Chrome says; 0 = unknown) take a step off. Only a head start: the game then steps the level down
 //     by itself while it stays slow (ui/perfhint.js)
 //   deviceInfo(gl, win = globalThis) -> { gpu, software, screen: '2560x1440' (device pixels), view: '1280x720' (the
@@ -36,7 +37,7 @@ export function gpuName(raw) {
 export const isSoftware = (raw) => SOFT.test(String(raw || ''));
 
 const SMALL = [/intel(?!.*\b(arc|iris|xe)\b).*\b(u?hd|gma)\b/i, /geforce.*\bgt ?\d+m?\b/i, /radeon.*\b(hd ?\d{4}\w*|r[2-7])\b/i, /\b(mali|adreno|powervr|videocore)\b/i];
-const MODEST = [/intel(?!.*\barc\b).*\b(iris|xe|graphics)\b/i, /radeon(?!.*\b(rx|pro)\b)/i, /radeon.*\brx ?[45]\d{2}\b/i,
+const MODEST = [/intel(?!.*\barc (pro )?[ab]\d).*\b(iris|xe|arc|graphics)\b/i, /radeon(?!.*\b(rx|pro)\b)/i, /radeon.*\brx ?([45]\d{2}[a-z]*|vega ?([3-9]|1[01]))\b/i,
   /geforce.*\b(mx ?\d+|[1-9]\d{2}mx?)\b/i, /geforce gtx ?([4-9]\d{2}|10[56]0|16[56]0)\b/i];
 // Firefox has three names a maker, the last one for everything newer: a GTX 980 "or similar" may be an RTX 4090, an HD
 // Graphics 400 an Iris Xe

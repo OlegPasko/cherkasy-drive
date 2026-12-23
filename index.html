@@ -45,7 +45,7 @@
     @keyframes drift { from { transform: translateX(-12%); } to { transform: translateX(12%); } }
     #loading.calm .still.in, #loading.calm .drift { animation-play-state: paused; }
     @media (prefers-reduced-motion: reduce) { #loading .still.in, #loading .drift { animation: none; } }
-    body.flying > :not(#app):not(#loading) { opacity: 0 !important; pointer-events: none !important; }
+    body.flying > :not(#app):not(#loading):not(.sw-lost) { opacity: 0 !important; pointer-events: none !important; }
     body.landed > :not(#app):not(#loading) { animation: arrive .7s ease-out; }
     @keyframes arrive { from { opacity: 0; } }
     #loading .title { font-size: 44px; font-weight: 750; letter-spacing: .03em; text-shadow: 0 2px 24px #0b1220b3; }

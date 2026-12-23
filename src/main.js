@@ -237,6 +237,7 @@ export function createCore({ container = document.body, quality = null, preset =
   input.bind('timeOfDay', ['KeyT']);
   input.bind('quality', ['F9']);
   ctx.addSystem(() => {
+    if (ctx.fly?.active) return; // (a key only hurries the opening flight)
     if (input.pressed('timeOfDay')) ctx.cycleTime(3);
     if (input.pressed('quality')) ctx.setQuality(graphics.next(+1));
   }, 'renderKeys');
@@ -449,7 +450,7 @@ export async function startGame({ container = document.getElementById('app') || 
   consent.ready();
   consent.accepted.then(async () => { // the loop starts only once the terms are accepted (at once for a returning player)
     if (!params.has('paused')) ctx.start();
-    await fly.start(); // (takes the overlay away)
+    await fly.start({ skip: ctx.paused }); // (takes the overlay away; the map or the quest book opened by a key during the load stops the clock a flight needs)
     sim()?.keepClear?.(null);
     // the Roadster's news, once (any key closes it; V or the button there switches at once)
     const showNews = () => { news = showRoadsterNews({ onSwitch: () => { if (garage.kind !== 'roadster') garage.toggle(); } }); };

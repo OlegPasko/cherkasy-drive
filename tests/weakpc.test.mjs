@@ -59,6 +59,12 @@ const row = (n, s, step) => {
   { const S = new THREE.Group(), g = row(4, 0.2, 0.5), wake = new THREE.Mesh(g, mat); g.attributes.position.setUsage(THREE.DynamicDrawUsage); S.userData.moves = true; S.add(wake); g.computeBoundingSphere(); g.boundingSphere.center.set(0, 2, 4000);
     const f2 = createFarCull([S]), c2 = new THREE.Vector3(0, 2, 0); f2.set({ ratio: 1 / 200, detail: 900 }); f2.update(c2); const away = !drawn(wake);
     g.boundingSphere.center.set(0, 2, 30); for (let i = 0; i < 31; i++) f2.update(c2); ok(away && drawn(wake), 'a wake that flows back to a standing camera is drawn again'); }
+  { // creeping up on it: the timer's own checks must not eat the distance (the railing stayed away till the car was past it)
+    const S = new THREE.Group(), r2 = new THREE.Mesh(rail.geometry, rail.material); S.add(r2); S.updateMatrixWorld(true);
+    const f2 = createFarCull([S]), s = r2.geometry.boundingSphere ?? (r2.geometry.computeBoundingSphere(), r2.geometry.boundingSphere), c2 = s.center.clone().add(new THREE.Vector3(0, 0, 400));
+    f2.set({ ratio: 1 / 200, detail: 900 }); f2.update(c2); const away = !drawn(r2);
+    while (c2.z > s.center.z + 6) { c2.z -= 0.16; f2.update(c2); }
+    ok(away && drawn(r2), 'a railing approached at a walk is drawn when the camera gets there'); }
   fc.set({}); frame(2);
   ok([rail, wall, far, dam].every(drawn) && dam.children.length === 0 && fc.stats().parked === 0, '"high" again: whole, all of it');
 }

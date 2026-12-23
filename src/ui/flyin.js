@@ -3,7 +3,7 @@
 // over at the same framing and dives down to the car.
 //
 //   createFlyIn({ camera, car, overlay, collision = null, cut = null, enabled = true, home = null, time = 5.4 }) -> fly
-//     fly.start() -> Promise   begins the flight (resolves when the camera is the car's again; at once when disabled,
+//     fly.start({ skip = false }?) -> Promise   begins the flight (resolves when the camera is the car's again; at once when disabled or skipped,
 //                              when the tab is hidden or when the system asks for reduced motion); the overlay fades
 //                              out over the first frames
 //     fly.active               true while flying: the car is held, body.flying hides the HUD
@@ -19,6 +19,8 @@
 // The path is told in the car's own frame, so it works anywhere in the city: the distance from START.far to the chase
 // camera's on a logarithmic scale (an even zoom, not a plunge that brakes), a bearing that turns in behind the car, an
 // elevation that first rises (over the roofs) and then settles, and a look that slides from the horizon to the car.
+// From the driver's seat (the other camera mode) the car's back is told by where the driver looks, and the way comes down
+// behind the car, as the chase camera's does, before it slips into the seat.
 import * as THREE from 'three';
 
 export const START = { far: 760, turn: 0.95, elev: 0.36, ahead: 900, fov: 46 }; // m, rad (bearing off the car's back), rad, m past the car, deg
@@ -26,6 +28,7 @@ export const START = { far: 760, turn: 0.95, elev: 0.36, ahead: 900, fov: 46 }; 
 const WAYS = [[1, 0.42], [1, 0.75], [-1, 0.42], [0.4, 0.75], [-0.4, 0.75], [-1, 0.75], [0, 1], [0, 1.25]];
 const STILL = 16 / 9; // the still's shape; it covers the window (object-fit)
 const CLEAR = 2.5; // m kept from walls and roofs
+const SEAT = 1, BEHIND = { d: 6.4, e: 0.3 }; // m from the car's middle: a camera nearer than that sits in it; where its way ends then (m, rad)
 const LATE = 1.5; // a flight not over by this many times its length is hurried
 const ease = (t) => t * t * t * (t * (t * 6 - 15) + 10), sat = (v) => Math.min(1, Math.max(0, v)), ramp = (v, a, b) => { const t = sat((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 
@@ -38,8 +41,8 @@ export function createFlyIn({ camera, car, overlay = null, collision = null, cut
   // the flight's own place and look at s, into p and look (the chase camera's frame is in pEnd / qEnd)
   function path(s) {
     const c = car.state.p;
-    f.set(c.x - pEnd.x, 0, c.z - pEnd.z); if (f.lengthSq() < 0.01) f.set(0, 0, -1).applyQuaternion(qEnd).setY(0); f.normalize();
-    const flat = Math.hypot(c.x - pEnd.x, c.z - pEnd.z), dEnd = Math.max(2, pEnd.distanceTo(c)), eEnd = Math.atan2(pEnd.y - c.y, flat);
+    f.set(c.x - pEnd.x, 0, c.z - pEnd.z); const flat = f.length(), seat = flat < SEAT; if (seat) f.set(0, 0, -1).applyQuaternion(qEnd).setY(0); f.normalize();
+    const dEnd = seat ? BEHIND.d : Math.max(2, pEnd.distanceTo(c)), eEnd = seat ? BEHIND.e : Math.atan2(pEnd.y - c.y, flat);
     const d = Math.exp(Math.log(START.far) * (1 - s) + Math.log(dEnd) * s), turn = START.turn * way[0] * (1 - ramp(s, 0, 0.8));
     const e = Math.min(1.45, START.elev * (1 - s) + eEnd * s + way[1] * Math.max(0, Math.sin(Math.PI * Math.min(1, s * 1.04))));
     const cs = Math.cos(turn), sn = Math.sin(turn), bx = -(f.x * cs - f.z * sn), bz = -(f.x * sn + f.z * cs), dh = Math.cos(e) * d;
@@ -93,9 +96,9 @@ export function createFlyIn({ camera, car, overlay = null, collision = null, cut
   return {
     get active() { return on; }, get way() { return way; },
     pose, plan, START,
-    async start() {
+    async start({ skip = false } = {}) {
       const fade = () => { overlay?.classList.add('done'); setTimeout(() => overlay?.remove(), 700); };
-      if (!enabled || calm || document.visibilityState === 'hidden') { fade(); return; }
+      if (!enabled || skip || calm || document.visibilityState === 'hidden') { fade(); return; }
       const still = overlay?.querySelector('.still'), landed = new Promise((ok) => { done = ok; });
       on = fresh = true; t = 0; rate = 0; document.body.classList.add('flying');
       await frames(8); // the first frames from up here upload their textures and settle the exposure behind the still

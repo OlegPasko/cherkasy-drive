@@ -17,7 +17,7 @@
 //     out of every capture (small far detail whose reflection nobody sees: the fences); water.setSkyAdd(rgb):
 //     extra sky radiance when the scene has no environment map; water.mesh; water.material; water.y; water.stats();
 //     water.dispose(). `shore` is accepted for the legacy call (shore treatment comes from buildWetBands).
-//   buildWetBands({ scene, T?, segs, y = WATER_Y, isWater?, foam = true, chunk = 0 }) -> { mesh, foam, meshes, foams, update(dt), dispose() }
+//   buildWetBands({ scene, T?, segs, y = WATER_Y, isWater?, foam = true, chunk = 0, fine = false }) -> { mesh, foam, meshes, foams, update(dt), dispose() }
 //     segs: [{ ax, az, bx, bz, nx, nz }] wall / pier / embankment edges, (nx, nz) the horizontal normal facing the
 //     water. Builds a stain strip (ragged dark silt / algae band just proud of the wall) and a foam strip on the
 //     water. Malformed or zero-length segments are skipped; if isWater(x, z) is given, a segment whose normal does not
@@ -28,7 +28,7 @@
 //     animated material (no planar reflection), at the lowest bank height + 5 cm.
 // Overlays (stains, foam, ponds) are lifted geometrically (2 / 1.2 / 5 cm) and use only a slope polygon offset: a
 // constant offset would push them the wrong way in the game's reversed float depth buffer.
-//   waterNormalTexture(): the shared tileable ripple texture (rg: slopes, b: foam noise, a: low-frequency wind mask).
+//   waterNormalTexture(fine = false): the shared tileable ripple texture (rg: slopes, b: foam noise, a: low-frequency wind mask).
 //   obliqueNear(projection, planeInCameraSpace: Vector4, reversedDepth): oblique near plane (exported for tests).
 import { Box3, Color, Frustum, HalfFloatType, MathUtils, Matrix4, Mesh, MeshLambertMaterial, MeshStandardMaterial, PerspectiveCamera, Plane, Quaternion, ShapeUtils, Sphere, Vector2, Vector3, Vector4, WebGLRenderTarget } from 'three';
 import { meshData, tileTexture, patchShader, rng32 } from './nature/util.js';
@@ -40,16 +40,20 @@ const CLOCK = { uTime: { value: 0 }, owner: null };
 const tick = (self, dt) => { CLOCK.owner ??= self; if (CLOCK.owner === self && Number.isFinite(dt)) CLOCK.uTime.value += dt; };
 
 // ------------------------------------------------------------------------------------------------ ripple texture
-let NORMALS = null;
-export function waterNormalTexture(size = 256) {
-  if (NORMALS) return NORMALS;
-  // sums of periodic waves with integer wave numbers tile seamlessly; the ripple slopes are analytic derivatives. Many
-  // waves of every length, most of them along the wind: seen from the air only the longest survive the mip levels, and a
-  // few pure sines there would draw a lattice over the whole river. sin / cos of k * u come from tables: ~25 ms
+const NORMALS = {};
+export function waterNormalTexture(fine = false, size = 256) {
+  const key = fine ? 'fine' : 'plain';
+  if (NORMALS[key]) return NORMALS[key];
+  // sums of periodic waves with integer wave numbers tile seamlessly; the ripple slopes are analytic derivatives;
+  // sin / cos of k * u come from tables: ~25 ms. fine: many waves of every length, most of them along the wind: seen from
+  // the air only the longest survive the mip levels, and a few pure sines there would draw a lattice over the whole river
   const rnd = rng32(9173), TAU = Math.PI * 2, N = size, S = new Float32Array(N), C = new Float32Array(N);
   for (let i = 0; i < N; i += 1) { S[i] = Math.sin(i / N * TAU); C[i] = Math.cos(i / N * TAU); }
   const ripples = [];
-  for (let kk = 3; kk < 25; kk += 1) for (let j = 0; j < 9; j += 1) {
+  if (!fine) for (let j = 0; j < 44; j += 1) {
+    const kk = 2 + Math.floor(rnd() * 22), dir = rnd() * TAU, kx = Math.round(Math.cos(dir) * kk), kz = Math.round(Math.sin(dir) * kk), amp = rnd(), ph = Math.floor(rnd() * N);
+    if (kx || kz) ripples.push([kx, kz, Math.pow(Math.hypot(kx, kz), -1.4) * (0.6 + amp * 0.8), ph]);
+  } else for (let kk = 3; kk < 25; kk += 1) for (let j = 0; j < 9; j += 1) {
     const dir = j < 6 ? 0.6 + (rnd() + rnd() + rnd() - 1.5) * 1.5 : rnd() * TAU, r = kk + rnd() - 0.5, kx = Math.round(Math.cos(dir) * r), kz = Math.round(Math.sin(dir) * r);
     if (kx || kz) ripples.push([kx, kz, Math.pow(Math.hypot(kx, kz), -1.4) * (0.3 + 1.1 * rnd()), Math.floor(rnd() * N)]);
   }
@@ -75,9 +79,9 @@ export function waterNormalTexture(size = 256) {
   const maps = [[-sMax, sMax], [-sMax, sMax], range(chan[2]), range(chan[3])];
   const bytes = new Uint8Array(count * 4);
   chan.forEach((arr, c) => { const [lo, hi] = maps[c]; for (let idx = 0; idx < count; idx += 1) bytes[idx * 4 + c] = Math.round(255 * (arr[idx] - lo) / (hi - lo)); });
-  NORMALS = tileTexture(bytes, size, size);
-  NORMALS.anisotropy = 8;
-  return NORMALS;
+  const tex = NORMALS[key] = tileTexture(bytes, size, size);
+  tex.anisotropy = 8;
+  return tex;
 }
 
 // ------------------------------------------------------------------------------------------------ material
@@ -92,11 +96,10 @@ vec2 ripFree(vec2 p, float s, float ang, vec2 flow, float k) {
   float l = k * 9.0, i = floor(l); q += flow * uTime;
   return mix(textureGrad(tRipple, q + sin(vec2(3.0, 7.0) * i), gx, gy).rg, textureGrad(tRipple, q + sin(vec2(3.0, 7.0) * (i + 1.0)), gx, gy).rg, smoothstep(0.2, 0.8, l - i)) * 2.0 - 1.0;
 }
-#else
-#define ripFree(p, s, ang, flow, k) rip(p, s, ang, flow)
 #endif
 // world-space slope field: micro ripples near the camera, mid chop, broad swell; a slow low-frequency mask makes calm
 // patches and wind bands. Returns (slope.x, slope.z, wind 0..1, roughness).
+#ifdef WATER_FINE
 vec4 waterField(vec2 p, float dist) {
   float w1 = texture2D(tRipple, p / 2300.0 + vec2(0.0004, 0.0003) * uTime).a; // (it bends the next one, so the wind's patches never line up into a grid)
   float w2 = texture2D(tRipple, p / 710.0 * mat2(0.8, -0.6, 0.6, 0.8) + 0.45 * w1 - vec2(0.0009, 0.0006) * uTime).a;
@@ -111,12 +114,26 @@ vec4 waterField(vec2 p, float dist) {
          + rip(p, 947.0, 0.77, vec2(0.0003, 0.0002)) * 0.05;
   float rough = mix(0.035, 0.1, wind) + smoothstep(200.0, 4000.0, dist) * 0.17;
   return vec4(s * 0.4, wind, rough);
-}`;
+}
+#else
+vec4 waterField(vec2 p, float dist) {
+  float w1 = texture2D(tRipple, p / 900.0 + vec2(0.0011, 0.0007) * uTime).a, w2 = texture2D(tRipple, p / 310.0 * mat2(0.8, -0.6, 0.6, 0.8) - vec2(0.002, 0.0013) * uTime).a;
+  float wind = smoothstep(0.3, 0.72, w1 * 0.65 + w2 * 0.35);
+  float fNear = 1.0 - smoothstep(40.0, 260.0, dist), fMid = 1.0 - smoothstep(250.0, 1400.0, dist);
+  // layers at irrational scales / odd angles so their tiles never line up into a grid
+  vec2 s = rip(p, 4.3, 0.41, vec2(0.021, 0.013)) * 0.28 * fNear * mix(0.35, 1.1, wind)
+         + rip(p, 13.7, 1.13, vec2(-0.012, 0.009)) * 0.3 * fMid * mix(0.45, 1.0, wind)
+         + rip(p, 41.0, 2.37, vec2(0.006, -0.004)) * 0.24 * mix(0.6, 1.0, wind)
+         + rip(p, 173.0, 3.9, vec2(0.0012, 0.0009)) * 0.18;
+  float rough = mix(0.035, 0.1, wind) + smoothstep(300.0, 5000.0, dist) * 0.1;
+  return vec4(s * 0.4, wind, rough);
+}
+#endif`;
 
 function waterMaterial({ planar, skirt, fine }) {
   const m = new MeshStandardMaterial({ color: fine ? new Color(0.02, 0.05, 0.054) : new Color(0.016, 0.03, 0.028), roughness: 0.06, metalness: 0, envMapIntensity: 1 });
   const u = {
-    tRipple: { value: waterNormalTexture() }, uTime: CLOCK.uTime,
+    tRipple: { value: waterNormalTexture(fine) }, uTime: CLOCK.uTime,
     tRefl: { value: null }, uReflMat: { value: new Matrix4() }, uReflW: { value: 0 },
     uSkyAdd: { value: new Color(0, 0, 0) },
     uSkirt: { value: new Vector4(0, 0, 1e9, 0) }, tSkirt: { value: null }, uLand: { value: new Color(0.035, 0.045, 0.03) },
@@ -319,7 +336,7 @@ const stainTop = (x, z) => 0.45 + 0.55 * noise1(x * 0.31 + z * 0.17) + 0.35 * no
 // stain rows bottom -> top: [height rule, rgba]; the third row sits 75 % of the way up to the ragged top
 const STAIN_ROWS = [['under', [0.022, 0.03, 0.016, 0.92]], ['line', [0.024, 0.032, 0.017, 0.9]], ['mid', [0.045, 0.043, 0.034, 0.78]], ['top', [0.06, 0.056, 0.047, 0]]];
 
-export function buildWetBands({ scene, segs, y = WATER_Y, isWater = null, foam = true, chunk = 0 } = {}) {
+export function buildWetBands({ scene, segs, y = WATER_Y, isWater = null, foam = true, chunk = 0, fine = false } = {}) {
   const chunks = new Map(); // chunk key -> the two strips' vertex streams
   let stain = null, lap = null;
   const rowY = (rule, top) => (rule === 'under' ? y - 0.5 : rule === 'line' ? y + 0.12 : rule === 'mid' ? y + 0.12 + (top - y - 0.12) * 0.75 : top);
@@ -363,7 +380,7 @@ export function buildWetBands({ scene, segs, y = WATER_Y, isWater = null, foam =
   out.mesh = out.meshes[0];
   if ([...chunks.values()].some((c) => c.lap.position.length)) {
     const foamMat = new MeshLambertMaterial({ color: new Color(0.62, 0.66, 0.62), depthWrite: false, transparent: true, polygonOffset: true, polygonOffsetFactor: -2 });
-    foamMat.onBeforeCompile = (shader) => patchShader(shader, { tRipple: { value: waterNormalTexture() }, uTime: CLOCK.uTime }, [
+    foamMat.onBeforeCompile = (shader) => patchShader(shader, { tRipple: { value: waterNormalTexture(fine) }, uTime: CLOCK.uTime }, [
       ['common', '#include <common>\nvarying vec3 vWPos; varying float vOut;'],
       ['worldpos_vertex', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vOut = uv.y;'],
     ], [

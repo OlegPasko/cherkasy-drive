@@ -18,7 +18,7 @@
 //                                   beams.count (up to BEAMS)
 //       lampLight.update(camera, k) k: how much the lamps shine (nightFactor()); redraws the near half of the map round the
 //                                   camera, and the far half when the camera has moved on or a lamp changed
-//       lampLight.setDetail({ on }) off: no lamp light (the lowest graphics level)
+//       lampLight.setDetail({ on }) off: no lamp light (the lower levels of the effects); lampLight.on tells
 //       lampLight.strength          the light's brightness, live
 //       lampLight.stats(), lampLight.dispose()
 //
@@ -119,7 +119,7 @@ attribute vec4 aLamp; attribute vec2 aShape; attribute float aPower;
 void main() {
 	vQ = vec2( position.x * ${BEAM_W.toFixed(1)}, ( position.y * 0.5 + 0.5 ) * ${BEAM_LEN.toFixed(1)} ); // m aside, m ahead of the lamps
 	vec2 f = aShape;
-	vOff = f * vQ.y + vec2( - f.y, f.x ) * vQ.x;
+	vOff = f * vQ.y + vec2( f.y, - f.x ) * vQ.x; // (this side: the other one turns the quad over, and it is culled)
 	vL = vec3( 0.0, aLamp.y + 2.6 - uTo.w, aPower );
 	gl_Position = vec4( ( aLamp.xz + vOff - uTo.xy ) * uTo.z * 2.0, 0.0, 1.0 );
 }`;
@@ -169,7 +169,7 @@ export function createLampLight({ renderer }) {
       lampGeo.setAttribute('aLamp', new THREE.InstancedBufferAttribute(a, 4)); lampGeo.setAttribute('aShape', shape); lampGeo.instanceCount = n; dirty = true;
     },
     setPower(i, k) { if (shape && shape.array[i * 4 + 3] !== k) { shape.array[i * 4 + 3] = k; shape.needsUpdate = true; dirty = true; } },
-    setDetail({ on: want = true } = {}) { on = !!want; },
+    setDetail({ on: want = true } = {}) { on = !!want; }, get on() { return on; },
     update(camera, k) {
       lampNear.w = on && k > 0.004 ? k * api.strength : 0;
       if (!lampNear.w || !renderer || !camera) { was.x = Infinity; return; }
