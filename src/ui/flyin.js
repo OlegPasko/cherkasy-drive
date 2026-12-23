@@ -13,7 +13,8 @@
 //     collision: world.collision (inside, terrainHeight): the way down that meets no building is taken
 //     cut(): called once the camera stands at the start of the flight (the post chain settles its exposure there)
 //     home: [x, z] the start spot the still was taken at: a car elsewhere gets a white veil over the change of picture
-// Any key, click or tap ends the flight early (no cut: the rest of the way runs in half a second).
+// Any key, click or tap ends the flight early (no cut: the rest of the way runs in half a second), and so does a machine
+// too slow for it: a frame takes it on by 0.05 s at most, so at a few frames a second it would last half a minute (LATE).
 //
 // The path is told in the car's own frame, so it works anywhere in the city: the distance from START.far to the chase
 // camera's on a logarithmic scale (an even zoom, not a plunge that brakes), a bearing that turns in behind the car, an
@@ -25,12 +26,14 @@ export const START = { far: 760, turn: 0.95, elev: 0.36, ahead: 900, fov: 46 }; 
 const WAYS = [[1, 0.42], [1, 0.75], [-1, 0.42], [0.4, 0.75], [-0.4, 0.75], [-1, 0.75], [0, 1], [0, 1.25]];
 const STILL = 16 / 9; // the still's shape; it covers the window (object-fit)
 const CLEAR = 2.5; // m kept from walls and roofs
+const LATE = 1.5; // a flight not over by this many times its length is hurried
 const ease = (t) => t * t * t * (t * (t * 6 - 15) + 10), sat = (v) => Math.min(1, Math.max(0, v)), ramp = (v, a, b) => { const t = sat((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 
 export function createFlyIn({ camera, car, overlay = null, collision = null, cut = null, enabled = true, home = null, time = 5.4 } = {}) {
   const calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   const p = new THREE.Vector3(), look = new THREE.Vector3(), q = new THREE.Quaternion(), qEnd = new THREE.Quaternion(), pEnd = new THREE.Vector3(), m = new THREE.Matrix4(), f = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
-  let on = false, t = 0, rate = 1, done = null, zoom = 1, way = WAYS[0], fresh = false;
+  let on = false, t = 0, rate = 1, done = null, zoom = 1, way = WAYS[0], fresh = false, began = 0;
+  const now = () => performance.now() / 1000;
 
   // the flight's own place and look at s, into p and look (the chase camera's frame is in pEnd / qEnd)
   function path(s) {
@@ -100,13 +103,14 @@ export function createFlyIn({ camera, car, overlay = null, collision = null, cut
       if (!home || Math.hypot(c.x - home[0], c.z - home[1]) > 25 || way !== WAYS[0] || !still?.classList.contains('in')) {
         overlay?.classList.add('veiled'); await new Promise((ok) => setTimeout(ok, 420));
       } else { const sc = /^matrix\(([\d.]+)/.exec(getComputedStyle(still).transform); zoom = sc ? Math.max(1, +sc[1]) : 1; await frames(2); }
-      fade(); rate = 1;
+      fade(); rate = 1; began = now();
       globalThis.addEventListener('keydown', hurry, true); globalThis.addEventListener('pointerdown', hurry, true);
       return landed;
     },
     update(dt) {
       if (!on) return;
       if (fresh) { fresh = false; plan(); cut?.(); }
+      if (rate === 1 && now() - began > LATE * time) hurry();
       t = Math.min(1, t + Math.min(dt, 0.05) * rate / time);
       pose(ease(Math.pow(t, 0.92)));
       if (t >= 1) end();

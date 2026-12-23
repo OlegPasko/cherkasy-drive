@@ -2,10 +2,12 @@
 //
 //   WATER_Y: the shared surface datum (m). Ground water classification, waterfront props and car water contact use it.
 //   buildWater({ scene, T?, renderer?, shore?, shoreDist?, skirtWater?, y = WATER_Y, reflect = true, reflectHz = 12,
-//                reflectScale = 0.4, skirtRadius = 24000, skirtCenter = [0, 0] }) -> water
+//                reflectScale = 0.4, skirtRadius = 24000, skirtCenter = [0, 0], fine = false }) -> water
 //     One camera-following disc at the datum under everything: land geometry sits above it, so the surface covers the
 //     reservoir to the horizon with no seams. skirtWater(dx, dz) -> bool classifies directions beyond skirtRadius
 //     (unit vector from skirtCenter): false -> a dull land-coloured band there, fogged into the horizon.
+//     fine: waves whose tile never shows, even from the air (three texture reads more a pixel), over a bluer deep: made for
+//     the film stage (render/post.js), which the plain tone curve would turn into ink
 //     renderer enables a planar reflection (reduced resolution, reflectHz, oblique near plane, faded out when
 //     shoreDist(camera) says the river is far away); without it the material falls back to the scene environment.
 //     water.update(dt, camera?) every frame (camera may be missing); water.setReflection(on, { hz, scale }?)
@@ -22,7 +24,7 @@
 //     point into water is skipped too. Empty input -> { mesh: null, foam: null } and nothing is added.
 //     chunk: 0 puts each strip in one mesh; a size in m cuts both into square chunks (meshes / foams: all of them,
 //     mesh / foam: the first), so the frustum and a draw distance (drawdist.js) cull the shore out of sight
-//   buildPonds({ scene, map, heightAt }) -> { mesh, update(dt), dispose() }: map.cover.pond polygons with the same
+//   buildPonds({ scene, map, heightAt, fine = false }) -> { mesh, update(dt), dispose() }: map.cover.pond polygons with the same
 //     animated material (no planar reflection), at the lowest bank height + 5 cm.
 // Overlays (stains, foam, ponds) are lifted geometrically (2 / 1.2 / 5 cm) and use only a slope polygon offset: a
 // constant offset would push them the wrong way in the game's reversed float depth buffer.
@@ -83,12 +85,16 @@ const RIPPLE_GLSL = `
 uniform sampler2D tRipple; uniform float uTime;
 varying vec3 vWPos;
 vec2 rip(vec2 p, float s, float ang, vec2 flow) { float c = cos(ang), d = sin(ang); vec2 q = mat2(c, -d, d, c) * p / s + flow * uTime; return texture2D(tRipple, q).rg * 2.0 - 1.0; }
+#ifdef WATER_FINE
 // the same without its tile showing: two shifted copies of it, which ones a slow noise (k, 0..1) decides from place to place
 vec2 ripFree(vec2 p, float s, float ang, vec2 flow, float k) {
   float c = cos(ang), d = sin(ang); vec2 q = mat2(c, -d, d, c) * p / s, gx = dFdx(q), gy = dFdy(q);
   float l = k * 9.0, i = floor(l); q += flow * uTime;
   return mix(textureGrad(tRipple, q + sin(vec2(3.0, 7.0) * i), gx, gy).rg, textureGrad(tRipple, q + sin(vec2(3.0, 7.0) * (i + 1.0)), gx, gy).rg, smoothstep(0.2, 0.8, l - i)) * 2.0 - 1.0;
 }
+#else
+#define ripFree(p, s, ang, flow, k) rip(p, s, ang, flow)
+#endif
 // world-space slope field: micro ripples near the camera, mid chop, broad swell; a slow low-frequency mask makes calm
 // patches and wind bands. Returns (slope.x, slope.z, wind 0..1, roughness).
 vec4 waterField(vec2 p, float dist) {
@@ -107,8 +113,8 @@ vec4 waterField(vec2 p, float dist) {
   return vec4(s * 0.4, wind, rough);
 }`;
 
-function waterMaterial({ planar, skirt }) {
-  const m = new MeshStandardMaterial({ color: new Color(0.02, 0.05, 0.054), roughness: 0.06, metalness: 0, envMapIntensity: 1 });
+function waterMaterial({ planar, skirt, fine }) {
+  const m = new MeshStandardMaterial({ color: fine ? new Color(0.02, 0.05, 0.054) : new Color(0.016, 0.03, 0.028), roughness: 0.06, metalness: 0, envMapIntensity: 1 });
   const u = {
     tRipple: { value: waterNormalTexture() }, uTime: CLOCK.uTime,
     tRefl: { value: null }, uReflMat: { value: new Matrix4() }, uReflW: { value: 0 },
@@ -116,7 +122,7 @@ function waterMaterial({ planar, skirt }) {
     uSkirt: { value: new Vector4(0, 0, 1e9, 0) }, tSkirt: { value: null }, uLand: { value: new Color(0.035, 0.045, 0.03) },
   };
   m.userData.u = u;
-  m.defines = { ...(planar ? { WATER_PLANAR: '' } : {}), ...(skirt ? { WATER_SKIRT: '' } : {}) };
+  m.defines = { ...(planar ? { WATER_PLANAR: '' } : {}), ...(skirt ? { WATER_SKIRT: '' } : {}), ...(fine ? { WATER_FINE: '' } : {}) };
   m.onBeforeCompile = (shader) => patchShader(shader, u, [
     ['common', '#include <common>\nvarying vec3 vWPos;'],
     ['worldpos_vertex', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;'],
@@ -153,7 +159,7 @@ radiance += uSkyAdd * (1.0 - wLand);
 #endif
 #include <lights_fragment_end>`],
   ]);
-  m.customProgramCacheKey = () => 'water' + (planar ? 'P' : '') + (skirt ? 'S' : '');
+  m.customProgramCacheKey = () => 'water' + (planar ? 'P' : '') + (skirt ? 'S' : '') + (fine ? 'F' : '');
   return m;
 }
 
@@ -188,10 +194,10 @@ export function obliqueNear(P, C, reversed) {
   else { const a = -2 * _q.z / cq; e[2] = a * C.x; e[6] = a * C.y; e[10] = a * C.z + 1; e[14] = a * C.w; }
 }
 
-export function buildWater({ scene, renderer = null, shoreDist = null, skirtWater = null, y = WATER_Y, reflect = true, reflectHz = 12, reflectScale = 0.4, skirtRadius = 24000, skirtCenter = [0, 0] } = {}) {
+export function buildWater({ scene, renderer = null, shoreDist = null, skirtWater = null, y = WATER_Y, reflect = true, reflectHz = 12, reflectScale = 0.4, skirtRadius = 24000, skirtCenter = [0, 0], fine = false } = {}) {
   const planar = !!(renderer && reflect);
   const skirt = typeof skirtWater === 'function';
-  const material = waterMaterial({ planar, skirt }), u = material.userData.u;
+  const material = waterMaterial({ planar, skirt, fine }), u = material.userData.u;
   const mesh = new Mesh(discGeometry(), material);
   mesh.name = 'water'; mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.renderOrder = 2; // after the ground: early-z
   mesh.position.y = y; mesh.scale.setScalar(40000);
@@ -383,7 +389,7 @@ export function buildWetBands({ scene, segs, y = WATER_Y, isWater = null, foam =
 }
 
 // ------------------------------------------------------------------------------------------------ ponds
-export function buildPonds({ scene, map, heightAt = null } = {}) {
+export function buildPonds({ scene, map, heightAt = null, fine = false } = {}) {
   const pos = [], tris = [];
   for (const rings of map?.cover?.pond ?? []) {
     if (!Array.isArray(rings) || !rings.length) continue;
@@ -400,7 +406,7 @@ export function buildPonds({ scene, map, heightAt = null } = {}) {
   }
   const out = { mesh: null, update: (dt) => tick(out, dt), dispose() {} };
   if (!pos.length) return out;
-  const mat = waterMaterial({ planar: false, skirt: false });
+  const mat = waterMaterial({ planar: false, skirt: false, fine });
   Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -2 });
   out.mesh = new Mesh(meshData({ position: [pos, 3], normal: [pos.map((_, i) => +(i % 3 === 1)), 3] }, tris), mat);
   out.mesh.name = 'ponds'; out.mesh.receiveShadow = true;

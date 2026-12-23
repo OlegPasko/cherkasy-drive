@@ -132,6 +132,7 @@ stall.
    - A hidden tab gets no frames, so use `tick`.
 4. **Screenshots.**
    - Look from the road, from the yard and from the air, by day and in the evening.
+   - The game has two looks (AGENTS.md, `src/render/`): take one of the views with `&nolook` too, as the two lower levels show it.
    - When a mockup or photo is given, also take one view that matches its camera.
    - Save them under the main checkout's `.playwright-mcp/<slug>/`; Playwright cannot write elsewhere.
    - Several agents run at once, and the shared Playwright MCP browser has one tab they steal from each other. Drive

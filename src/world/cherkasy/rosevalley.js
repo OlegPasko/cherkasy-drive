@@ -5,7 +5,8 @@
 // forged crane with twelve forged chairs round it, lamp posts along the paths. The heath strip between Fabrica and the
 // water becomes the beach: white parasols + loungers in rows facing the river, a lifeguard tower, a volleyball court.
 //   prepareRoseValley(map, geo): before the ground is built (beach sand into map.cover)
-//   buildRoseValley({ root, map, solids, zips, heightAt, ground, geo }) -> { update(dt, camera?), clear(x, z), spots }
+//   buildRoseValley({ root, map, solids, zips, heightAt, ground, geo, T? }) -> { update(dt, camera?), clear(x, z), spots }
+//     T.photo.leaves (kit/photo.js): the shrub mounds are clipped foliage, without it smooth lumps
 //     update with the camera switches the per-cell bush / rose LODs (without it the far levels stay on)
 import * as THREE from 'three';
 import { MB, M4 } from '../../kit/mesh.js';
@@ -25,7 +26,7 @@ export function prepareRoseValley(map, geo) {
   (map.cover.sand ??= []).push(...HEATH.map(r => [toRing(geo, r).flat()]));
 }
 
-export function buildRoseValley({ root, solids: S, zips: Z, heightAt, ground, geo }) {
+export function buildRoseValley({ root, solids: S, zips: Z, heightAt, ground, geo, T = null }) {
   const t0 = performance.now(), s0 = S.count;
   const gh = (x, z) => { const h = heightAt(x, z); return Number.isFinite(h) ? h : 0; };
   const y0 = (x, z) => gh(x, z) + 0.17;
@@ -132,10 +133,11 @@ export function buildRoseValley({ root, solids: S, zips: Z, heightAt, ground, ge
       cell.levels.forEach((L, l) => { L.m.visible = l === pick; });
     }
   };
+  const leaves = T?.photo?.leaves ?? null;
   const bushGeo = new THREE.IcosahedronGeometry(1, 2); // lumpy: radial wobble from a few sines
-  { const a = bushGeo.attributes.position.array; for (let o = 0; o < a.length; o += 3) { const k = 1 + 0.12 * Math.sin(9.1 * a[o] + 7.3 * a[o + 2]) * Math.cos(8.7 * a[o + 1]); a[o] *= k; a[o + 1] *= k; a[o + 2] *= k; } } // (it keeps the sphere's smooth normals)
+  { const a = bushGeo.attributes.position.array; for (let o = 0; o < a.length; o += 3) { const k = 1 + 0.12 * Math.sin(9.1 * a[o] + 7.3 * a[o + 2]) * Math.cos(8.7 * a[o + 1]); a[o] *= k; a[o + 1] *= k; a[o + 2] *= k; } if (!leaves) bushGeo.computeVertexNormals(); } // (under leaves it keeps the sphere's smooth ones)
   const bushFar = new THREE.IcosahedronGeometry(1, 0); // 20 faces for the mid distance
-  inst([[bushGeo, 140], [bushFar, 700]], foliage(new THREE.MeshStandardMaterial({ roughness: 0.92 })), bushes, 'bushes', true);
+  inst([[bushGeo, 140], [bushFar, 700]], foliage(new THREE.MeshStandardMaterial({ roughness: 0.92 }), leaves), bushes, 'bushes', true);
   inst([[new THREE.IcosahedronGeometry(1, 0), 160], [new THREE.OctahedronGeometry(1, 0), 320]], new THREE.MeshStandardMaterial({ roughness: 0.7 }), blooms, 'roses', false);
   const flatMat = (o) => decal(Object.assign(new THREE.MeshStandardMaterial({ polygonOffset: true }), o)); // ground-hugging layers
   add(new THREE.Mesh(mulch.build(), flatMat({ vertexColors: true, roughness: 1, polygonOffsetFactor: -2, polygonOffsetUnits: -4 })), 'mulch', false);

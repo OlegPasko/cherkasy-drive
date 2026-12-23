@@ -1,13 +1,15 @@
 // Procedural sky dome, clouds, sun / moon / stars, height haze and the PBR environment, all driven by daylight.js.
 //
-//   createSky({ scene, renderer, daylight, quality = 'high', cloudCover = 0.35 }) -> sky
+//   createSky({ scene, renderer, daylight, quality = 'high', cloudCover = 0.35, film = false }) -> sky
+//     film: the picture goes through the film stage (post.js): the haze thins with the camera's height, the grade does the rest
 //     sky.update(dt, camera, groundY = 0)   follow the camera, push daylight into the shader and fog, refresh the env map
 //                                 lazily (at once after a sun jump of 6+ deg, a weather change or refreshEnvironment(); the
 //                                 running clock's drift and the clouds' motion only every 2 min); sets camera.far to the
 //                                 view distance while there is one
 //     sky.refreshEnvironment()    force a new environment map on the next update
 //     sky.setQuality('min' | 'low' | 'medium' | 'high'), sky.setCloudCover(0..1), sky.setHaze({ start, density })
-//     sky.setCloudShade(0..0.9)   the clouds' drifting shadows on the ground (faint at street level, full from the air)
+//     sky.setCloudShade(0..0.9)   the clouds' drifting shadows on the ground (faint at street level, full from the air;
+//                                 render/worldlight.js draws them, where it is installed)
 //     sky.setClouds(texture | null)   photographic clouds from a panorama (kit/photo.js) instead of the noise ones
 //     sky.setReach(m)             the view distance at street level (REACH has one per level; 0 or Infinity: all the way).
 //                                 The haze closes before it, the dome takes the haze's colour below the horizon and just
@@ -25,7 +27,7 @@
 // pay for clouds. The environment map is a PMREM of this very dome, re-rendered only when the sun moved noticeably,
 // the weather changed or half a minute passed, never every frame.
 import * as THREE from 'three';
-import { cloudShade } from './worldlight.js'; // (its import also adds the clouds' shadows and the lamps' light to every lit material)
+import { cloudShade } from './worldlight.js';
 import { ATMO } from './daylight.js';
 
 // ---------------------------------------------------------------------------------------------- height haze
@@ -263,7 +265,7 @@ const Q = {
   high: { octaves: 5, selfShadow: true, envSize: 128 },
 };
 
-export function createSky({ scene, renderer, daylight, quality = 'high', cloudCover = 0.35 } = {}) {
+export function createSky({ scene, renderer, daylight, quality = 'high', cloudCover = 0.35, film = false } = {}) {
   const S = daylight.state;
   const u = {
     uSunDir: { value: new THREE.Vector3() }, uMoonDir: { value: new THREE.Vector3() },
@@ -327,7 +329,7 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
     u.uStarRot.value.copy(S.starRot);
     const oc = S.overcastColor; u.uOvercastCol.value.set(oc.r, oc.g, oc.b);
     // ground seen below the horizon: albedo x (direct + sky) irradiance, then mostly haze in the shader
-    const irr = S.lightIntensity * Math.max(S.lightDir.y, 0), a = ATMO.groundAlbedo, h = S.horizonColor;
+    const irr = S.lightIntensity * Math.max(S.lightDir.y, 0), a = S.groundAlbedo, h = S.horizonColor;
     u.uGround.value.set(a[0] * (irr * S.lightColor.r + h.r * 2), a[1] * (irr * S.lightColor.g + h.g * 2), a[2] * (irr * S.lightColor.b + h.b * 2));
     const k = 1.0 / ATMO.skyGain, moon = (1 - S.overcast) * S.night * 0.035;
     const m = moon * (material.defines.CLOUD_PHOTO ? 0.22 : 1); // the photographed clouds cover much more of the sky: by the moon they only just show
@@ -370,7 +372,7 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
     u.uHazeCol.value.set(S.fogColor.r, S.fogColor.g, S.fogColor.b); u.uLightDir.value.copy(S.lightDir);
     u.uHazeSun.value.set(S.lightColor.r, S.lightColor.g, S.lightColor.b).multiplyScalar(HAZE_SUN * S.lightIntensity);
     // from high up the haze would lie over the whole city like milk: it thins with the camera's height
-    const high = camera ? THREE.MathUtils.smoothstep(camera.position.y, 60, 420) : 0;
+    const high = film && camera ? THREE.MathUtils.smoothstep(camera.position.y, 60, 420) : 0;
     fog.far = baseDensity * (1 + 1.8 * S.overcast) * (1 - 0.45 * high);
     cloudShade.x = u.uTime.value * 0.00047; cloudShade.y = u.uTime.value * 0.00019; // (~4.6 m/s)
     cloudShade.w = shade * (0.25 + 0.75 * THREE.MathUtils.smoothstep(camera?.position.y ?? 0, 25, 160)) * (1 - S.overcast) * (1 - S.night);

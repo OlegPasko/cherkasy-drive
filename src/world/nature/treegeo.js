@@ -1,9 +1,9 @@
 // Procedural low-poly tree and shrub geometry for world/trees.js. Every species variant is generated once (seeded, so
 // the city looks the same on every load) at two detail levels that share one layout, plus two tiny far shapes shared
 // by all. (nature/treegeo_legacy.js is the generator before the greenery upgrade, kept for the ?notreeplus A/B.)
-//   buildTreeGeometries() -> { variants: { [name]: { near, mid, far: 'round' | 'cone', fit: { hx, hz, top, cb },
+//   buildTreeGeometries({ leafy = true }) -> { variants: { [name]: { near, mid, far: 'round' | 'cone', fit: { hx, hz, top, cb },
 //                              trunk: { r, h }, bark: [r, g, b] } }, far: { round, cone } }
-//   buildShrubGeometries() -> { near, far }   one bush in a unit box (x, z in [-0.5, 0.5], y from -0.1, a foot in the
+//   buildShrubGeometries({ leafy = true }) -> { near, far }   one bush in a unit box (x, z in [-0.5, 0.5], y from -0.1, a foot in the
 //     ground, to 1); the shrub
 //     shader tapers it into a cone (thuja, juniper) per instance and flecks it with the instance's second tint
 //     (flowers, or fresh tips), denser where aLeaf.y is high: up and out.
@@ -16,8 +16,10 @@
 //          per-tree shape warp in the shader: 0 at the trunk foot, so trunks stay on their colliders)
 //   aCard  where the leaf picture is read (kit/photo.js LEAF, an array texture): z the layer. A spray card (layers
 //          0..11): x, y its corner in the picture. A leafy surface (LEAF.foliage): x the axis it is projected along
-//          (0 x, 1 y, 2 z), the shader lays the tiling foliage over it at its real size. Bark: x round, y up, in tiles.
-// Leafy crowns (the `leafy` option, on by default): the puffs shrink to a dark core and photographic twig sprays stand
+//          (0 x, 1 y, 2 z), the shader lays the tiling foliage over it at its real size; y: 1 where it throws the crown's
+//          shadow by itself (a hedge block, the tiers of a still fir), 0 where the sprays over it do. Bark: x round, y up,
+//          in tiles. Only with `leafy`: the plain crowns read no picture and carry no such attribute.
+// Leafy crowns (the `leafy` option): the puffs shrink to a dark core and photographic twig sprays stand
 // all over them like shingles, tips out and down, folded along the stem so they never vanish edge-on. A card's shade
 // runs from its root (deep in the crown) to its tip, its normals are the crown's, not the card's.
 // Far shapes live in a unit box (crown half-width 1, trunk + crown heights both 0..1); the tree shader stretches the
@@ -92,7 +94,7 @@ function puff(S, ctr, rad, detail, r, ctx, o = {}) {
   const C = ICO[detail] ?? OCTA; // ('o': 8 faces, the dark cores far off)
   for (let i = 0; i < C.length; i += 3) {
     const tri = [corner(C[i]), corner(C[i + 1]), corner(C[i + 2])];
-    const fn = norm(cross(sub(tri[1].p, tri[0].p), sub(tri[2].p, tri[0].p))), card = leafyFace(fn);
+    const fn = norm(cross(sub(tri[1].p, tri[0].p), sub(tri[2].p, tri[0].p))), card = leafyFace(fn, o.casts);
     for (const { dir, p } of tri) {
       const out = sub(p, ctx.c), crown = norm(out), hy = sat((p[1] - ctx.y0) / span);
       const deep = sat(Math.hypot(out[0], out[2]) / crad + 0.25 * hy);          // 0 in the heart of the crown
@@ -103,8 +105,8 @@ function puff(S, ctr, rad, detail, r, ctx, o = {}) {
     }
   }
 }
-// a leafy surface: the axis the foliage picture is projected along, per triangle
-const leafyFace = (n) => { const a = n.map(Math.abs); return [a[0] > a[1] && a[0] > a[2] ? 0 : a[1] > a[2] ? 1 : 2, 0, LEAF.foliage]; };
+// a leafy surface: the axis the foliage picture is projected along, per triangle; casts: 1 where it throws the shadow itself
+const leafyFace = (n, casts = 0) => { const a = n.map(Math.abs); return [a[0] > a[1] && a[0] > a[2] ? 0 : a[1] > a[2] ? 1 : 2, casts, LEAF.foliage]; };
 
 // A spray card: a twig with its leaves, photographed flat. root: where the twig enters the crown, tip: where it ends,
 // face: roughly where the card looks (made square to the twig), w: its width. fold > 0: two halves bent along the stem.
@@ -332,12 +334,12 @@ function spruce(R, lod, leafy = true) {
     for (let k = 0; k < 3; k += 1) { const a = k / 3 * 3.1416, f = [Math.cos(a), 0, Math.sin(a)]; spray(S, [0, H - 1.7, 0], [0, H + 0.1, 0], f, 0.95, g, ctx, { layer: LEAF.spruce, tone: 1.1, sway: 0.6 }); }
     return S.geometry();
   }
-  const leaf = (p, n3, sh, mixAB, sw, card = leafyFace(n3)) => S.v(p, n3, [sh, sh, sh], [1, mixAB, R.still ? 0 : sw], card);
+  const leaf = (p, n3, sh, mixAB, sw, card = leafyFace(n3, 1)) => S.v(p, n3, [sh, sh, sh], [1, mixAB, R.still ? 0 : sw], card);
   for (const { rim, sh, apex, under } of tiersOf(R, near, r)) {
     const col = (p, k) => (k === 0 ? 0.56 : k === 1 ? 0.78 : 0.98) + 0.16 * hy(p[1]);
     const nrm = (p, fn) => norm(mixv(fn, norm([p[0], Math.hypot(p[0], p[2]) * 0.7 + 0.05, p[2]]), 0.6));
     const tri = (A, B, C, ka, kb, kc) => {
-      const fn = norm(cross(sub(B, A), sub(C, A))), card = leafyFace(fn);
+      const fn = norm(cross(sub(B, A), sub(C, A))), card = leafyFace(fn, 1);
       [[A, ka], [B, kb], [C, kc]].forEach(([p, k]) => (k === 2 && R.snow && !(rim.indexOf(p) % 2) ? S.v(p, nrm(p, fn), R.snow, [0, 0, 0], card)
         : leaf(p, nrm(p, fn), col(p, k), Math.min(1, 0.12 + 0.5 * hy(p[1]) + (k === 2 ? 0.3 : 0)), k === 2 ? 0.35 + 0.4 * hy(p[1]) : 0.12, card)));
     };
@@ -357,7 +359,7 @@ function spruce(R, lod, leafy = true) {
 function hedge(R, lod) {
   const r = rng32(R.seed), S = new Soup(), n = lod === 'near' ? 4 : 2;
   const box = { c: [0, 0.35, 0], y0: 0, y1: 1, rad: 0.6 };
-  Array.from({ length: n }, (_, i) => (i + 0.5) / n - 0.5).forEach(cx => puff(S, [cx, 0.5, 0], [0.62 / n + 0.08, 0.55, 0.56], lod === 'near' ? 1 : 0, r, box, { lobe: 0.2, under: 1, tone: 1.12 }));
+  Array.from({ length: n }, (_, i) => (i + 0.5) / n - 0.5).forEach(cx => puff(S, [cx, 0.5, 0], [0.62 / n + 0.08, 0.55, 0.56], lod === 'near' ? 1 : 0, r, box, { lobe: 0.2, under: 1, tone: 1.12, casts: 1 }));
   return S.geometry();
 }
 
@@ -422,11 +424,14 @@ export const RECIPES = {
 
 for (const name in LEAVES) RECIPES[name].leaf = LEAVES[name];
 
+const uncarded = (...geos) => geos.forEach((g) => g.deleteAttribute('aCard')); // the plain crowns: three floats a vertex less
+
 export function buildTreeGeometries({ leafy = true } = {}) {
   const variants = {}, slim = leafy ? 0.86 : 0.92; // (sprays reach past the crown's solid part)
   for (const [name, R] of Object.entries(RECIPES)) {
     const make = R.kind === 'cone' ? spruce : R.kind === 'hedge' ? hedge : broadleaf;
     const near = make(R, 'near', leafy), mid = make(R, 'mid', leafy);
+    if (!leafy) uncarded(near, mid);
     // crown extent from the near foliage -> far fit
     const pos = near.attributes.position.array, leaf = near.attributes.aLeaf.array;
     let hx = 0, hz = 0, y0 = Infinity, y1 = 0;
@@ -441,7 +446,9 @@ export function buildTreeGeometries({ leafy = true } = {}) {
       trunk: { r: R.foot ?? R.trunkR, h: Math.max(2.2, Math.min(R.clear + 0.8, 4.5)) }, bark: R.bark,
     };
   }
-  return { variants, far: { round: farRound(), cone: farCone() } };
+  const far = { round: farRound(), cone: farCone() };
+  if (!leafy) uncarded(far.round, far.cone);
+  return { variants, far };
 }
 
 // one bush for the shrub layer (see header): a lobed body and side lumps
@@ -466,5 +473,7 @@ export function buildShrubGeometries({ leafy = true } = {}) {
     for (let i = 1; i < pos.length; i += 3) { const y = pos[i] / top; pos[i] = y < 0.34 ? Math.max(-0.1, 0.34 - (0.34 - y) * 2.1) : y; }
     return S.geometry();
   };
-  return { near: make(true), far: make(false) };
+  const near = make(true), far = make(false);
+  if (!leafy) uncarded(near, far);
+  return { near, far };
 }

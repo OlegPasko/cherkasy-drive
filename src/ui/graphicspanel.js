@@ -61,7 +61,6 @@ export function createGraphicsPanel({ container, graphics, device = {}, setLevel
 
   let isOpen = false, last = 0, shownAt = 0, n = 0, fps = 0, low = 0, copied = 0;
   const T = new Float32Array(FRAMES);
-  const texturesAtLoad = graphics.of('textures');
 
   function refresh() {
     for (const b of el.querySelectorAll('[data-level]')) b.classList.toggle('on', b.dataset.level === graphics.level);
@@ -72,7 +71,7 @@ export function createGraphicsPanel({ container, graphics, device = {}, setLevel
       row.querySelector('.v').textContent = SHORT[q];
       row.querySelectorAll('[data-q]').forEach((b, i) => b.classList.toggle('on', i <= at));
     }
-    el.classList.toggle('stale', graphics.of('textures') !== texturesAtLoad); // the textures wait for a reload
+    el.classList.toggle('stale', graphics.stale); // the look (the textures' row) waits for a reload
     say();
   }
   function say() {

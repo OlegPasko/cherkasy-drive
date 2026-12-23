@@ -228,6 +228,10 @@ const fmt = (log) => log.map((s) => `${s.t.toFixed(0)}s:${s.dpr}/${s.reason}`).j
   run(p4, 7, 12); ok(aq2 === 'medium', `12 fps: a level down in 6 s, whatever the resolution can still do (${aq2})`);
   aq2 = 'high'; p4.restart(); run(p4, 5 + 8, 3); ok(aq2 === 'low', `3 fps: two levels at once (${aq2})`);
   run(p4, 5 + 8, 3); ok(aq2 === 'min', 'and never past the lowest');
+  // its note says so where the next load would be a lighter one
+  { const pills = [], box = { ownerDocument: { createElement: () => { const e = el(); pills.push(e); return e; }, visibilityState: 'visible' }, appendChild() {} };
+    for (const helps of [false, true]) { let l = 'medium'; run(createPerfHint({ container: box, getQuality: () => l, setQuality: (x) => { l = x; }, auto: () => true, reloadHelps: () => helps }), 10 + 8, 20); }
+    ok(!/Оновіть/.test(pills[0].innerHTML) && /низька/.test(pills[0].innerHTML) && /Оновіть сторінку/.test(pills[1].innerHTML), 'the note names the new level, and a reload only where it helps'); }
   // a pause is one long gap, not a slow machine
   let aq3 = 'high'; const p5 = createPerfHint({ container, getQuality: () => aq3, setQuality: (x) => { aq3 = x; }, auto: () => true });
   run(p5, 12, 60); for (let i = 0; i < 40; i++) { clock += i % 2 ? 900 : 4000; p5.update(); run(p5, 0.6, 60); }

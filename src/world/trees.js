@@ -7,7 +7,7 @@
 //     plus: false -> the trees as they were before the greenery upgrade (the ?notreeplus A/B): the old geometry
 //       (nature/treegeo_legacy.js), the old shader, no limewash, no shrubs
 //     leaves: the leaf pictures (kit/photo.js) -> leafy crowns: photographic sprays on the limbs instead of smooth
-//       puffs (nature/treegeo.js); without them, or with leafy: false, the puffs
+//       puffs (nature/treegeo.js); none -> the puffs
 //     shrubs: { data: Float32Array of nature/shrubs.js records, kinds: [name of SHRUBS, ...] } | null; they can also
 //       come later, trees.setShrubs(shrubs | null) (the city lays them out after the load)
 //     spots: [{ x, z, y?, kind, sc | s, pal?, s3 | scale3?, ry?, rx?, rz?, hedge?, variant?, wash? }]
@@ -62,13 +62,13 @@
 // LOD and caster bands switch exactly as without culling; a pool that would overflow repacks without culling. The
 // dithered fades depend on distance alone, so a re-included tree shows no fade.
 // Exports: buildTrees, TREE_PALETTES, PARK_GREENS, PARK_PINE, PAL, BARK_REF, SHRUBS, hedgeSpots, and
-//   foliage(material, tiles = 0.65) -> material   a plain mesh's surface as clipped leaves (below).
+//   foliage(material, leaves, tiles = 0.65) -> material   a plain mesh's surface as clipped leaves (below).
 import { BufferGeometry, DoubleSide, DynamicDrawUsage, Euler, Group, InstancedInterleavedBuffer, InstancedMesh, InterleavedBufferAttribute, Matrix4, MeshBasicMaterial, MeshDepthMaterial, MeshStandardMaterial, Quaternion, RGBADepthPacking, ShaderChunk, Sphere, Vector3, Vector4 } from 'three';
 import { buildTreeGeometries, buildShrubGeometries, RECIPES } from './nature/treegeo.js';
 import { buildTreeGeometries as buildLegacyGeometries, RECIPES as LEGACY_RECIPES } from './nature/treegeo_legacy.js';
 import { createShrubLayer, shrubRecords } from './nature/shrubs.js';
 import { getDaylight } from '../render/daylight.js';
-import { blankLeaves, LEAF } from '../kit/photo.js';
+import { LEAF } from '../kit/photo.js';
 
 // ---------------------------------------------------------------------------------------------------------- palettes
 // linear-RGB crown albedos [darker/inner A, sunlit B]
@@ -166,7 +166,7 @@ for (const k of LIVE) Object.defineProperty(TreeItem.prototype, k, {
 });
 
 // ---------------------------------------------------------------------------------------------------------- shader
-const U = { uTime: { value: 0 }, uWind: { value: new Vector3(0.8, 0.6, 1) }, uNight: { value: 0 }, uLeaves: { value: null } }; // uNight: how dark it is (daylight.js state.night); uLeaves: the leaf pictures (kit/photo.js)
+const U = { uTime: { value: 0 }, uWind: { value: new Vector3(0.8, 0.6, 1) }, uNight: { value: 0 }, uLeaves: { value: null } }; // uNight: how dark it is (daylight.js state.night); uLeaves: the leaf pictures (leafy crowns only)
 // Leafy crowns (`leafy`): every surface reads its picture through aCard (nature/treegeo.js). A spray is cut out by its
 // alpha, raised with the mip level so a far crown keeps its cover instead of thinning out; the normals are the crown's
 // (never flipped for a card seen from behind); and light coming from behind a leaf shines through it, most toward the
@@ -214,10 +214,11 @@ function depthMaterial(shrub, uGrow = null, leafy = false) {
     if (shrub) sh.uniforms.uGrow = uGrow ?? { value: 1 };
     if (leafy) {
       sh.uniforms.uLeaves = U.uLeaves;
-      // only the sprays of a crown cast: the light falls through between them (its core would throw one solid blot)
+      // only the sprays of a crown cast, and the surfaces that have none over them (aCard.y): the light falls through
+      // between the sprays, where the crown's core would throw one solid blot
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aCard; varying vec3 vCard;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>\nvec3 iScl = vec3(1.0);\n${CARD_VERT(shrub ? 'S' : 'N')}`)
-        .replace('#include <project_vertex>', `#include <project_vertex>\n${shrub ? '' : 'if (vCard.z > 11.5 && vCard.z < 12.5 && aTintB.w > -0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);'}`);
+        .replace('#include <project_vertex>', `#include <project_vertex>\n${shrub ? '' : 'if (vCard.z > 11.5 && vCard.z < 12.5 && aCard.y < 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);'}`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform mediump sampler2DArray uLeaves; varying vec3 vCard;')
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${CARD_CUT}`);
     }
@@ -363,11 +364,11 @@ if (vLk.x > 0.5) { // leaves: two skewed cell lattices, small flecks over broad 
 }
 
 // A plain mesh's surface as clipped foliage (the Rose Valley's mounds): the tiling leaf picture laid on along the axis a face
-// looks to, `tiles` a metre, its dark gaps cut out. Colours keep their mean; with no pictures (?nolook) nothing changes.
-export function foliage(m, tiles = 0.65) {
-  U.uLeaves.value ??= blankLeaves();
+// looks to, `tiles` a metre, its dark gaps cut out. Colours keep their mean; with no pictures the material stays as it is.
+export function foliage(m, leaves, tiles = 0.65) {
+  if (!leaves) return m;
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uLeaves = U.uLeaves;
+    sh.uniforms.uLeaves = { value: leaves };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLeafAt; varying vec3 vLeafN;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 vLeafAt = position; vLeafN = normal;
@@ -423,9 +424,9 @@ function flush(P) {
 }
 
 // ---------------------------------------------------------------------------------------------------------- build
-export function buildTrees({ scene, spots = [], shrubs = null, plus = true, leaves = null, leafy = plus && !!leaves, maxScale = 1, shadows = true, heightAt = null, floorY = Infinity } = {}) {
+export function buildTrees({ scene, spots = [], shrubs = null, plus = true, leaves = null, maxScale = 1, shadows = true, heightAt = null, floorY = Infinity } = {}) {
   const t0 = (globalThis.performance ?? Date).now();
-  U.uLeaves.value = leaves ?? (U.uLeaves.value || blankLeaves());
+  const leafy = plus && !!leaves; U.uLeaves.value = leaves;
   const G = plus ? buildTreeGeometries({ leafy }) : buildLegacyGeometries(), RC = plus ? RECIPES : LEGACY_RECIPES;
   const VN = Object.keys(G.variants), vIndex = Object.fromEntries(VN.map((v, i) => [v, i]));
   const FAR = ['round', 'cone'];

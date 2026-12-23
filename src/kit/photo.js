@@ -1,18 +1,18 @@
 // The photographic textures: picture strips in public/assets/look/ (made by tools/look/pack.mjs), decoded in a worker
 // each and turned into array textures. Everything they feed has a procedural stand-in, so a strip that does not load
-// (or ?nolook) leaves the game as it was.
+// (or the painted look, render/graphics.js, which asks for none) leaves the game as it was.
 //
-//   loadPhotoTextures({ renderer?, small = false, base? }) -> Promise<{ leaves, ground, walls, windows, clouds }>
-//     each a texture or null; it never rejects. small: the 512 px ground (weak graphics cards)
+//   loadPhotoTextures({ renderer?, ground = 1024 | 512, base? }) -> Promise<{ leaves, ground, walls, windows, clouds }>
+//     each a texture or null; it never rejects. ground: the size of its pictures, px. The pixels leave the page once the
+//     card has them (80 MB at 1024), so read them before the first frame (dressWalls), never after
 //     leaves   DataArrayTexture 512², RGBA: layers LEAF (twelve sprays, then the tiling foliage and bark), colour as a
 //              ratio: 4 x texel x tint has the tint's mean; alpha = cover
-//     ground   DataArrayTexture 1024² (512²): layers GROUND, sRGB albedo
+//     ground   DataArrayTexture of the size asked for: layers GROUND, sRGB albedo
 //     walls    DataArrayTexture 512²: layers WALLS, sRGB albedo
 //     windows  DataArrayTexture 256², 16 layers: what is behind a pane by day
 //     clouds   DataTexture 2048 x 684, linear: r cumulus light, g cumulus cover, b cirrus cover; u spans 180 degrees of
 //              azimuth, v = 0 the horizon .. 1 = 60 degrees up
 //   dressWalls(T, walls, WALL_LAYERS) -> T   the facade's wall layers rebuilt from `walls` in place (kit/textures.js bundle)
-//   blankLeaves() -> the stand-in for `leaves`: no sprays, plain surfaces
 import * as THREE from 'three';
 import { decode } from './photodecode.js';
 
@@ -32,19 +32,21 @@ function inWorker(q) {
 }
 const get = (q) => inWorker(q).catch(() => decode(q)).catch((e) => { console.warn('[look]', e.message); return null; });
 
+const letGo = (t) => { t.image.data = null; t.onUpdate = null; }; // (the card has it: three does not look at the pixels again)
 function dress(tex, { srgb = true, aniso = 8, wrap = THREE.RepeatWrapping } = {}) {
   return Object.assign(tex, {
+    onUpdate: letGo,
     format: THREE.RGBAFormat, wrapS: wrap, wrapT: wrap, magFilter: THREE.LinearFilter, minFilter: THREE.LinearMipmapLinearFilter,
     generateMipmaps: true, anisotropy: aniso, colorSpace: srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace, needsUpdate: true,
   });
 }
 
-export async function loadPhotoTextures({ renderer = null, small = false, base = `${import.meta.env?.BASE_URL ?? '/'}assets/look/` } = {}) {
+export async function loadPhotoTextures({ renderer = null, ground: px = 1024, base = `${import.meta.env?.BASE_URL ?? '/'}assets/look/` } = {}) {
   const top = renderer?.capabilities?.getMaxAnisotropy?.() ?? 8, abs = (f) => new URL(base + f, globalThis.location?.href).href;
   const array = async (file, kind, n, opts) => { const r = await get({ url: abs(file), kind, w: n, h: n }); return r && dress(new THREE.DataArrayTexture(r.data, n, n, Math.round(r.height / n)), opts); };
   const [leaves, ground, walls, windows, clouds] = await Promise.all([
     array('leaves.webp', 'cover', 512, { aniso: Math.min(4, top) }),
-    array(small ? 'ground512.webp' : 'ground.webp', 'rgb', small ? 512 : 1024, { aniso: Math.min(small ? 4 : 8, top) }),
+    array(px < 1024 ? 'ground512.webp' : 'ground.webp', 'rgb', px < 1024 ? 512 : 1024, { aniso: Math.min(px < 1024 ? 4 : 8, top) }),
     array('walls.webp', 'rgb', 512, { aniso: Math.min(8, top) }),
     array('windows.webp', 'rgb', 256, { aniso: Math.min(4, top), wrap: THREE.ClampToEdgeWrapping }),
     get({ url: abs('clouds.webp'), kind: 'grey3', w: 2048, h: 684 }).then((r) => {
@@ -83,12 +85,4 @@ export function dressWalls(T, walls, names) {
   const tex = dress(new THREE.DataArrayTexture(out, n, n, names.length), { aniso: T.wallLayers.anisotropy });
   T.wallLayers.dispose(); T.wallLayers = tex; T.layerScale = scale;
   return T;
-}
-
-export function blankLeaves() {
-  const n = Object.keys(LEAF).length, d = new Uint8Array(n * 4);
-  for (let l = 0; l < n; l++) d.set([137, 137, 137, l >= LEAF.foliage ? 255 : 0], l * 4); // 137 = 0.25 in linear light
-  const t = new THREE.DataArrayTexture(d, 1, 1, n);
-  t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true;
-  return t;
 }

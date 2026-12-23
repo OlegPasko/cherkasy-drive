@@ -1,7 +1,7 @@
 // The film stage of the post chain: metering, local exposure, white balance, the tone curve and a light grade. It turns
 // the scene's linear HDR into the picture (linear 0..1; the last pass encodes sRGB) and replaces the plain tone mapping.
 //
-//   new FilmEffect({ hdr = true }) -> a postprocessing Effect (merge it after the bloom in one EffectPass)
+//   new FilmEffect() -> a postprocessing Effect (merge it after the bloom in one EffectPass); it needs half-float targets
 //     film.exposure      the base exposure (the daylight's, with the user's EV); the meter works on top of it
 //     film.setBalance(r, g, b)   white balance gains (see balanceFor)
 //     film.look          { key, holds, lifts, contrast, toe, punch, split, saturation, vignette, grain, auto: [darkest, brightest EV],
@@ -103,7 +103,7 @@ void main() {
 const U = (v) => new THREE.Uniform(v);
 
 export class FilmEffect extends Effect {
-  constructor({ hdr = true } = {}) {
+  constructor() {
     super('FilmEffect', FRAG, {
       blendFunction: BlendFunction.SRC,
       uniforms: new Map([
@@ -113,10 +113,8 @@ export class FilmEffect extends Effect {
     });
     this.exposure = 1; this.air = 0; this.dusk = 0;
     this.look = { key: 0.16, holds: 0.28, lifts: 0.3, contrast: 1.1, toe: 1.3, punch: 1.7, split: 0.6, keep: 0.5, saturation: 1.05, vignette: 0.16, grain: 0.02, auto: [-0.9, 0.9], air: { punch: 0.6, lifts: -0.1 }, night: { keep: 0.38, auto: 0.7 } };
-    const type = hdr ? THREE.HalfFloatType : THREE.UnsignedByteType; // (without float targets the area map is off: see update)
-    this.usable = hdr;
     const rt = (name, filter = THREE.LinearFilter) => {
-      const t = new THREE.WebGLRenderTarget(1, 1, { type, format: hdr ? THREE.RedFormat : THREE.RGBAFormat, minFilter: filter, magFilter: filter, depthBuffer: false, stencilBuffer: false, generateMipmaps: false });
+      const t = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, format: THREE.RedFormat, minFilter: filter, magFilter: filter, depthBuffer: false, stencilBuffer: false, generateMipmaps: false });
       t.texture.name = `film.${name}`; return t;
     };
     this.quarter = rt('log'); this.small = rt('small'); this.blurA = rt('blurA'); this.area = rt('area');

@@ -43,6 +43,7 @@
     #loading.done .shade { opacity: 0; }
     @keyframes zoom { from { transform: scale(1); } to { transform: scale(1.18); } }
     @keyframes drift { from { transform: translateX(-12%); } to { transform: translateX(12%); } }
+    #loading.calm .still.in, #loading.calm .drift { animation-play-state: paused; }
     @media (prefers-reduced-motion: reduce) { #loading .still.in, #loading .drift { animation: none; } }
     body.flying > :not(#app):not(#loading) { opacity: 0 !important; pointer-events: none !important; }
     body.landed > :not(#app):not(#loading) { animation: arrive .7s ease-out; }
@@ -60,10 +61,12 @@
   <div id="loading">
     <div class="open"><img class="still" alt=""><i class="drift"></i><i class="drift b"></i><i class="shade"></i><i class="white"></i></div>
     <script>
-      // at once, before any module: the picture is the first thing a player sees (the phone map has none)
+      // at once, before any module: the picture is the first thing a player sees. Not on the phone map, and not where the
+      // last visit left a note that the game loads in its painted look (render/graphics.js), which the picture is not of
       (() => {
         const s = document.querySelector('#loading .still'), q = new URLSearchParams(location.search);
-        if (q.has('mobile') || q.has('nofly') || /Android.+Mobile|iPhone|iPod|Mobi/i.test(navigator.userAgent)) { s.parentNode.remove(); return; }
+        let look = null; try { look = localStorage.getItem('cd.look'); } catch { /* storage off */ }
+        if (look === 'painted' || q.has('nolook') || q.has('mobile') || q.has('nofly') || /Android.+Mobile|iPhone|iPod|Mobi/i.test(navigator.userAgent)) { s.parentNode.remove(); return; }
         s.onload = () => s.classList.add('in'); s.onerror = () => s.remove(); s.src = '/assets/look/opening.webp';
       })();
     </script>

@@ -1,6 +1,9 @@
 // Time of day for Cherkasy (49.44 N, 32.06 E): the one shared daylight state that sky, shadows, post and the world read.
 //
-//   createDaylight({ preset = 'day', dayOfYear = 180, timeScale = 0 }) -> daylight (also becomes the active one)
+//   createDaylight({ preset = 'day', dayOfYear = 180, timeScale = 0, film = false }) -> daylight (also becomes the active one)
+//     film: the picture goes through the film stage (post.js), which holds a bright sky and lifts a deep shade by itself, so
+//       the light is what it is outdoors: more of it from the sky by day, a warm bounce off the ground. The plain tone curve
+//       reads better with less of both (FILL)
 //     daylight.update(dt)                 advance the clock (game seconds = dt * timeScale) and any preset blend
 //     daylight.setPreset(name, blendSec = 3)   'day' | 'morning' | 'sunrise' | 'sunset' | 'dusk' | 'night' | 'overcast'
 //     daylight.setTime(hours, blendSec = 0), setOvercast(v, blendSec = 0), setTimeScale(s), setDayOfYear(d)
@@ -15,7 +18,7 @@
 //       sunGain, sunMass, sunRadiance [r,g,b] (ground-level sun for disk / clouds), twilight, fogColor, zenithColor, horizonColor (THREE.Color, linear),
 //       night 0..1 (how dark: exposure, ambient, the night sound beds), lamps 0..1 (the city's lights: lit windows,
 //       lamps, signs, car lights; on from a low sun, so the evening preset glows without the night), starVis 0..1,
-//       exposure, envIntensity, starRot (Matrix3)
+//       exposure, envIntensity (the sky's light on things), groundAlbedo [r,g,b] (what the ground throws back), starRot (Matrix3)
 //   nightFactor() -> 0 (day) .. 1 (all lights on): state.lamps of the active daylight; smooth through dusk and dawn.
 //   nightK        { value } getter object with the same number, for code written against a `.value` reader.
 //   Atmosphere helpers shared with sky.js: ATMO, airMass(s), pathScale(up), sunTransmittance(mass, haze, out), skyRadiance(...).
@@ -94,7 +97,10 @@ export const ATMO = {
   moonLux: 0.16,
   nightSky: [0.0016, 0.0026, 0.0058],
   blueHour: [0.012, 0.02, 0.05],
-  groundAlbedo: [0.125, 0.115, 0.09],  // (walls and asphalt bounce warm light into the shade)
+};
+const FILL = { // the light in the shade by day: the sky's share, and the ground's colour under it
+  plain: { sky: 0.35, ground: [0.1, 0.11, 0.09] },    // low against the sun: readable shadows
+  film: { sky: 0.55, ground: [0.125, 0.115, 0.09] },  // about a sixth of the sun's, as on a clear day; walls and asphalt are warm
 };
 
 export function airMass(s) {
@@ -148,14 +154,15 @@ export const nightFactor = () => (active ? active.state.lamps : 0);
 export const nightK = { get value() { return nightFactor(); } };
 export const getDaylight = () => active;
 
-export function createDaylight({ preset = 'day', dayOfYear = 180, timeScale = 0 } = {}) {
+export function createDaylight({ preset = 'day', dayOfYear = 180, timeScale = 0, film = false } = {}) {
+  const fill = film ? FILL.film : FILL.plain;
   const S = {
     hours: 12, dayOfYear, timeScale, overcast: 0, preset, blending: false,
     sunDir: new THREE.Vector3(0, 1, 0), moonDir: new THREE.Vector3(0, -1, 0), sunElev: 0, moonElev: 0,
     lightDir: new THREE.Vector3(0, 1, 0), lightColor: new THREE.Color(1, 1, 1), lightIntensity: 1, lightIsMoon: false,
     sunRadiance: [0, 0, 0], sunGain: 0, sunMass: 1, twilight: 0,
     fogColor: new THREE.Color(), zenithColor: new THREE.Color(), horizonColor: new THREE.Color(), overcastColor: new THREE.Color(),
-    night: 0, lamps: 0, starVis: 0, exposure: 1, envIntensity: 1, starRot: new THREE.Matrix3(),
+    night: 0, lamps: 0, starVis: 0, exposure: 1, envIntensity: 1, groundAlbedo: fill.ground, starRot: new THREE.Matrix3(),
     version: 0, // bumps whenever something visible changed (sky / env refresh hint)
   };
   let tween = null, skip = null, prevSun = 0, clouds = 0;
@@ -207,7 +214,7 @@ export function createDaylight({ preset = 'day', dayOfYear = 180, timeScale = 0 
     S.lamps = Math.max(S.night, ramp(ss, 0.17, 0));
     S.starVis = ramp(ss, -0.08, -0.2) * (1 - oc);
     S.exposure = Math.exp(mix(0, Math.log(2.6), n)) * (1 + 0.25 * oc);
-    S.envIntensity = mix(0.55, 2.2, n); // the sky's share of the day light: about a sixth of the sun's, as on a clear day
+    S.envIntensity = mix(fill.sky, 2.2, n);
     rotM.makeRotationAxis(pole, -(ha + 2 * Math.PI * doy / 365));
     S.starRot.setFromMatrix4(rotM);
     S.version++;

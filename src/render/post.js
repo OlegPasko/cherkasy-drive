@@ -1,8 +1,8 @@
 // The post chain that owns the final image (pmndrs postprocessing + n8ao):
-//   scene (linear HDR, half-float) -> N8AO contact AO -> bloom + the film stage (film.js) + exposure -> SMAA / FXAA -> sRGB screen
+//   scene (linear HDR, half-float) -> N8AO contact AO -> bloom + exposure + the tone curve -> SMAA / FXAA -> sRGB screen
 //
-//   createPostProcessing({ renderer, scene, camera, quality = 'high', daylight?, film = true }) -> post
-//     film: false keeps the plain Khronos PBR Neutral tone curve (?nofilm)
+//   createPostProcessing({ renderer, scene, camera, quality = 'high', daylight?, film = false }) -> post
+//     film: the film stage (film.js) in place of the plain Khronos PBR Neutral tone curve; it wants a half-float target
 //     post.render(dt)            draw one frame (resets renderer.info first, so stats cover the whole frame)
 //     post.setSize(w, h)         CSS pixels; zero or hidden sizes are ignored until a real size arrives
 //     post.setQuality(effects, resolution = effects)   levels 'min' | 'low' | 'medium' | 'high' (render/graphics.js):
@@ -55,7 +55,7 @@ const RES = {
 const MID_H = 1300, BIG_H = 1900; // window heights (CSS px) from which the adaptive floor drops to 0.75 and 0.5
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
-export function createPostProcessing({ renderer, scene, camera, quality = 'high', daylight = null, film = true } = {}) {
+export function createPostProcessing({ renderer, scene, camera, quality = 'high', daylight = null, film = false } = {}) {
   const hdr = renderer.userData?.caps?.hdrTarget !== null;
   const composer = new EffectComposer(renderer, { frameBufferType: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType });
   const size = new THREE.Vector2();
@@ -101,7 +101,7 @@ export function createPostProcessing({ renderer, scene, camera, quality = 'high'
   const bloom = new BloomEffect({ luminanceThreshold: 2.2, luminanceSmoothing: 0.4, intensity: 0.35, mipmapBlur: true, radius: 0.62, levels: 7 });
   // the film stage (film.js: metering, local exposure, balance, curve), or the plain Khronos PBR Neutral curve, which keeps
   // contrast and hue (AgX read flat)
-  const tone = film ? new FilmEffect({ hdr }) : new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL });
+  const tone = film ? new FilmEffect() : new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL });
   const gains = [1, 1, 1];
   const gradePass = new EffectPass(camera, bloom, tone), plainPass = new EffectPass(camera, tone); // with the glow, and without
   const smaa = new SMAAEffect({ preset: SMAAPreset.HIGH, edgeDetectionMode: EdgeDetectionMode.COLOR });

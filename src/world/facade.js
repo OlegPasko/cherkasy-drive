@@ -194,7 +194,9 @@ uniform float facadeDetail;
 #ifdef WINDOW_PHOTO
 uniform mediump sampler2DArray tWindows; // what hangs or stands behind a pane (kit/photo.js windows, 16 of them)
 #endif
+#ifdef WALL_PHOTO
 float fRelief = 0.0, fH = 0.0; // relief of the wall's picture: how high its bright parts stand (m), and the picture's light
+#endif
 varying vec4 vFuv;
 flat varying vec4 vGrid;
 flat varying vec4 vMat;
@@ -243,14 +245,19 @@ const FRAG_MAIN = /* glsl */ `
     vec4 rt = layerTex(layer, vFuv.xy);
     float n = texture2D(tNoise, vFuv.xy * 0.013).r;
     fCol = rt.rgb * tint * (0.82 + 0.36 * n);
-    fRough = 0.92; fH = sqrt(dot(rt.rgb, vec3(0.33))); fRelief = 0.012;
+    fRough = 0.92;
+#ifdef WALL_PHOTO
+    fH = sqrt(dot(rt.rgb, vec3(0.33))); fRelief = 0.012;
+#endif
   } else {
     float u = vFuv.x, h = vFuv.y, Hw = vFuv.z, nB = vFuv.w;
     float um = u * bayW;
     float faceK = cHash(vec2(bseed, floor(atan(fN.z, fN.x) * 2.0 + 0.5)));
     vec4 wt = layerTex(layer, vec2(um, h));
     vec3 wall = wt.rgb * tint * (0.95 + 0.1 * faceK);
+#ifdef WALL_PHOTO
     fH = sqrt(dot(wt.rgb, vec3(0.33)));
+#endif
     if (h < plinth) wall = layerTex(vMat.w, vec2(um, h)).rgb * vec3(0.9, 0.88, 0.85);
     // weathering: grime at the base, rain streaks, darker parapet run-off
     float st = texture2D(tNoise, vec2(um * 0.23 + bseed * 0.37, h * 0.012)).g;
@@ -437,9 +444,12 @@ const FRAG_MAIN = /* glsl */ `
 
     vec3 near = mix(wall, frameC, win);
     near = mix(near, inside * mix(0.55, 1.0, rv), glass);
-    // no two panes hang quite plumb: each window mirrors its own piece of the sky
-    vec3 pN = normalize(fN + fT * (rh - 0.5) * 0.09 + vec3(0.0, (fract(rh * 19.3) - 0.5) * 0.07, 0.0));
-    vec3 nearEmit = glow * glass + skyReflect(pN, fV, mirror > 0.5 ? 0.25 : 0.1) * glass;
+#ifdef WINDOW_PHOTO // no two panes hang quite plumb: each window mirrors its own piece of the sky
+    vec3 pN = normalize(fN + fT * (rh - 0.5) * 0.09 + vec3(0.0, (fract(rh * 19.3) - 0.5) * 0.07, 0.0)); float pane = 0.1;
+#else
+    vec3 pN = fN; float pane = 0.05;
+#endif
+    vec3 nearEmit = glow * glass + skyReflect(pN, fV, mirror > 0.5 ? 0.25 : pane) * glass;
     float cov = cover * inFl + (isShop > 0.5 ? 0.45 : 0.0);
     vec3 avgWin = mix(vec3(0.07, 0.08, 0.09), frameC * 0.3, 0.3);
     vec3 far = mix(wall, avgWin, clamp(cov, 0.0, 0.9));
@@ -448,7 +458,9 @@ const FRAG_MAIN = /* glsl */ `
     fEmit += mix(farEmit, nearEmit, detail);
     float g = glass * detail;
     fRough = mix(0.88, 0.1, g); fMetal = 0.0;
+#ifdef WALL_PHOTO
     fRelief = 0.02 * detail * (1.0 - win);
+#endif
   }
   diffuseColor.rgb = fCol;
 `;
@@ -474,6 +486,7 @@ export function createFacadeMaterial(T = {}) {
   U.tSigns.value ??= texel(128, 128, 128, 255);
   if (T.photo?.windows) { U.tWindows = { value: T.photo.windows }; mat.defines = { ...mat.defines, WINDOW_PHOTO: '' }; }
   const relief = !!T.photo?.walls;
+  if (relief) mat.defines = { ...mat.defines, WALL_PHOTO: '' };
   mat.userData.facade = U;
   mat.setSigns = (tex) => { U.tSigns.value = tex; U.hasSigns.value = tex ? 1 : 0; };
   mat.setDetail = (k = 1) => { U.facadeDetail.value = k; }; // k > 1: windows average out k times nearer (lower graphics)

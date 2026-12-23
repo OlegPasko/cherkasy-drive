@@ -55,6 +55,13 @@ ok(asked === 0, 'the sites are not asked at the load');
 const st = street.stats();
 console.log('stats', JSON.stringify(st.props), 'solids', st.solids);
 ok(scene.children.length === 1 && street.root.children.length === 5, 'one group, five meshes');
+{ // with the lamps' light on everything (render/worldlight.js) every lamp goes into its map, and the soft pools on the ground are not drawn
+  const got = { n: 0, off: 0 }, lampLight = { setLamps: (L) => { got.n = L.length / 8; got.bad = L.some((v) => !Number.isFinite(v)); }, setPower: (i, k) => { if (!k) got.off++; } }, group = new THREE.Group();
+  const lit = buildStreet({ scene: group, data, map, heightAt: () => 0, ground: { isWater: () => false, onAsphalt: (x, z) => kerb(x, z) < 0 }, solids: createCollisionWorld({ terrain: () => 0 }), occ, spots, clear: [inSite], detailMat, lampLight });
+  const cam = new THREE.PerspectiveCamera(); cam.position.set(-50, 5, 550); cam.updateMatrixWorld();
+  lit.update(1 / 60, cam);
+  const S = lit.stats(); ok(got.n >= S.props.lamps && !got.bad && got.off > 0, `the lamps' light gets ${got.n} lamps, ${got.off} of them out on a site's own ground`); ok(!S.drawn.pools && S.drawn.far > 0, 'and no pools');
+}
 ok(st.solids === st.props.lamps + st.props.poles + st.props.shelters + st.props.containers && solids.count === st.solids, `colliders: ${st.solids} (poles, shelter walls, container sites)`);
 ok(st.props.lamps > 9000 && st.props.poles > 3500 && st.props.main2 > 200, `placed: ${st.props.lamps} lamps (${st.props.main2} double), ${st.props.poles} utility poles`);
 

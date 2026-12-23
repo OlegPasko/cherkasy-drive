@@ -15,10 +15,11 @@ the Dnipro, +z south-east, origin at Soborna square).
       render/
         renderer.js           WebGLRenderer setup (reversed depth, shadows, colour space)
         warmup.js             the first frame's shader programs: fewer of them, built behind the loading screen
-        film.js               the picture from the light: metering, local exposure, balance, curve, grade
-        worldlight.js         clouds' shadows and the lamps' light, for every lit material
-        post.js               post chain: SSAO (n8ao), bloom, the film stage, AA (postprocessing lib)
-        graphics.js           the graphics settings: four levels, the groups a player sets apart, what is saved
+        film.js               the picture from the light: metering, local exposure, balance, curve, grade (photographic look)
+        worldlight.js         clouds' shadows and the lamps' light, for every lit material (photographic look)
+        post.js               post chain: SSAO (n8ao), bloom, the film stage or a plain tone curve, AA (postprocessing lib)
+        graphics.js           the graphics settings: four levels, the groups a player sets apart, what is saved; the look of
+                              this load (painted at min / low, photographic at medium / high), handed out by main.js alone
         adaptive.js           adaptive render resolution: steps the pixel ratio down on a machine that misses 48 fps
         stillmatrix.js        objects that stand still keep their matrices (three recomposes all of them every frame)
         gpuinfo.js            the graphics card's name, software rendering and the screen (analytics, renderer caps.device)
@@ -32,7 +33,8 @@ the Dnipro, +z south-east, origin at Soborna square).
         batch.js              splits big static geometry into spatial tiles for culling
         instances.js          instanced pools with distance LOD
         textures.js           procedural canvas textures (asphalt, pavement, grass, brick, plaster, glass)
-        photo.js              photographic textures (leaves, ground, walls, panes, clouds) from public/assets/look, decoded in workers
+        photo.js              photographic textures (leaves, ground, walls, panes, clouds) from public/assets/look, decoded in
+                              workers; none in the painted look, and everything has a stand-in for them
       world/
         facade.js             building facade material: window grid, floors, lit windows at night, per-building style
         buildings.js          extruded OSM footprints -> walls + roofs using facade.js; archways where a road runs through
@@ -76,7 +78,7 @@ the Dnipro, +z south-east, origin at Soborna square).
         radio.js              car radio (Q / E): Oleg's songs, fetched only once turned on, streamed
         cue.js                cue(name, data): world modules ask for a sound without holding the audio system
       ui/
-        flyin.js              the opening: from the loading screen's still of the city down to the car
+        flyin.js              the opening of the photographic look: from the loading screen's still of the city down to the car
         hud.js, hud.css       speed, minimap, objective, mission marker at the screen edge, damage bars, money
         mapdraw.js            shared map painter: feature index, cached tiles per zoom level, place badges, street chains
         bigmap.js             full-screen city map (M): zoom / pan, street names, sights, partners, missions;
@@ -98,4 +100,7 @@ the Dnipro, +z south-east, origin at Soborna square).
   needs one. No globals except `window.__game` for debugging (and the single listener slot in `audio/cue.js`).
 - Static world geometry is merged and tiled; everything repeated is instanced.
 - The map JSON is the only source of city data.
+- One look per load (`render/graphics.js`): a module takes what the look gives it (pictures, the film stage, the lamps'
+  light) and has a stand-in for what is missing; it never asks which look or level it is in. The painted look must not pay for
+  the other one: no download, no shader text, no geometry.
 - Code comments in English; UI text in Ukrainian.

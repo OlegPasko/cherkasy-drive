@@ -17,13 +17,16 @@
 //             lost: the graphics card dropped the game (ui/contextlost.js): start() does nothing any more,
 //             drawn { calls, triangles, work }: the last frame's, every pass of it (work: its JS, ms; the graphics panel)
 //             step(dt), start(), stop(), resize() }
+//     The look (graphics.look, chosen for the whole load) is handed out here: the film stage and the daylight, haze and lamp
+//     light that go with it only where it is photographic; startGame gives the rest to the city and the opening flight.
+//     ?nolook loads the painted look at any level, ?nofilm keeps the plain tone curve (A/B switches).
 //     The player's own choice of a level (G, F9, the graphics panel) always wins; without one the game picks, and while the
 //     pick is the game's (qualityBy 'auto') ui/perfhint.js steps it down by itself when the game stays slow.
 //   startGame({ container, overlay? }) -> Promise<ctx>   the game page: world (Cherkasy, or the test world with ?testworld
 //     or when src/world/cherkasy/city.js is absent), the car, HUD and missions as systems (car -> traffic player sync ->
 //     world.update(dt, camera) -> missions -> partners -> explore -> quests -> audio -> perf -> hud -> photo). ctx gains { world, car, hud, missions, partners, explore, garage, quests, audio, perf, photo, fly }.
-//     The start is a flight from the loading screen's still of the city down to the car (ui/flyin.js; ?nofly: none): the car,
-//     the missions and the HUD wait for it. ?nofilm, ?nolook, ?nolamps switch parts of the look off (A/B checks).
+//     In the photographic look the start is a flight from the loading screen's still of the city down to the car
+//     (ui/flyin.js; ?nofly: none): the car, the missions and the HUD wait for it.
 //     P (or the HUD's camera chip) opens the photo mode (ui/photomode.js: ctx.frozen, a free camera, the HUD hidden,
 //     a watermarked PNG to save or share); not over the map, the quest book or the Roadster's news card.
 //     V switches the car (game/garage.js: the Cybertruck or the Roadster, both from the start); the Roadster's one-time news card (ui/roadsternews.js) follows the consent card. M opens the city map
@@ -53,6 +56,7 @@ import { createPerfSample } from './render/perfsample.js';
 import { createSky, REACH } from './render/sky.js';
 import { createDaylight } from './render/daylight.js';
 import { createShadows } from './render/shadows.js';
+import { installWorldLight } from './render/worldlight.js';
 import { createInput } from './core/input.js';
 import { createEvents } from './core/events.js';
 import { cityUniforms, setNightFactor, setSkyColors } from './world/materials.js';
@@ -85,17 +89,19 @@ const POS_KEY = 'cherkasy.pos', POS_EVERY = 10; // saved car spot: { x, y, z, ya
 
 export function createCore({ container = document.body, quality = null, preset = 'day', far = 24000, adaptive = false } = {}) {
   const renderer = createRenderer({ container });
-  const graphics = createGraphicsSettings({ device: renderer.userData.caps.device, level: quality });
+  const flags = new URLSearchParams(globalThis.location?.search || '');
+  const graphics = createGraphicsSettings({ device: renderer.userData.caps.device, level: quality, painted: flags.has('nolook') });
+  const film = graphics.look.photo > 0 && renderer.userData.caps.hdrTarget !== null && !flags.has('nofilm');
+  if (graphics.look.photo) installWorldLight(); // before the first material compiles
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, 1, 0.3, far);
   camera.position.set(0, 40, 120);
   const events = createEvents();
   const input = createInput({ element: renderer.domElement });
-  const daylight = createDaylight({ preset });
-  const flags = new URLSearchParams(globalThis.location?.search || '');
-  const sky = createSky({ scene, renderer, daylight, quality: graphics.of('effects') });
+  const daylight = createDaylight({ preset, film });
+  const sky = createSky({ scene, renderer, daylight, quality: graphics.of('effects'), film });
   const shadows = createShadows({ scene, renderer, daylight, quality: graphics.of('shadows') });
-  const post = createPostProcessing({ renderer, scene, camera, quality: graphics.of('effects'), daylight, film: !flags.has('nofilm') });
+  const post = createPostProcessing({ renderer, scene, camera, quality: graphics.of('effects'), daylight, film });
   const systems = [];
   const failed = new Set();
   // scene.environment (sky PMREM) already reflects on glass; keep the materials' fake sky reflection as a light top-up
@@ -243,13 +249,6 @@ function setOverlay(overlay, text, part = null) { // part: how much is done, 0..
   if (bar && part !== null) { bar.classList.add('known'); bar.style.setProperty('--p', part); }
 }
 
-// the hand-built sites' painted textures at half their size, a quarter of their memory, on the two lowest levels and where
-// the browser reports little memory (navigator.deviceMemory: Chrome only); fixed for a load, a level changed later keeps them
-const textureScale = ({ graphics, device }) => {
-  const q = graphics.of('textures'), tight = device.mem > 0 && device.mem <= 4 && !graphics.custom.textures;
-  return tight || q === 'min' || q === 'low' ? 0.5 : 1;
-};
-
 // the Cherkasy city (src/world/cherkasy/city.js) when it is present in the build; else null -> the test world
 const CITY = import.meta.glob('./world/cherkasy/city.js');
 async function loadCity(opts) {
@@ -266,13 +265,14 @@ export async function startGame({ container = document.getElementById('app') || 
   const consent = showConsent({ overlay }); // the keys and terms, read while the city loads
   const params = new URLSearchParams(globalThis.location?.search || '');
   const ctx = createCore({ container, adaptive: !params.has('noadapt') });
-  const { scene, camera, input, renderer } = ctx;
+  const { scene, camera, input, renderer } = ctx, { look } = ctx.graphics;
+  if (!look.photo) overlay?.classList.add('calm'); // a first visit's loading screen shows its still before anybody knows the machine: it stands still from here on
   watchContext({ canvas: renderer.domElement, graphics: ctx.graphics, onLost: ({ again }) => { ctx.lost = true; ctx.stop(); track('context_lost', { gpu: ctx.device.gpu, quality: ctx.quality, again, s: Math.round(ctx.time) }); } });
   ctx.sky.update(0, camera); ctx.post.render(0); // one frame of the bare sky under the loading screen: the post chain's programs are built while the map downloads
 
   // world: the city, or (?testworld, or no city in the build) the flat test world
   setOverlay(overlay, 'Будуємо Черкаси…');
-  let world = params.has('testworld') ? null : await loadCity({ scene, renderer, camera, ctx, textureScale: textureScale(ctx), quality: ctx.graphics.of('textures'), onProgress: (f, text) => setOverlay(overlay, text, f) });
+  let world = params.has('testworld') ? null : await loadCity({ scene, renderer, camera, ctx, look, onProgress: (f, text) => setOverlay(overlay, text, f) });
   if (!world) world = createTestWorld({ scene });
   ctx.world = world;
   if (world.photo?.clouds) { ctx.sky.setClouds(world.photo.clouds); ctx.sky.setCloudShade(0.62); }
@@ -370,6 +370,7 @@ export async function startGame({ container = document.getElementById('app') || 
   const perf = createPerfHint({
     container: hud.root, getQuality: () => ctx.quality, setQuality: (q, by) => ctx.setQuality(q, by), levels: LEVELS,
     canAdapt: () => !!ctx.adaptive && !ctx.adaptive.atFloor, auto: () => ctx.qualityBy === 'auto',
+    reloadHelps: () => look.photo > 0 && !ctx.graphics.wanted.photo, // (the painted look comes with the next load only)
   });
   ctx.perf = perf;
   // the «Графіка» panel (G, its chip): the levels and the groups of settings, live, with the frame rate
@@ -394,7 +395,7 @@ export async function startGame({ container = document.getElementById('app') || 
   let warn = null; // the "no graphics card" card (software rendering), before the news: the same hold
   // the opening flight from the loading screen's still down to the car (?nofly: none); it overrides the chase camera
   const home = world.carSpawn ?? world.spawn;
-  const fly = createFlyIn({ camera, car, overlay, collision: world.collision, cut: () => { ctx.post.resetHistory(); const p = car.state.p; sim()?.keepClear?.({ x: p.x, z: p.z, r: 90 }); }, enabled: inCity && !params.has('nofly') && !params.has('paused'), home: home ? [home.x, home.z] : null });
+  const fly = createFlyIn({ camera, car, overlay, collision: world.collision, cut: () => { ctx.post.resetHistory(); const p = car.state.p; sim()?.keepClear?.({ x: p.x, z: p.z, r: 90 }); }, enabled: inCity && look.photo > 0 && !params.has('nofly') && !params.has('paused'), home: home ? [home.x, home.z] : null });
   ctx.fly = fly;
   ctx.addSystem((dt) => car.update(dt, !!news?.isOpen || !!warn?.isOpen || fly.active), 'car');
   ctx.addSystem((dt) => fly.update(dt), 'fly');
@@ -440,7 +441,7 @@ export async function startGame({ container = document.getElementById('app') || 
   ctx.shadows.invalidate(); ctx.step(1 / 60); // the first whole frame, shadow passes and all, still behind the loading screen
   // what it runs on goes out with the load and with the two frame-rate reports, so slow machines can be told by their hardware
   const { gpu, software, screen: scr, view, dpr: dprDev, cores, mem } = ctx.device;
-  track('game_ready', { load_ms: Math.round(performance.now()), quality: ctx.quality, quality_by: ctx.qualityBy, gpu, software, screen: scr, view, dpr_dev: dprDev, cores, mem });
+  track('game_ready', { load_ms: Math.round(performance.now()), quality: ctx.quality, quality_by: ctx.qualityBy, look: look.photo ? 'photo' : 'painted', gpu, software, screen: scr, view, dpr_dev: dprDev, cores, mem });
   const sample = createPerfSample({
     onSample: (s) => track('perf', { ...s, quality: ctx.quality, dpr: +ctx.post.pixelRatio.toFixed(2), cpu_bound: !!ctx.adaptive?.cpuBound, gpu, software, screen: scr }),
   });

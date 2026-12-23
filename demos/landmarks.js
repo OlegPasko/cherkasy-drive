@@ -60,7 +60,7 @@ say('рельєф і вулиці…');
 const ground = await buildGroundAsync({ scene: root, T, map, hf, strip: { A: st.A, B: st.B, y0: STRIP.y0, y1: STRIP.y1 }, renderer, mapUrl: '/assets/cherkasy/map.json' });
 const heightAt = ground.heightAt;
 ctx.groundAt = heightAt;
-const water = buildWater({ scene: root, T, renderer, shoreDist: ground.shoreDist, skirtWater: (dx) => dx > 0.15 });
+const water = buildWater({ scene: root, T, renderer, shoreDist: ground.shoreDist, skirtWater: (dx) => dx > 0.15, fine: ctx.graphics.look.photo > 0 });
 const wetBands = buildWetBands({ scene: root, T, segs: ground.wetSegs, isWater: ground.isWater });
 ctx.addSystem((dt) => { water.update(dt, camera); wetBands.update?.(dt); ground.update?.(dt, camera); }, 'water');
 

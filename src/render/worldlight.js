@@ -1,6 +1,8 @@
-// Two lights three has no object for (and a hold on what glows by itself: windows, signs), added to every lit material of the scene (three's own shader chunks, patched once
-// when this module loads, so it must load before the first material compiles; sky.js imports it):
+// Two lights three has no object for (and a hold on what glows by itself: windows, signs), added to every lit material of
+// the scene through three's own shader chunks:
 //
+//   installWorldLight()   patches the chunks, once; before the first material compiles (main.js createCore: a part of the
+//     photographic look, graphics.js). Never called, no shader carries any of it and createLampLight() gives null.
 //   cloudShade { x, y, z, w }   the clouds' shadows: large soft patches drifting over everything the sun lights, one tap of a
 //     small tiling texture (two octaves of noise, drawn here once). x, y: the drift (tiles), z: 1 / the tile's size (m),
 //     w: strength (0: none, no cost). sky.js writes it.
@@ -8,7 +10,7 @@
 //     ground (and where it comes from) into a texture seen from above; a lit material reads it once and gets one more light
 //     from it, so at night the road, the people on it, the cars and the walls beside it are lit, each by its own colour
 //     and shape, whatever the number of lamps. By day it is off and costs a compare.
-//     createLampLight({ renderer }) -> lampLight
+//     createLampLight({ renderer }) -> lampLight | null (not installed)
 //       lampLight.setLamps(L)       L: Float32Array, 8 a lamp: x, y (the head), z, height over the ground, half reach
 //                                   across and along the road (m), the road's direction (rad), power
 //       lampLight.setPower(i, k)    one lamp's power (a lamp a site cleared: 0)
@@ -31,7 +33,7 @@ import * as THREE from 'three';
 
 const CLOUD_CELLS = 16, CLOUD_CELL = 620; // noise cells across the tile, m a cell
 export const cloudShade = { x: 0, y: 0, z: 1 / (CLOUD_CELLS * CLOUD_CELL), w: 0 };
-const cloudMap = (() => {
+function makeCloudMap() {
   const N = 256, px = new Uint8Array(N * N), hash = (i, j, k) => { const s = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5453; return s - Math.floor(s); };
   const noise = (x, y, cells, k) => {
     const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, a = f * f * (3 - 2 * f), b = g * g * (3 - 2 * g), i1 = (i + 1) % cells, j1 = (j + 1) % cells;
@@ -43,14 +45,16 @@ const cloudMap = (() => {
   }
   const tex = new THREE.DataTexture(px, N, N, THREE.RedFormat); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.name = 'cloud shadows'; tex.needsUpdate = true; tex.isTexture = false; // (shared by reference, see above)
   return tex;
-})();
+}
 const lampNear = { x: 0, y: 0, z: 1 / 384, w: 0 }, lampFar = { x: 0, y: 0, z: 1 / 2400, w: 0 }; // x, y: the centre (world x, z); z: 1 / size; near.w: strength, far.w: the base level
 const SIZE = 512, NEAR = 384, FAR = 2400, BEAMS = 96, BEAM_LEN = 42, BEAM_W = 11;
-const map = new THREE.WebGLRenderTarget(SIZE, SIZE * 2, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false });
-map.texture.name = 'lamp light'; map.texture.isTexture = false; // (shared by reference, see above)
+let map = null; // the lamps' light (see above), from installWorldLight on
 
-{
-  const C = THREE.ShaderChunk;
+export function installWorldLight() {
+  if (map) return;
+  map = new THREE.WebGLRenderTarget(SIZE, SIZE * 2, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false });
+  map.texture.name = 'lamp light'; map.texture.isTexture = false; // (shared by reference, see above)
+  const C = THREE.ShaderChunk, clouds = makeCloudMap();
   C.lights_pars_begin = /* glsl */`uniform vec4 uCloudSh, uLampNear, uLampFar; uniform sampler2D tLampLight, tCloudSh;
 float cloudLight( vec3 viewPos ) {
 	if ( uCloudSh.w <= 0.0 ) return 1.0;
@@ -88,7 +92,7 @@ vec3 lampFlux( vec3 p ) {
 #endif
 
 #if ( NUM_SUN_LIGHTS > 0 ) && defined( RE_Direct )`);
-  for (const k of ['standard', 'physical', 'lambert', 'phong', 'toon']) if (THREE.ShaderLib[k]) Object.assign(THREE.ShaderLib[k].uniforms, { uCloudSh: { value: cloudShade }, tCloudSh: { value: cloudMap }, uLampNear: { value: lampNear }, uLampFar: { value: lampFar }, tLampLight: { value: map.texture } });
+  for (const k of ['standard', 'physical', 'lambert', 'phong', 'toon']) if (THREE.ShaderLib[k]) Object.assign(THREE.ShaderLib[k].uniforms, { uCloudSh: { value: cloudShade }, tCloudSh: { value: clouds }, uLampNear: { value: lampNear }, uLampFar: { value: lampFar }, tLampLight: { value: map.texture } });
 }
 
 // ---------------------------------------------------------------------------------------------- drawing the map
@@ -127,6 +131,7 @@ void main() {
 }`;
 
 export function createLampLight({ renderer }) {
+  if (!map) return null;
   const uTo = { value: new THREE.Vector4() };
   const mat = (name, vertexShader, fragmentShader) => new THREE.ShaderMaterial({ name, vertexShader, fragmentShader, uniforms: { uTo }, depthTest: false, depthWrite: false, toneMapped: false, fog: false, transparent: true,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor });

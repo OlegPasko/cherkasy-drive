@@ -1,5 +1,5 @@
 // node tests/graphics.test.mjs – the graphics settings (render/graphics.js): the player's choice, the game's own pick, the
-// groups set apart; the panel's copied line (ui/graphicspanel.js) and the reload on a lost context (ui/contextlost.js).
+// groups set apart, the look a load takes; the panel's copied line (ui/graphicspanel.js) and the reload on a lost context (ui/contextlost.js).
 import assert from 'node:assert/strict';
 import { createGraphicsSettings, GROUPS, LEVELS, LEVEL_NAMES } from '../src/render/graphics.js';
 import { browserName } from '../src/ui/graphicspanel.js';
@@ -49,6 +49,28 @@ assert.equal(createGraphicsSettings({ device: IRIS, storage: null }).level, 'med
 assert.equal(createGraphicsSettings({ device: IRIS, storage: { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); }, removeItem() {} } }).level, 'medium');
 { const g = createGraphicsSettings({ level: 'high', storage: store({ 'cd.quality': 'min', 'cd.graphics': '{"view":"min"}' }) }); assert.equal(g.level, 'high'); assert.equal(g.of('view'), 'high'); }
 { const g = createGraphicsSettings({ level: 'min', storage: store() }); assert.equal(g.next(+1), 'low'); assert.equal(g.next(-1), 'high'); }
+// --- the look of this load: photographic from medium on, for good; what the settings ask for since is `wanted`
+{
+  const UHD = { gpu: 'Intel UHD Graphics 620' }, at = (o, dev = IRIS, more = {}) => createGraphicsSettings({ device: dev, storage: store(o), now: () => T0, ...more });
+  for (const [q, photo, sites] of [['min', 0, 0.5], ['low', 0, 0.5], ['medium', 512, 1], ['high', 1024, 1]]) assert.deepEqual(at({ 'cd.quality': q }).look, { photo, sites }, q);
+  assert.deepEqual(at({}, UHD).look, { photo: 0, sites: 0.5 }, 'a weak card starts painted');
+  assert.deepEqual(at({ 'cd.quality': 'high', 'cd.graphics': '{"textures":"low"}' }).look, { photo: 0, sites: 0.5 }, 'the textures\' row decides');
+  assert.deepEqual(at({ 'cd.quality': 'low', 'cd.graphics': '{"textures":"high"}' }).look, { photo: 1024, sites: 1 });
+  // little memory: smaller pictures, unless the player set the row by hand
+  assert.deepEqual(at({ 'cd.quality': 'high' }, { ...IRIS, mem: 4 }).look, { photo: 512, sites: 0.5 });
+  assert.deepEqual(at({ 'cd.quality': 'low' }, { ...IRIS, mem: 4 }).look, { photo: 0, sites: 0.5 });
+  assert.deepEqual(at({ 'cd.quality': 'medium', 'cd.graphics': '{"textures":"high"}' }, { ...IRIS, mem: 4 }).look, { photo: 1024, sites: 1 });
+  assert.deepEqual(at({ 'cd.quality': 'high' }, IRIS, { painted: true }).look, { photo: 0, sites: 1 }, '?nolook');
+  // a change in play waits for the next load, and leaves the loading screen its note
+  const s = store({ 'cd.quality': 'high' }), g = createGraphicsSettings({ device: IRIS, storage: s, now: () => T0 });
+  assert.ok(!g.stale); assert.equal(s.getItem('cd.look'), null);
+  g.setLevel('low'); assert.ok(g.stale); assert.equal(g.look.photo, 1024); assert.equal(g.wanted.photo, 0); assert.equal(s.getItem('cd.look'), 'painted');
+  g.setLevel('min'); assert.equal(createGraphicsSettings({ device: IRIS, storage: s, now: () => T0 }).look.photo, 0);
+  g.setGroup('textures', 'high'); assert.ok(!g.stale); assert.equal(s.getItem('cd.look'), null);
+  g.setLevel('low', 'auto'); assert.equal(s.getItem('cd.look'), 'painted'); g.setAuto(); assert.equal(g.level, 'low'); assert.equal(s.getItem('cd.look'), 'painted');
+  const low = at({ 'cd.quality': 'low' }); low.setLevel('min'); assert.ok(!low.stale, 'the two lowest levels load the same');
+  const demo = store(); createGraphicsSettings({ level: 'min', storage: demo }); assert.equal(demo.m.size, 0, 'a demo\'s fixed level leaves no note');
+}
 for (const t of [...Object.values(LEVEL_NAMES), ...Object.values(GROUPS).flatMap((x) => [x.name, x.hint])]) assert.ok(!t.includes('—'), t);
 assert.equal(LEVELS.length, Object.keys(LEVEL_NAMES).length);
 

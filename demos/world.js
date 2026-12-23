@@ -17,7 +17,8 @@ const say = (f, text) => { overlay.querySelector('.msg').textContent = text; ove
 const ctx = createCore({ container: $('app') });
 const { scene, camera, input, renderer } = ctx;
 const tLoad = performance.now();
-const world = await buildCherkasy({ scene, renderer, onProgress: say });
+const world = await buildCherkasy({ scene, renderer, look: ctx.graphics.look, onProgress: say });
+if (world.photo?.clouds) { ctx.sky.setClouds(world.photo.clouds); ctx.sky.setCloudShade(0.62); }
 ctx.groundAt = (x, z) => world.groundHeight(x, z);
 
 const fly = createFlyCamera(camera, input, { speed: 40, groundAt: (x, z) => world.groundHeight(x, z, camera.position.y + 2) });

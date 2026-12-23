@@ -2,11 +2,11 @@
 // tools/cherkasy/build_map.mjs; map data (c) OpenStreetMap contributors, ODbL). Frame: +x north-east (toward the
 // Dnipro), +z south-east (down bul. Shevchenka), origin at Soborna square, y up, the river plane at WATER_Y.
 //
-//   buildCherkasy({ scene, renderer, onProgress?(fraction 0..1, text), params?, textureScale = 1, quality = 'high' }) -> Promise<world>
-//     textureScale: the hand-built sites' big painted textures at this share of their size (0.5 on the lower graphics
-//       levels and on machines with little memory, main.js), for this load; world/release.js has the rest of the page's
-//       copies gone once the card has them
-//     quality: the level at the start: below 'high' the ground's photographs load at half size (a later change keeps them)
+//   buildCherkasy({ scene, renderer, onProgress?(fraction 0..1, text), params?, look = { photo: 1024, sites: 1 } }) -> Promise<world>
+//     look: what the settings chose for this load (render/graphics.js G.look). photo: the size of the ground's pictures;
+//       0: the painted look – no picture is downloaded, and the materials, trees, water and lamps built here all work on
+//       their stand-ins. sites: the hand-built sites' big painted textures at this share of their size (world/release.js,
+//       which also has the page's copies gone once the card has them)
 //     params: URLSearchParams (default location.search): notraffic, nopeds, blood (blood on pedestrian hits), coll (collision wireframe), cam=x,y,z,tx,ty,tz
 //       nostreet (no street furniture: the A/B switch for its cost)
 //       nodoorclear (street props, generated trees and shrubs stand in front of doors as they fall: the A/B switch
@@ -56,9 +56,8 @@
 // must be listed in GROUND_SITES: the others run while the ground workers do, with `ground` still null.
 import * as THREE from 'three';
 import { nightFactor } from '../../render/daylight.js';
-import { loadCityTextures } from '../../kit/textures.js';
+import { loadCityTextures, WALL_LAYERS } from '../../kit/textures.js';
 import { loadPhotoTextures, dressWalls } from '../../kit/photo.js';
-import { WALL_LAYERS } from '../../kit/textures.js';
 import { dropBuilt } from '../../kit/mesh.js';
 import { createFacadeMaterial } from '../facade.js';
 import { createDetailMaterial } from '../materials.js';
@@ -172,7 +171,7 @@ DETAIL.low.lamps = DETAIL.min.lamps = { on: false };
 // spawn: vul. Serzhanta Zhuzhomy, the far kerb across from tower No 4 (zhuzhoma.js), looking at it
 const SPAWN = [886, 506], SPAWN_LOOK = [831, 530], CAR_DIR = [-0.55, -0.83];
 
-export async function buildCherkasy({ scene, renderer, onProgress = null, params = new URLSearchParams(globalThis.location?.search ?? ''), textureScale = 1, quality = 'high' }) {
+export async function buildCherkasy({ scene, renderer, onProgress = null, params = new URLSearchParams(globalThis.location?.search ?? ''), look = { photo: 1024, sites: 1 } }) {
   const t0 = performance.now(), stages = {};
   let tPrev = t0;
   const stage = (name, f, text) => {
@@ -186,10 +185,10 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   // undefined until it lands, then the parsed file, or null if there is none
   let streetData;
   const streetP = params.has('nostreet') ? null : asset('map_street.json').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => (streetData = d));
-  // the photographic textures (?nolook: none, the procedural look): beside the map; a strip that fails is just missing
+  // the photographic textures, beside the map; a strip that fails is just missing
   const [T, photo, map, buildingsJson, demBuf, S] = await Promise.all([
     loadCityTextures(renderer),
-    params.has('nolook') ? {} : loadPhotoTextures({ renderer, small: quality !== 'high' }),
+    look.photo ? loadPhotoTextures({ renderer, ground: look.photo }) : {},
     asset('map.json').then((r) => r.json()),
     asset('map_buildings.json').then((r) => r.json()),
     asset('dem.bin').then((r) => r.arrayBuffer()),
@@ -269,7 +268,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   const base = { root, T, map, solids: collision, zips, heightAt: hf.heightAt, ground: null, geo, facadeMat, detailMat, railLevel };
   const before = new Set(root.children); // what the sites add is theirs (farcull.js); the ground and buildings land meanwhile
   // each site's painted canvases go, or shrink first, as soon as it is built: all of them at once are 600 MB
-  const release = createReleaser({ scale: textureScale }), taken = new Set(before);
+  const release = createReleaser({ scale: look.sites }), taken = new Set(before);
   const settle = () => { for (const o of root.children) if (!taken.has(o)) { taken.add(o); guard('release', () => release.take(o)); } };
   const landmarks = S.landmarks?.buildLandmarks ? guard('landmarks', () => S.landmarks.buildLandmarks(base), {}) : {};
   const yalynka = S.yalynka?.buildYalynka ? guard('yalynka', () => S.yalynka.buildYalynka(base), {}) : {};
@@ -338,12 +337,12 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   await nextFrame();
 
   // water: the reservoir surface, wet bands along the embankments, ponds on the plateau
-  const water = buildWater({ scene: root, T, renderer, shoreDist: ground.shoreDist, skirtWater: (dx) => dx > 0.15 });
+  const water = buildWater({ scene: root, T, renderer, shoreDist: ground.shoreDist, skirtWater: (dx) => dx > 0.15, fine: !!look.photo });
   const wet = buildWetBands({ scene: root, T, segs: ground.wetSegs, isWater: ground.isWater, chunk: 1024 });
   for (const m of wet.meshes) ground.drawDist.add(m, 'wet'); // the shore out of sight or far away is not drawn
   for (const m of wet.foams) ground.drawDist.add(m, 'foam');
   if (fences) water.reflectSkip(fences.root); // the fences stay out of the river mirror: nobody sees them there
-  const ponds = buildPonds({ scene: root, map, heightAt });
+  const ponds = buildPonds({ scene: root, map, heightAt, fine: !!look.photo });
 
   // trees: generated spots + the sites' own plantings; trunks become switchable collision cylinders
   const occ = footprintRaster(B.footprints, map.region);
@@ -410,7 +409,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   // off the sites' own ground (their clear areas and decks), buildings and trunks; the poles join the collision world
   // The file is a 25th of the map's size, so it is here by now; on a link where it is not, the game starts without it
   // and the furniture is built when it lands (below; the collision grid rebuilds itself on the next query).
-  const lampLight = renderer && !params.has('nolamps') ? createLampLight({ renderer }) : null;
+  const lampLight = renderer && !params.has('nolamps') ? createLampLight({ renderer }) : null; // (null in the painted look too: the lamps have their pools)
   const mkStreet = (d) => (d ? guard('street furniture', () => buildStreet({ scene: root, data: d, map, heightAt, ground, solids: collision, occ, spots, doors: doorClear,
     clear: [landmarks, ...sites].filter((s) => s.clear).map((s) => s.clear), decks: sites.filter((s) => s.deckAt).map((s) => s.deckAt), detailMat, lampLight })) : null);
   let street = mkStreet(streetData), streetDetail = null;

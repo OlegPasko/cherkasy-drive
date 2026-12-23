@@ -101,15 +101,16 @@ export function createDetailMaterial(T = null) {
   else if (dp == ${DP.GRATE}) { vec2 f = fract(dUv * 8.0); diffuseColor.rgb *= 0.6 + 0.4 * step(0.3, min(f.x, f.y)); dRough = 0.6; dMetal = 0.5; }
   else if (dp == ${DP.WIRE}) { diffuseColor.rgb *= 0.5; dRough = 0.5; dMetal = 0.6; }
   else if (dp == ${DP.ROOFMETAL} || dp == ${DP.SLATE}) {
-    dRough = dp == ${DP.SLATE} ? 0.95 : 0.55;
 #ifdef HAS_WALLS
+    dRough = dp == ${DP.SLATE} ? 0.95 : 0.55;
     vec3 along = normalize(cross(vec3(0.0, 1.0, 0.0), dN) + vec3(1e-5, 0.0, 0.0)), down = cross(dN, along);
     vec2 ruv = vec2(dot(vDWPos, along), dot(vDWPos, down)) / (dp == ${DP.SLATE} ? 2.1 : 2.6);
     float layer = dp == ${DP.SLATE} ? ${WALLS.slate}.0 : ${WALLS.metal}.0;
     vec3 rt = texture(tWalls, vec3(ruv, layer)).rgb;
     diffuseColor.rgb *= rt * (dp == ${DP.SLATE} ? 2.7 : 1.95) * (0.8 + 0.4 * dn);
-#else
-    diffuseColor.rgb *= 0.95 + 0.1 * dn;
+#else // no pictures: bare zinc and painted sheet
+    if (dp == ${DP.SLATE}) { diffuseColor.rgb *= 0.9 + 0.2 * dn; dRough = 0.45; dMetal = 0.65; }
+    else { diffuseColor.rgb *= 0.95 + 0.1 * dn; dRough = 0.7; }
 #endif
   }
   else if (dp == ${DP.LIGHT}) { dEmit += diffuseColor.rgb * (0.15 + 3.0 * nightFactor); }
