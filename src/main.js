@@ -13,7 +13,8 @@
 //             graphics (render/graphics.js: the level, the groups of settings a player set apart), quality, qualityBy,
 //             setQuality('min' | 'low' | 'medium' | 'high', by = 'user' | 'auto') – everything to that level,
 //             setGraphics(group, level) – one group (view, resolution, plants, shadows, ...) apart, autoGraphics() – back
-//             to the game's own pick; all three emit 'quality',
+//             to the game's own pick; all three emit 'quality' (a group that waits for the next load, textures: 'graphics'),
+//             lost: the graphics card dropped the game (ui/contextlost.js): start() does nothing any more,
 //             drawn { calls, triangles, work }: the last frame's, every pass of it (work: its JS, ms; the graphics panel)
 //             step(dt), start(), stop(), resize() }
 //     The player's own choice of a level (G, F9, the graphics panel) always wins; without one the game picks, and while the
@@ -43,7 +44,7 @@
 import * as THREE from 'three';
 import { createRenderer, warmupShaders } from './render/renderer.js';
 import { unifyMaterials, warmupDraws } from './render/warmup.js';
-import { createGraphicsSettings, LEVELS } from './render/graphics.js';
+import { createGraphicsSettings, GROUPS, LEVELS } from './render/graphics.js';
 import { createPostProcessing } from './render/post.js';
 import { createAdaptiveRes } from './render/adaptive.js';
 import { createPerfSample } from './render/perfsample.js';
@@ -108,20 +109,26 @@ export function createCore({ container = document.body, quality = null, preset =
       return () => { const i = systems.indexOf(entry); if (i >= 0) systems.splice(i, 1); };
     },
     setQuality(q, by = 'user') {
+      const dpr = post.pixelRatio;
       if (!graphics.setLevel(q, by)) return;
       applyGraphics();
+      ctx.adaptive?.restart(by === 'auto' ? { grace: 5, dpr } : {}); // the game's own step keeps the softer image it had come to: the full one would first slow the slow machine down
       track('quality', { quality: q, by: graphics.by });
       events.emit('quality', q);
     },
     setGraphics(group, q) {
+      const dpr = post.pixelRatio;
       if (!graphics.setGroup(group, q)) return;
-      applyGraphics();
       track('graphics', { group, quality: q, level: graphics.level });
+      if (GROUPS[group].reload) { events.emit('graphics'); return; } // nothing changes before the next load
+      applyGraphics(group);
+      if (group === 'resolution') ctx.adaptive?.restart(); else if (group === 'effects') ctx.adaptive?.restart({ grace: 5, dpr }); else ctx.adaptive?.settle();
       events.emit('quality', graphics.level);
     },
     autoGraphics() {
       graphics.setAuto();
       applyGraphics();
+      ctx.adaptive?.restart();
       track('quality', { quality: graphics.level, by: 'auto' });
       events.emit('quality', graphics.level);
     },
@@ -159,6 +166,7 @@ export function createCore({ container = document.body, quality = null, preset =
       daylight.setPreset(TIME_CYCLE[(i + 1) % TIME_CYCLE.length], blendSec);
     },
     start() {
+      if (ctx.lost) return; // the graphics card dropped the game (ui/contextlost.js): nothing draws on this page any more
       let last = performance.now();
       let work = 0;
       renderer.setAnimationLoop((t) => {
@@ -182,9 +190,12 @@ export function createCore({ container = document.body, quality = null, preset =
     },
   };
 
-  function applyGraphics() {
-    const of = graphics.of;
-    post.setQuality(of('effects'), of('resolution')); sky.setQuality(of('effects')); sky.setReach(REACH[of('view')]); shadows.setQuality(of('shadows'));
+  function applyGraphics(group = null) { // null: all of it (post.setQuality puts the full resolution back)
+    const of = graphics.of, on = (...g) => !group || g.includes(group);
+    if (on('effects', 'resolution')) post.setQuality(of('effects'), of('resolution'));
+    if (on('effects')) sky.setQuality(of('effects'));
+    if (on('view')) sky.setReach(REACH[of('view')]);
+    if (on('shadows')) shadows.setQuality(of('shadows'));
     post.resetHistory();
   }
   applyGraphics();
@@ -206,7 +217,6 @@ export function createCore({ container = document.body, quality = null, preset =
         track('adaptive_res', { dpr: s.dpr, step: s.to, reason: s.reason, quality: ctx.quality });
       },
     });
-    events.on('quality', () => ctx.adaptive.restart());
   } else ctx.adaptive = null;
 
   const ro = new ResizeObserver(() => ctx.resize());
@@ -252,7 +262,7 @@ export async function startGame({ container = document.getElementById('app') || 
   const params = new URLSearchParams(globalThis.location?.search || '');
   const ctx = createCore({ container, adaptive: !params.has('noadapt') });
   const { scene, camera, input, renderer } = ctx;
-  watchContext({ canvas: renderer.domElement, graphics: ctx.graphics, onLost: ({ again }) => { ctx.stop(); track('context_lost', { gpu: ctx.device.gpu, quality: ctx.quality, again, s: Math.round(ctx.time) }); } });
+  watchContext({ canvas: renderer.domElement, graphics: ctx.graphics, onLost: ({ again }) => { ctx.lost = true; ctx.stop(); track('context_lost', { gpu: ctx.device.gpu, quality: ctx.quality, again, s: Math.round(ctx.time) }); } });
   ctx.sky.update(0, camera); ctx.post.render(0); // one frame of the bare sky under the loading screen: the post chain's programs are built while the map downloads
 
   // world: the city, or (?testworld, or no city in the build) the flat test world
@@ -367,6 +377,7 @@ export async function startGame({ container = document.getElementById('app') || 
   hud.onGraphics = () => gfx.toggle();
   hud.onHelp = (on) => { if (on) gfx.close(); };
   ctx.events.on('quality', () => { perf.restart(); gfx.refresh(); }); // F9 too, not only G
+  ctx.events.on('graphics', () => gfx.refresh()); // a group that waits for the next load
   // the photo mode (P): the world freezes, the HUD hides, a free camera; Esc / P back to the car's camera
   const photo = createPhotoMode({ ctx, world, camera, input, renderer, post: ctx.post,
     canOpen: () => !hud.map.isOpen && !quests.isOpen && !news?.isOpen && !warn?.isOpen });

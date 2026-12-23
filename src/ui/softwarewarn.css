@@ -2,6 +2,7 @@
 .sw-warn { position: fixed; inset: 0; z-index: 31; display: grid; place-items: center; padding: 16px; box-sizing: border-box;
   background: rgba(6, 8, 13, .55); opacity: 0; transition: opacity .3s; }
 .sw-warn.on { opacity: 1; }
+.sw-warn.sw-lost { z-index: 60; } /* contextlost.js: over the loading screen and its consent card (40) too */
 .sw-card { width: min(600px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; padding: 22px 26px 18px;
   border-radius: 14px; border: 1px solid rgba(255, 138, 76, .6); background: rgba(12, 16, 26, .93); color: #e8eef7;
   font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 18px 60px rgba(0, 0, 0, .55);

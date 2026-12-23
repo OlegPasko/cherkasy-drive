@@ -15,6 +15,7 @@
 //   curbSpot(map, x, z, maxR?) -> { x, z, d } | null: the point on the nearest motor road's edge toward (x, z)
 // A quest: { id, title, icon, blurb, reward, rewardAll, cards: [{ id, title, icon, ll: [lat, lon], hint, story,
 //            source: { name, url }, at?: [lat, lon] (where the light stands, when the road beside the place is not it) }] }
+import { localStore } from '../core/storage.js';
 import * as THREE from 'three';
 import { FRAME_OF } from '../world/cherkasy/frame.js';
 import { cue } from '../audio/cue.js';
@@ -59,7 +60,7 @@ function fadeTex() { // the light's wall: bright at the ground, gone at the top 
   return new THREE.CanvasTexture(c);
 }
 
-export function createQuests({ world, player, scene, hud = null, reward = null, quests = QUESTS, storage = globalThis.localStorage,
+export function createQuests({ world, player, scene, hud = null, reward = null, quests = QUESTS, storage = localStore(),
   container = globalThis.document?.body }) {
   const map = world?.cherkasy?.map;
   const frame = map?.frame ? FRAME_OF(map) : null;

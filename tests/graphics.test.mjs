@@ -83,5 +83,17 @@ for (const [ua, name] of [
   assert.equal(reloads, 2, 'a tab in the background waits'); assert.equal(mine.level, 'high', 'the player\'s choice stays');
   q.doc.hidden = false; q.D.visibilitychange();
   assert.equal(reloads, 3); assert.ok(!q.D.visibilitychange); assert.deepEqual(seen, [false, true, false]);
+  // a reload that cannot be remembered would look like the first one for ever: the card instead, at once
+  for (const s of [{ getItem: () => null, setItem() { throw new Error('read-only'); } }, { getItem: () => null, setItem() {} }, null]) {
+    const w = page(); watchContext({ canvas: w.canvas, container: w.container, graphics: mine, storage: s, now: () => t, reload: () => reloads++ }); w.lose();
+    assert.equal(w.els.length, 1); assert.equal(reloads, 3, 'no reload by itself');
+  }
+}
+// --- a browser that refuses storage throws on the very property
+{
+  const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('SecurityError'); } });
+  assert.equal(createGraphicsSettings({ device: IRIS }).level, 'medium', 'the game starts without storage');
+  if (own) Object.defineProperty(globalThis, 'localStorage', own); else delete globalThis.localStorage;
 }
 console.log('graphics ok');

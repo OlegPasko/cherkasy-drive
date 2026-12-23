@@ -140,10 +140,21 @@ const fmt = (log) => log.map((s) => `${s.t.toFixed(0)}s:${s.dpr}/${s.reason}`).j
   ok(m.f === 1 && m.ares.level === 0 && !m.ares.locked, 'restart (quality change): full resolution, unlocked');
   m.run(9);
   ok(m.log.length === n, 'and a fresh 10 s grace');
-  // stepped intervals over MAX_DT (tick(), a breakpoint) never count as slowness
+  // an interval over MAX_DT among quick ones (a breakpoint, a stall) never counts as slowness
   const s = machine({ hz: 60, cpu: 0.004, gpu: 0.006 });
-  for (let i = 0; i < 200; i++) s.ares.update(0.5, true);
-  ok(s.log.length === 0, 'long gaps are ignored');
+  s.run(12); for (let i = 0; i < 60; i++) { s.ares.update(i % 2 ? 0.9 : 5, true); s.run(0.6); }
+  ok(s.log.length === 0, `long gaps are ignored (${fmt(s.log)})`);
+  // a machine at 3 fps: there every interval is that long
+  const w = machine({ hz: 60, cpu: 0.004, gpu: 0.33 }).run(60);
+  ok(w.log.length >= 2 && w.log.every((x) => x.reason === 'slow') && w.f < 1, `3 fps: the resolution goes down (${fmt(w.log)})`);
+  const c = machine({ hz: 60, cpu: 0.33, gpu: 0.02 }).run(30);
+  ok(c.log.length === 0 && c.ares.cpuBound && c.ares.atFloor, '3 fps of JS: CPU-bound, and said so');
+  // the game's own step down a level keeps the resolution it had come to, a player's choice starts at the full one
+  const k = machine({ hz: 60, cpu: 0.004, gpu: 0.045 }).run(60), had = k.ares.dpr;
+  k.setBase(1.25); k.ares.restart({ grace: 5, dpr: had });
+  ok(had < 1.25 && k.ares.dpr <= had + 0.02 && k.ares.dpr < 1.25 && Math.abs(k.f * 1.25 - k.ares.dpr) < 1e-6, `an automatic step: ${had} -> ${k.ares.dpr}`);
+  k.gpu = 0.004; k.run(90); ok(k.f === 1, `and comes back to full once there is room (${fmt(k.log.slice(-3))})`);
+  k.ares.restart(); ok(k.f === 1 && k.ares.level === 0, 'a level chosen by hand: full resolution');
   // a resize mid gain check drops the check; another display starts over (locks and failed steps forgotten)
   const r = machine({ hz: 30, cpu: 0.004, gpu: 0.012 });
   r.run(15); // the first step down is pending its gain check
@@ -211,6 +222,14 @@ const fmt = (log) => log.map((s) => `${s.t.toFixed(0)}s:${s.dpr}/${s.reason}`).j
   const p4 = createPerfHint({ container, getQuality: () => aq2, setQuality: (x) => { aq2 = x; }, auto: () => true, canAdapt: () => true });
   run(p4, 40, 20);
   ok(aq2 === 'high', 'auto waits for the adaptive floor');
+  // unplayable: nobody waits for the resolution's steps, and the level falls by two when it is that bad
+  run(p4, 7, 12); ok(aq2 === 'medium', `12 fps: a level down in 6 s, whatever the resolution can still do (${aq2})`);
+  aq2 = 'high'; p4.restart(); run(p4, 5 + 8, 3); ok(aq2 === 'low', `3 fps: two levels at once (${aq2})`);
+  run(p4, 5 + 8, 3); ok(aq2 === 'min', 'and never past the lowest');
+  // a pause is one long gap, not a slow machine
+  let aq3 = 'high'; const p5 = createPerfHint({ container, getQuality: () => aq3, setQuality: (x) => { aq3 = x; }, auto: () => true });
+  run(p5, 12, 60); for (let i = 0; i < 40; i++) { clock += i % 2 ? 900 : 4000; p5.update(); run(p5, 0.6, 60); }
+  ok(aq3 === 'high', 'pauses do not count');
   performance.now = realNow;
 }
 

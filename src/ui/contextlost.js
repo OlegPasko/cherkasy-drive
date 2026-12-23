@@ -3,23 +3,26 @@
 // (world/release.js). So the page reloads, once the tab is in front; the car comes back where it was (main.js saves its
 // spot). While the level is the game's own pick it goes one step down first: most often it was the memory. A card that
 // drops the game again within AGAIN of such a reload would go round for ever: then nothing reloads by itself, a card
-// says what happened and offers a start at the lowest level.
+// says what happened and offers a start at the lowest level. The same where the reload could not be remembered (no
+// session storage, or a read-only one).
 //
 //   watchContext({ canvas, container, graphics (render/graphics.js), onLost?({ again }), reload?, storage?, now? }) -> { dispose() }
-// The card wears ui/softwarewarn.css.
+// The card wears ui/softwarewarn.css; it lies over everything, the loading screen included.
+import { sessionStore } from '../core/storage.js';
+
 export const LOST_KEY = 'cd.contextlost'; // when this tab last reloaded for it
 const AGAIN = 3 * 60e3;
 
 export function watchContext({ canvas, container = globalThis.document?.body, graphics, onLost = null, reload = () => globalThis.location.reload(),
-  storage, now = Date.now }) {
+  storage = sessionStore(), now = Date.now }) {
   const doc = container.ownerDocument;
-  try { storage ??= globalThis.sessionStorage; } catch { /* storage off: always the card */ }
   const read = () => { try { return +storage.getItem(LOST_KEY) || 0; } catch { return Infinity; } };
-  const go = () => { try { storage?.setItem(LOST_KEY, String(now())); } catch { /* storage off */ } reload(); };
+  const mark = () => { try { storage.setItem(LOST_KEY, String(now())); return read() < Infinity && read() > 0; } catch { return false; } };
+  const go = () => { mark(); reload(); };
 
   function card() {
     const el = doc.createElement('div');
-    el.className = 'sw-warn on';
+    el.className = 'sw-warn sw-lost on';
     el.innerHTML = `<div class="sw-card" role="alertdialog" aria-label="Відеокарта зупинила гру">
       <div class="sw-tag">УВАГА</div>
       <h3>Відеокарта знову зупинила гру</h3>
@@ -39,7 +42,7 @@ export function watchContext({ canvas, container = globalThis.document?.body, gr
     globalThis.document?.exitPointerLock?.();
   }
   function lost() {
-    const again = !(now() - read() > AGAIN);
+    const again = !(now() - read() > AGAIN) || !mark();
     onLost?.({ again });
     if (again) { card(); return; }
     if (graphics.by === 'auto' && graphics.level !== 'min') graphics.setLevel(graphics.next(-1), 'auto');

@@ -30,7 +30,9 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   - `adaptive.js` – adaptive resolution: when the real frame interval stays over 1/48 s and the CPU is not the limit, it
     lowers the render pixel ratio in ~0.2 steps (1.6 → 1.4 → 1.2 → 1.0 …) down to `post.minDpr` – the level's own floor (`RES` in
     `post.js`: 0.85 at high, 0.7 medium, 0.5 low, 0.4 min), at most 0.7 on a window over 1300 CSS px high and 0.5 over 1900 –
-    and gives it back once there is room; reset on every quality change, never saved. `?noadapt` turns it off.
+    and gives it back once there is room; reset when the player picks a level, kept when the game steps one down itself,
+    never saved. A pause is an interval that stands out from those before it, so a machine at 3 fps counts as slow.
+    `?noadapt` turns it off.
   - `gpuinfo.js` – what the game runs on (`renderer.userData.caps.device`, `ctx.device`): the graphics card's short name,
     whether the browser draws in software, the screen, cores. `perfsample.js` – the real frame rate after 60 s and 300 s of
     play. Both go to analytics (`game_ready`, `perf`), so slow machines can be told by their hardware; `tests/perfsample.test.mjs`.
@@ -64,7 +66,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     450 m at min / low / medium a site holding a `places.js` building is hidden and drawn as plain city-generator boxes on its
     footprints, at the model's height and wall colour, merged per 512 m cell; landmarks with a telling silhouette are kept), the
     ground (`ground.js setDetail({ near })`: below high every unit is its far sheet and only the full tiles' 128 m pieces round
-    the camera lie on top), people, traffic and signal draw reach (`setDrawDistance`; the simulation, mission actors and the
+    the camera lie on top; the sheet stands a hair behind its place there, or the two would fight for the same pixels), people, traffic and signal draw reach (`setDrawDistance`; the simulation, mission actors and the
     traffic's on-screen logic stay the same), the river mirror (off at min / low, 8 Hz at a smaller size at medium) and the facade
     window detail (`facadeMat.setDetail`). 'high' is the full picture, every module's default. Trees and buildings keep their
     colliders at every level. `tests/graphics.test.mjs`, `tests/weakpc.test.mjs`.
@@ -78,7 +80,8 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     not read or write its geometry after the load: mark what you animate `DynamicDrawUsage`, a texture you paint again
     `tex.userData.live = true`, a whole object `userData.live`; a root that moves `userData.moves = true` (farcull keeps it in the graph).
     A lost WebGL context therefore cannot be restored: `ui/contextlost.js` reloads the page (the car comes back to its spot; the
-    game's own level goes one step down), and a second loss within 3 minutes shows a card instead of looping.
+    game's own level goes one step down), and a second loss within 3 minutes, or a reload it could not note down, shows a card
+    instead of looping.
   - `stillmatrix.js` – three recomposes every object's matrix each frame; here an object whose position, rotation and scale have
     not changed keeps it (`Object3D.updateMatrix` patched on import; `tests/stillmatrix.test.mjs` plays the same scene both ways).
   - Weak machines, what to watch: draw calls first (25–40 µs each on a slow processor), then the number of objects in the graph,
@@ -673,8 +676,8 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     and a nameless "?" badge («Невідома пам’ятка» on hover), and only visited sights light up gold with their emoji and
     name (`painter.refresh(place)` repaints the tiles under one when it is found). The phone page marks every place.
   - `perfhint.js` – watches the real frame rate, once the adaptive resolution has nothing lower left to try: while the
-    level is the game's own pick it lowers it one step by itself after ~10 s under 40 fps (~6 s under 25) and says so in
-    a pill at the bottom; after the player has chosen a level it only offers a simpler one there (after ~6 s under 40 fps), and
+    level is the game's own pick it lowers it one step by itself after ~10 s under 40 fps (~6 s under 25; under 15 without
+    waiting for the resolution, under 8 by two levels) and says so in a pill at the bottom; after the player has chosen a level it only offers a simpler one there (after ~6 s under 40 fps), and
     while that offer stands G takes it; otherwise G opens the graphics panel. F9 cycles the levels upward.
   - `graphicspanel.js` (+ css) – the «Графіка» panel; `contextlost.js` – the reload after a lost WebGL context.
   - `bigmap.js` – the full-screen map on M: north up, wheel / drag / arrows or the + / − buttons, street names along the streets, sight and

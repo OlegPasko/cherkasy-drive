@@ -50,7 +50,7 @@
 import * as THREE from 'three';
 import { WATER_Y } from '../water.js';
 import { patchMaterial } from '../materials.js';
-import { decalBias } from '../../render/renderer.js';
+import { decalBias, isReversedDepth } from '../../render/renderer.js';
 import { mergeGeometries, cellRanges, releaseArrays } from '../../kit/batch.js';
 import { ringPts, triangulate, area2, bboxOf, BitRaster, packGeometry, unpackGeometry, inWorker } from './geo.js';
 import { createDrawDistance } from '../drawdist.js';
@@ -179,7 +179,8 @@ vec3 groundColour() {
 `;
 
 // far: null for the full tiles; for the far sheets { ids, ids2: { value: DataArrayTexture } (the uniforms themselves:
-// assemble swaps the textures in when the far data arrives), x, z (the unit grid's corner), size (a unit's) }
+// assemble swaps the textures in when the far data arrives), x, z (the unit grid's corner), size (a unit's), back: {
+// value } (how far a sheet stands behind its place, as a share of the distance; polygon offset does the slope) }
 export function createGroundMaterial(T, strip = null, far = null) {
   const mat = new THREE.MeshStandardMaterial();
   mat.name = far ? 'cherkasy-ground-far' : 'cherkasy-ground'; mat.roughness = 0.9; mat.metalness = 0;
@@ -191,13 +192,14 @@ export function createGroundMaterial(T, strip = null, far = null) {
   };
   if (far) {
     mat.defines = { ...mat.defines, GROUND_FAR: '' };
-    U.gIds = far.ids; U.gIds2 = far.ids2; U.gFar = { value: new THREE.Vector3(far.x, far.z, 1 / far.size) };
+    U.gIds = far.ids; U.gIds2 = far.ids2; U.gFar = { value: new THREE.Vector3(far.x, far.z, 1 / far.size) }; U.gBack = far.back ?? { value: 0 };
   }
   return patchMaterial(mat, far ? 'cherkasy-ground-far-v2' : 'cherkasy-ground-v2', (sh) => {
     for (const name in U) sh.uniforms[name] = U[name];
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGW;\nattribute float aSurf;\nvarying float vSurf;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = aSurf;\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    if (far) sh.vertexShader = 'uniform float gBack;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef USE_REVERSED_DEPTH_BUFFER\n\tgl_Position.z *= 1.0 - gBack;\n#endif');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\n' + GROUND_GLSL)
       .replace('#include <map_fragment>', '#include <map_fragment>\n  gRough = 0.9;\n  diffuseColor.rgb *= groundColour();')
@@ -648,7 +650,12 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
     return t;
   };
   const ids = { value: idArray(1, 1) }, ids2 = { value: idArray(1, 1) }, scratch = {}, at = new THREE.Vector3();
-  const farMat = createGroundMaterial(T, strip, { ids, ids2, x: G.ox, z: G.oz, size: UNIT });
+  const back = { value: 0 }, farMat = createGroundMaterial(T, strip, { ids, ids2, x: G.ox, z: G.oz, size: UNIT, back });
+  // Under the pieces (detail.near) a sheet lies in the very same plane wherever it is exact, and the two would fight for
+  // every pixel: there it gives way, by the slope of a pixel or two and a hair of the distance. At 'high' the two are
+  // never drawn over each other, and the sheet stays where it is.
+  farMat.polygonOffsetFactor = 2; farMat.polygonOffsetUnits = isReversedDepth(renderer) ? 0 : 8;
+  const giveWay = (on) => { farMat.polygonOffset = on; back.value = on ? 8e-5 : 0; };
   // the far program compiles with the first frame (a zero-area triangle draws it), not when the first unit turns far
   // in the middle of a drive
   const warmGeo = new THREE.BufferGeometry();
@@ -816,7 +823,7 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
     meshes: () => [...all.filter((m) => m !== farGroup), ...farAll.filter((m) => m !== warm)],
     // the units that get a far version: [[i, j, coarse map?]] (heavy enough, and wholly on the finely draped ground)
     farUnits: () => [...units.values()].filter((u) => u.tris >= FAR_MIN && G.fine(u.key)).map((u) => [u.i, u.j, u.tris < FAR_FINE]),
-    setDetail({ far = Infinity, near = Infinity, ...dist } = {}) { detail.far = far ?? Infinity; detail.near = near ?? Infinity; dd.set({ kerbs: Infinity, paint: Infinity, ...dist }); dirty = true; },
+    setDetail({ far = Infinity, near = Infinity, ...dist } = {}) { detail.far = far ?? Infinity; detail.near = near ?? Infinity; giveWay(detail.near < Infinity); dd.set({ kerbs: Infinity, paint: Infinity, ...dist }); dirty = true; },
     lod: () => ({ units: units.size, capable: [...units.values()].filter((u) => u.far).length, far: lod.far, made: lod.made, pieces: { made: lod.pieces, held: pieces.size, drawn: [...pieces].filter((q) => q.on).length }, build: lod.build, maps: lod.maps, detail: { ...detail }, chunks: dd.stats(),
       drawn: root.children.length - 1 + farGroup.children.length - (farGroup.children.includes(warm) ? 1 : 0), meshes: all.length - 1 + farAll.length - 1 }) };
 }

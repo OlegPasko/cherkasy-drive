@@ -10,8 +10,10 @@
 //     ares.update(dt, active, work?)  one real animation-frame interval in seconds (NOT the clamped sim dt, NOT tick()
 //                              steps); active = false while nothing renders (map open, hidden tab): the watch restarts;
 //                              work: the frame's own JS time in seconds (the whole step, draw submission included)
-//     ares.restart(grace?)     back to full resolution, unlocked, nothing counts for `grace` s (quality change; a new
-//                              display's pixel ratio does the same by itself)
+//     ares.restart({ grace = 10, dpr = Infinity }?)  unlocked, a new ladder, nothing counts for `grace` s; back to full
+//                              resolution, or to the highest step not over `dpr` (the game's own step down a level: the
+//                              slow machine would first get slower). A quality change; a new display's pixel ratio or a
+//                              new floor does it by itself
 //     ares.settle()            the canvas was resized: drop the samples and any pending gain check
 //     ares.level (0 = full), ares.factor, ares.dpr, ares.ladder, ares.locked, ares.cpuBound
 //     ares.atFloor             true when no lower step is left (floor, CPU-bound, or a step bought nothing): the G offer
@@ -29,8 +31,9 @@
 // Up: UP_AFTER s since the last step down and UP_WIN s with the p90 under UP_K x budget, and then either the mean scaled
 // by the pixel growth still fits UP_FIT x budget (real headroom, e.g. at 120 Hz), or – when vsync hides the headroom –
 // PROBE s have passed. A step up followed by a step down within REV_WIN s failed: the next probe waits twice as long, and
-// after MAX_FAIL of them nothing steps up any more (locked; a heavier load can still step down). Intervals over MAX_DT (a pause, a stall, a background tab) restart the watch.
-const GRACE = 10, SETTLE = 1, MAX_DT = 0.25, EVAL = 0.5, DOWN_WIN = 4, GAIN_WIN = 3, COOLDOWN = 3, MIN_GAIN = 0.08, STEP = 0.2, KEEP = 8;
+// after MAX_FAIL of them nothing steps up any more (locked; a heavier load can still step down). Intervals over MAX_DT (a pause, a
+// stall, a background tab) restart the watch, unless the frames before were about as long: that is a machine at 3 fps.
+const GRACE = 10, SETTLE = 1, MAX_DT = 0.25, PAUSE = 2, GAP_K = 4, EVAL = 0.5, DOWN_WIN = 4, GAIN_WIN = 3, COOLDOWN = 3, MIN_GAIN = 0.08, STEP = 0.2, KEEP = 8;
 const CPU_K = 0.9, CPU_R = 0.8, UP_WIN = 8, UP_K = 0.85, UP_FIT = 0.8, UP_AFTER = 20, PROBE = 60, REV_WIN = 30, MAX_FAIL = 2;
 
 export function ladder(base, min = 1) {
@@ -55,7 +58,7 @@ function stats(ts, ds, ws, since) {
 export function createAdaptiveRes({ getBase, getFloor = () => 1, apply, onStep = null, budget = 1 / 48 } = {}) {
   let t = 0, grace = GRACE, base = getBase(), floor = getFloor(), steps = ladder(base, floor), level = 0;
   let ts = [], ds = [], ws = [], since = 0, lastEval = 0, lastStep = -1e9, lastDown = -1e9, lastUp = -1e9, fails = 0;
-  let locked = false, deepest = Infinity, pending = null, cpuBound = false;
+  let locked = false, deepest = Infinity, pending = null, cpuBound = false, typ = 0;
 
   const clear = (g) => { ts = []; ds = []; ws = []; since = t; grace = Math.max(grace, g); };
   function set(to, reason, sec) {
@@ -72,12 +75,15 @@ export function createAdaptiveRes({ getBase, getFloor = () => 1, apply, onStep =
   function update(dt, active = true, work = 0) {
     if (!(dt > 0) || !Number.isFinite(dt)) return;
     t += dt;
-    if (!active || dt > MAX_DT) {
+    // on a very weak machine every frame is over MAX_DT: a pause is one that stands out from those before it
+    const gap = dt > PAUSE || (dt > MAX_DT && dt > GAP_K * typ);
+    typ += (Math.min(dt, 1) - typ) * (typ ? 0.2 : 1);
+    if (!active || gap) {
       if (!active) pending = null; // what comes back (another place, another load) cannot judge the last step
       clear(SETTLE);
       return;
     }
-    if (Math.abs(getBase() - base) > 1e-3 || Math.abs(getFloor() - floor) > 1e-3) { restart(SETTLE); return; } // another display or window: start over at full resolution
+    if (Math.abs(getBase() - base) > 1e-3 || Math.abs(getFloor() - floor) > 1e-3) { restart({ grace: SETTLE }); return; } // another display or window: start over at full resolution
     if (grace > 0) { grace -= dt; if (grace <= 0) since = t; return; }
     ts.push(t); ds.push(dt); ws.push(work);
     if (ts[0] < t - KEEP - 1) {
@@ -109,10 +115,11 @@ export function createAdaptiveRes({ getBase, getFloor = () => 1, apply, onStep =
 
   function settle() { pending = null; clear(SETTLE); } // the canvas was resized: the samples so far compare nothing
 
-  function restart(g = GRACE) {
+  function restart({ grace: g = GRACE, dpr = Infinity } = {}) {
     base = getBase(); floor = getFloor(); steps = ladder(base, floor);
-    if (level) { level = 0; apply(1); }
-    lastStep = lastDown = lastUp = -1e9; fails = 0; locked = false; deepest = Infinity; pending = null; cpuBound = false;
+    const i = steps.findIndex((d) => d <= dpr + 0.02), to = i < 0 ? steps.length - 1 : i;
+    if (level || to) { level = to; apply(steps[to] / base); }
+    lastStep = lastUp = -1e9; lastDown = to ? t : -1e9; fails = 0; locked = false; deepest = Infinity; pending = null; cpuBound = false;
     grace = 0; clear(g);
   }
 

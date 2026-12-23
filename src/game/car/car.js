@@ -4,7 +4,7 @@
 //     kind ('cybertruck' | 'roadster'), gas (true for the Roadster), swap(kind) -> bool (the other car in place:
 //     position, velocity and heading kept; each model built once), teleport(pos, yaw), reset(toSafe?), home() (back to
 //     the start), setControlOverride(fn),
-//     setDetail(level) (the graphics level: 'low' and 'min' draw the cabin only from the seat),
+//     setDetail(level) (the graphics level: 'low' and 'min' draw the cabin only from the seat and through open doors),
 //     frozen, onEvents (set by missions: fn(events[]) with { type: 'crash' | 'land' | 'splat' | 'takeoff' | 'splash', severity, ram? }),
 //     onSound (set by src/audio/game.js: the same events, first; the motor sound reads `state` itself),
 //     hud (set by main: { setTelemetry(state, vF, camMode) } – the chase-view speed readout) }
@@ -589,7 +589,7 @@ function createCarCamera(camera, world, model, K) {
     }
     c.yaw = c.mode === 'cockpit' ? yawNow + c.lookYaw : c.chaseYaw + c.lookYaw;
     if (Math.abs(camera.fov - c.fov) > 0.05) { camera.fov = c.fov; camera.updateProjectionMatrix(); }
-    model.interior.visible = c.mode === 'cockpit' || c.pos.distanceTo(s.p) < c.cabin; // the driver shows through the glass
+    model.interior.visible = c.mode === 'cockpit' || model.open || c.pos.distanceTo(s.p) < c.cabin; // the driver shows through the glass, the whole cabin through the Roadster's open doors
   };
   return c;
 }

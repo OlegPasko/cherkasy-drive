@@ -785,5 +785,5 @@ export function buildRoadsterModel() {
       fx.update(dt, st.light ?? 1);
     }
   }
-  return { object: root, body, set, eye: EYE.clone(), interior, driver, materials: M, fx: fx.object, gas: fx, get wing() { return wingK; } };
+  return { object: root, body, set, eye: EYE.clone(), interior, driver, materials: M, fx: fx.object, gas: fx, get wing() { return wingK; }, get open() { return doorK > 0; } };
 }

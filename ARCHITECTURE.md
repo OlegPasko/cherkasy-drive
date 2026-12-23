@@ -11,6 +11,7 @@ the Dnipro, +z south-east, origin at Soborna square).
       core/
         input.js              keyboard + mouse + gamepad -> action state (held / pressed this frame / axes)
         events.js             tiny pub/sub used between systems
+        storage.js            localStorage / sessionStorage, or null where the browser refuses them (reading throws there)
       render/
         renderer.js           WebGLRenderer setup (reversed depth, shadows, colour space)
         warmup.js             the first frame's shader programs: fewer of them, built behind the loading screen

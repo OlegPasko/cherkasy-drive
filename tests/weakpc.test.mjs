@@ -53,6 +53,12 @@ const row = (n, s, step) => {
   const near = dam.children.filter(drawn).length; ok(near > 0 && dam.children.some((c) => c.castShadow === false), `${near} of them in reach`);
   ok(!city.children.includes(B) && city.children.includes(A) && city.children.includes(M), 'a site with nothing drawn leaves the graph, one that moves stays');
   cam.set(0, 2, 680); frame(2); ok(city.children.includes(B) && drawn(far), 'and is back when the camera is');
+  fc.set({ shadow: 180 }); frame(2);
+  ok(dam.children.length === 0 && drawn(dam) && drawn(rail) && !rail.castShadow, 'a short shadow alone: no cells, nothing hidden, only the shadows end');
+  // a mesh that writes its own vertices (the yacht's wake) comes back to a camera that stands still
+  { const S = new THREE.Group(), g = row(4, 0.2, 0.5), wake = new THREE.Mesh(g, mat); g.attributes.position.setUsage(THREE.DynamicDrawUsage); S.userData.moves = true; S.add(wake); g.computeBoundingSphere(); g.boundingSphere.center.set(0, 2, 4000);
+    const f2 = createFarCull([S]), c2 = new THREE.Vector3(0, 2, 0); f2.set({ ratio: 1 / 200, detail: 900 }); f2.update(c2); const away = !drawn(wake);
+    g.boundingSphere.center.set(0, 2, 30); for (let i = 0; i < 31; i++) f2.update(c2); ok(away && drawn(wake), 'a wake that flows back to a standing camera is drawn again'); }
   fc.set({}); frame(2);
   ok([rail, wall, far, dam].every(drawn) && dam.children.length === 0 && fc.stats().parked === 0, '"high" again: whole, all of it');
 }

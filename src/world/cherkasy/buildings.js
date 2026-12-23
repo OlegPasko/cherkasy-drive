@@ -7,7 +7,7 @@
 //     the legacy call shape (sync); solids: collision world (box / prism / cyl), zips: anchor store (edge / add)
 //   buildCityBuildings({ root, map, hf, solids, skip, facadeMat, detailMat, useWorkers?, workers?, onProgress?(f), plus? })
 //     -> Promise<{ B: { footprints, landmarks, doors, stats }, facade, detail (kit/batch.js batches), meshes, update(camPos),
-//        setDetail({ detailFar?, detailShadow?, facadeShadow? }) (the graphics quality's distances below), stats() }>
+//        setDetail({ detailFar?, detailShadow?, facadeShadow?, near? }) (the graphics quality's distances below), stats() }>
 //     plus (default: on unless the page has ?nofacadeplus, the A/B flag): the generator's type detail and entrances
 //     (src/world/buildings.js `plus`, docs/cherkasy-facades.md).
 //     With it the kit also gets roadAt(x, z) (roadSegs below, geo.js roadIndex: the map's carriageways), so no porch or
@@ -25,8 +25,8 @@
 //   Distances ('high', the defaults): roof detail drawn to 2.6 km and casts within 350 m; facades cast shadows within
 //   900 m. The lower graphics levels shorten them through setDetail (city.js DETAIL).
 //   Near detail: what the kit puts in a tile's `near` builder (doors, steps, canopies, benches, AC units, dishes) sits
-//   at the end of its 512 m detail mesh's index buffer and is drawn only within NEAR (220 m at high, scaled with
-//   detailShadow on the lower levels) by the mesh's draw range: no extra mesh, no extra draw call.
+//   at the end of its 512 m detail mesh's index buffer and is drawn only within `near` (220 m at high, less on the lower
+//   levels) by the mesh's draw range: no extra mesh, no extra draw call.
 import { buildBuildings as generate, buildBuildingsAsync } from '../buildings.js';
 import { batchTiles, mergeGeometries, dropArrays } from '../../kit/batch.js';
 import { heightFieldFrom } from './ground.js';
@@ -236,8 +236,8 @@ export async function buildCityBuildings({ root, map, hf, solids, skip = null, f
     }
   }
   // the graphics quality's distances (a missing key = the default); applied on the next update
-  function setDetail({ detailFar = DETAIL_FAR, detailShadow = DETAIL_SHADOW, facadeShadow = FACADE_SHADOW } = {}) {
-    Object.assign(D, { detailFar, detailShadow, facadeShadow, near: NEAR * detailShadow / DETAIL_SHADOW }); lx = lz = Infinity;
+  function setDetail({ detailFar = DETAIL_FAR, detailShadow = DETAIL_SHADOW, facadeShadow = FACADE_SHADOW, near = NEAR } = {}) {
+    Object.assign(D, { detailFar, detailShadow, facadeShadow, near }); lx = lz = Infinity;
   }
   const nearStats = () => ({ triangles: dInfo.reduce((n, g) => n + g.nearTris, 0), drawn: dInfo.reduce((n, g) => n + (g.near && detail.meshes[g.i].visible ? g.nearTris : 0), 0), within: D.near });
   return { B, facade, detail, meshes, update, setDetail, stats: () => ({ ...B.stats, plus, entrances: B.doors.length / 6, tiles: info.length, ms, facade: facade.stats(), detail: detail.stats(), near: nearStats() }) };

@@ -19,6 +19,7 @@
 // picks: the level it lowered itself to on this machine before (cd.quality.auto { q, t }, forgotten after AUTO_TTL so a
 // fixed machine gets its picture back), else a guess from the hardware (gpuinfo.js suggestQuality).
 import { suggestQuality } from './gpuinfo.js';
+import { localStore } from '../core/storage.js';
 
 export const LEVELS = Object.freeze(['min', 'low', 'medium', 'high']);
 export const LEVEL_NAMES = Object.freeze({ min: 'мінімальна', low: 'низька', medium: 'середня', high: 'висока' });
@@ -34,7 +35,7 @@ export const GROUPS = Object.freeze({
 });
 const KEY = 'cd.quality', AUTO_KEY = 'cd.quality.auto', GROUP_KEY = 'cd.graphics', AUTO_TTL = 30 * 864e5;
 
-export function createGraphicsSettings({ device = null, level: fixed = null, storage = globalThis.localStorage, now = Date.now } = {}) {
+export function createGraphicsSettings({ device = null, level: fixed = null, storage = localStore(), now = Date.now } = {}) {
   const read = (k) => { try { return storage?.getItem(k) ?? null; } catch { return null; } };
   const write = (k, v) => { try { if (v === null) storage?.removeItem(k); else storage?.setItem(k, v); } catch { /* storage off */ } };
   const json = (k) => { try { return JSON.parse(read(k)); } catch { return null; } };

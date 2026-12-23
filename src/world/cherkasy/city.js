@@ -117,7 +117,8 @@ const nextFrame = () => new Promise((res) => (typeof requestAnimationFrame === '
 // detail, never the simulation, the collision or what missions use. The order of worth on a weak machine: draw calls
 // (25-40 us each on its processor), triangles, then pixels (post.js). A whole frame of the centre is ~800-1000 calls and
 // 2-3 M triangles at 'high', ~250 and 0.7 M at 'low', ~160 and 0.4 M at 'min' (sky.js REACH closes the view there).
-//   trees: LOD bands (trees.js setDetail); bld: roof-detail reach, roof / facade shadow reach (buildings.js);
+//   trees: LOD bands (trees.js setDetail); bld: roof-detail reach, the entrances' reach (near), roof / facade shadow
+//   reach (buildings.js);
 //   trees.shrubNear / shrubOut / shrubShadow: the shrub layer's own short bands (the detailed bush, how far any shrub
 //   is drawn, whether the near ones cast shadows);
 //   sites: farcull.js (ratio: hidden under ratio x distance; detail: a mesh of fine triangles goes sooner than one of
@@ -135,19 +136,19 @@ const DETAIL = {
     ground: { far: 2200, kerbs: 650, paint: 800, sleepers: 500, rails: 1500, wet: 2000, foam: 3000 } },
   medium: {
     trees: { nearOut: [42, 52], midOut: [190, 215], farOut: [1100, 1250], shadow: 100, shrubNear: [18, 23], shrubOut: [80, 98] },
-    bld: { detailFar: 1500, detailShadow: 220, facadeShadow: 550 },
+    bld: { detailFar: 1500, near: 140, detailShadow: 220, facadeShadow: 550 },
     sites: { ratio: 1 / 110, detail: 2200, shadow: 400 }, proxy: 450, people: [220, 0.85], traffic: [500, 0.85], water: { on: true, hz: 8, scale: 0.3 }, facade: 1.4,
     ground: { near: 450, kerbs: 350, paint: 450, sleepers: 250, rails: 700, wet: 1000, foam: 1500 },
   },
   low: {
     trees: { nearOut: [18, 24], midOut: [95, 110], farOut: [800, 950], shadow: 45, shrubNear: [9, 12], shrubOut: [42, 55], shrubShadow: false },
-    bld: { detailFar: 700, detailShadow: 120, facadeShadow: 250 },
+    bld: { detailFar: 700, near: 75, detailShadow: 120, facadeShadow: 250 },
     sites: { ratio: 1 / 50, detail: 900, shadow: 180 }, proxy: 220, people: [130, 0.7], traffic: [320, 0.7], water: { on: false }, facade: 2,
     ground: { near: 200, kerbs: 180, paint: 220, sleepers: 120, rails: 350, wet: 450, foam: 600 },
   },
   min: {
     trees: { nearOut: [1, 2], midOut: [46, 50], farOut: [440, 500], shadow: 0, shrubNear: [1, 2], shrubOut: [28, 32], shrubShadow: false },
-    bld: { detailFar: 320, detailShadow: 40, facadeShadow: 120 },
+    bld: { detailFar: 320, near: 25, detailShadow: 40, facadeShadow: 120 },
     sites: { ratio: 1 / 35, detail: 500, shadow: 70 }, proxy: 140, people: [80, 0.5], traffic: [220, 0.5], water: { on: false }, facade: 3,
     ground: { near: 110, kerbs: 90, paint: 140, sleepers: 60, rails: 200, wet: 250, foam: 300 },
   },

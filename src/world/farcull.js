@@ -12,15 +12,17 @@
 //                shimmer a pixel wide, and small triangles are the dearest thing a weak graphics chip draws
 //       shadow   no shadow cast beyond that distance (m)
 //     cull.update(camPos)   re-checks after the camera moved 8 m, or every 0.5 s for the meshes that moved meanwhile
-//       (the balloon, the yacht, the plane; a static mesh costs three compares then)
+//       (the balloon, the yacht, the plane, and any mesh whose vertices are written as it goes, usage not static: the
+//       yacht's wake; a static mesh costs three compares then)
 //     cull.graph()          after everything that shows or hides sites this frame: a site with nothing drawn (all of it
 //       culled, or hidden by its stand-in, cherkasy/proxies.js) leaves parent.children and comes back with its first
 //       visible mesh. three walks every object of the graph several times a frame, drawn or not, and that walk is the
 //       largest part of a weak processor's frame. Not a root with userData.moves (its place would freeze)
 //     cull.stats() -> { meshes, hidden, noShadow, parts, parked }
 // Long meshes (a 5 km dam, all the beaches' furniture, the city's chimneys: one mesh each) are drawn in CELL m cells on
-// the lower levels, over the same vertex buffers: what is out of sight or out of reach stays out. At 'high' they are
-// one draw, as they were built.
+// the lower levels (ratio or detail given), over the same vertex buffers: what is out of sight or out of reach stays
+// out. At 'high' they are one draw, as they were built; so they are with a short `shadow` alone, which would only make
+// more draws of them.
 // Hidden means layer 0 off (the main, shadow and river-mirror cameras all draw layer 0), so a site that toggles its own
 // meshes' `visible` or `castShadow` is not overridden: castShadow is only ever turned off where the site had it on,
 // and given back as it was. Skipped: meshes with frustumCulled off (meant to draw always), skinned meshes and
@@ -46,7 +48,8 @@ export function triangleSize(g) {
 
 export function createFarCull(roots, { parent = null } = {}) {
   const items = [], sites = [], longs = [];
-  const item = (o, site, size, cast) => ({ o, site, size, cast, hidden: false, mute: false, whole: false, px: NaN, py: NaN, pz: NaN }); // p*: world position at the last check
+  const flows = (o) => Object.values(o.geometry?.attributes ?? {}).some((a) => a.usage !== StaticDrawUsage);
+  const item = (o, site, size, cast) => ({ o, site, size, cast, flows: flows(o), hidden: false, mute: false, whole: false, px: NaN, py: NaN, pz: NaN }); // p*: world position at the last check
   for (const r of roots) {
     if (!r?.traverse) continue;
     const site = { o: r, shown: 0, keep: !!r.userData.moves, out: false };
@@ -58,7 +61,7 @@ export function createFarCull(roots, { parent = null } = {}) {
       items.push(it); site.shown++;
       if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || o.children.length || g.groups.length || g.drawRange.start || g.drawRange.count !== Infinity || !(g.index?.array.length > 3000)) return;
       if (!g.boundingSphere) g.computeBoundingSphere();
-      if (!(g.boundingSphere.radius > LONG) || Object.values(g.attributes).some((a) => a.usage !== StaticDrawUsage)) return;
+      if (!(g.boundingSphere.radius > LONG) || it.flows) return;
       const cells = cellRanges(g, CELL);
       if (cells.length > 1) longs.push({ it, cells, parts: null });
     });
@@ -115,12 +118,12 @@ export function createFarCull(roots, { parent = null } = {}) {
     // changed keeps its verdict, so the pass is three compares per static mesh instead of a bounds transform
     const still = !dirty && cam.distanceToSquared(last) < 64;
     dirty = false; last.copy(cam); clock = 0;
-    split(!idle);
+    split(cfg.ratio > 0 || cfg.detail > 0);
     if (!still) { hidden = 0; mute = 0; }
     for (const it of items) {
       if (it.whole) continue; // drawn as its cells
       const o = it.o, e = o.matrixWorld.elements;
-      if (still && e[12] === it.px && e[13] === it.py && e[14] === it.pz) continue;
+      if (still && !it.flows && e[12] === it.px && e[13] === it.py && e[14] === it.pz) continue;
       it.px = e[12]; it.py = e[13]; it.pz = e[14];
       const s = bounds(o);
       if (!s || !Number.isFinite(s.radius)) continue;

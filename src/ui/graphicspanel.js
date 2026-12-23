@@ -76,7 +76,7 @@ export function createGraphicsPanel({ container, graphics, device = {}, setLevel
     say();
   }
   function say() {
-    const cpu = getStats().cpuBound;
+    const s = getStats(), cpu = s.cpuBound || s.work * fps > 800; // (most of each frame is the page's own work)
     tip.textContent = !(fps > 0 && fps < SLOW) ? TIPS[graphics.by === 'auto' ? 'auto' : 'ok'] : cpu ? TIPS.cpu : TIPS.gpu + (INTEGRATED.test(device.gpu) ? TIPS.two : '');
   }
   function measure() { // the last second's frame rate, and the worst frames' (1 %) of the last 240
@@ -91,7 +91,7 @@ export function createGraphicsPanel({ container, graphics, device = {}, setLevel
     if (!isOpen) return;
     const now = performance.now(), d = now - last;
     last = now;
-    if (!(d > 0 && d < 500)) return; // a pause, not a frame
+    if (!(d > 0 && d < 2000)) return; // a pause, not a frame
     T[n++ % FRAMES] = d;
     if (now - shownAt < SHOW_MS) return;
     shownAt = now;
