@@ -90,8 +90,14 @@ stall.
   - A large site (a park, a mall): about 30k vertices and 15 draw calls. Instance whatever repeats (trees, lamps,
     benches).
   - Nothing allocates per frame.
-  - Small meshes are culled at a distance by `farcull.js` on the lower graphics levels. Set `frustumCulled = false`
-    only on things that must stay visible.
+  - Small meshes are culled at a distance by `farcull.js` on the lower graphics levels, and so is a mesh of small triangles
+    (railings, lamps, frames) long before one of big ones: keep fine detail in its own mesh, apart from the walls. Set
+    `frustumCulled = false` only on things that must stay visible.
+  - After the load the page no longer has your canvases and vertex arrays (`world/release.js`): do not read or write them
+    later. What you animate gets `attribute.setUsage(THREE.DynamicDrawUsage)`, a texture you paint again
+    `texture.userData.live = true`, a root that moves `root.userData.moves = true`.
+  - Do not rewrite the whole of `matrix` by hand on an object with `matrixAutoUpdate` on: move it through position, rotation
+    and scale (`render/stillmatrix.js` recomposes only what changed).
   - On the lower levels a far building of `places.js` is swapped for a plain box at its height and wall colour
     (`proxies.js`): give the site its own root group with a name, keep its footprints in `places.js` accurate, and
     check the swap from ~300 m at low (`world.cherkasy.proxies.stats()`). A landmark whose silhouette matters at any
