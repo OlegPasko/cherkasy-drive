@@ -39,6 +39,7 @@
 //   hud.map = { open(), close(), toggle(), isOpen }   the full-screen map (M in main.js; Esc closes it too)
 //   hud.onHome = fn                      set by main: the "На старт" chip calls it
 //   hud.onPhoto = fn                     set by main: the camera chip opens the photo mode
+//   hud.onGraphics = fn, hud.onHelp = fn(on)   set by main: the "G – Графіка" chip opens the graphics panel (ui/graphicspanel.js), which gives way to the help card
 //   hud.onCar = fn, hud.setGarage({ kind })   the car chip (game/garage.js): names the car you would switch to
 //   hud.onGo = fn(place)                 set by main: the big map's "Переміститись сюди?" – move the car beside that place
 //   hud.getZones = fn -> [{ x, z, r, label }]   set by main: the active quest's search circles on the big map (game/quests.js)
@@ -79,7 +80,7 @@ const HELP = [
   ['Радіо', [['Q', 'увімкнути / вимкнути (за замовчуванням вимкнене)'], ['E', 'наступний трек']]],
   ['Фото', [['P', 'фоторежим: світ завмирає, інтерфейс ховається, камера вільна'], ['W A S D / ←↑→↓', 'рух камери'], ['Space / Ctrl', 'вгору / вниз'],
     ['Shift', 'швидше'], ['Колесо', 'швидкість камери'], ['Тягни мишею', 'огляд'], ['T', 'час доби'], ['Enter', 'зробити фото: зберегти чи поділитися'], ['P / Esc', 'назад до авто']]],
-  ['Інше', [['H', 'ця довідка'], ['F2', 'сховати / показати інтерфейс'], ['T', 'час доби: ранок / день / вечір'], ['G', 'графіка простіша (з низької – знову висока)'], ['F9', 'якість графіки (по колу)']]],
+  ['Інше', [['H', 'ця довідка'], ['F2', 'сховати / показати інтерфейс'], ['T', 'час доби: ранок / день / вечір'], ['G', 'графіка: рівень, окремі налаштування, кадри за секунду'], ['F9', 'рівень графіки по колу']]],
   ['Геймпад', [['Лівий стік', 'кермо, газ'], ['Правий стік', 'огляд'], ['Курки', 'газ / гальмо'], ['A / B', 'ручник, вгору / пікірування'],
     ['RB', 'крила + тяга'], ['R3', 'сигнал'], ['X / Y', 'на дорогу / камера'], ['Start', 'довідка']]],
 ];
@@ -114,6 +115,7 @@ export function createHud({ player, world, camera, container = globalThis.docume
     <button class="hud-homekey" type="button" title="Повернутись на старт (B)"><kbd>B</kbd><span>На старт</span></button>
     <button class="hud-carkey" type="button" title="Пересісти в Roadster (V)"><kbd>V</kbd><span>Roadster</span></button>
     <a class="hud-botkey hud-newskey" href="${botLink('sub')}" target="_blank" rel="noopener" title="Раз на день, о 21:00, оновлення гри в Telegram – лише коли вони є"><i>🔔</i><span>Оновлення</span></a>
+    <button class="hud-gfxkey" type="button" title="Графіка: якість і окремі налаштування (G)"><kbd>G</kbd><span>Графіка</span></button>
     <button class="hud-radiokey" type="button" title="Радіо: Q – увімк. / вимк., E – наступний трек"><kbd>Q</kbd><span>Радіо</span></button>
     <button class="hud-radionext off" type="button" title="Наступний трек (E)"><kbd>E</kbd><span>Далі</span></button>
     <div class="hud-help"><h4>КЕРУВАННЯ</h4><div class="cols">${helpHtml()}</div>
@@ -127,7 +129,7 @@ export function createHud({ player, world, camera, container = globalThis.docume
     compass: $('.hud-compass'), map: $('.hud-map'), pin: $('.hud-pin'), pinMk: $('.hud-pin .mk'), pinD: $('.hud-pin .d'),
     money: $('.hud-money'), moneyV: $('.hud-money span'), panel: $('.hud-panel'), ttl: $('.hud-panel .ttl'), obj: $('.hud-panel .obj'),
     bl: $('.hud-panel .bl'), bar: $('.hud-panel .bar'), barI: $('.hud-panel .bar i'), tm: $('.hud-panel .tm'),
-    toast: $('.hud-toast'), banner: $('.hud-banner'), hint: $('.hud-hint'), fly: $('.hud-fly:not(.hud-turbo)'), turbo: $('.hud-turbo'), help: $('.hud-help'), helpKey: $('.hud-helpkey'), botKey: $('.hud-botkey'), photoKey: $('.hud-photokey'), newsKey: $('.hud-newskey'), homeKey: $('.hud-homekey'), radioKey: $('.hud-radiokey'), radioT: $('.hud-radiokey span'), radioNext: $('.hud-radionext'), mapKey: $('.hud-mapkey:not(.hud-misskey)'), missKey: $('.hud-misskey'), missT: $('.hud-misskey span'),
+    toast: $('.hud-toast'), banner: $('.hud-banner'), hint: $('.hud-hint'), fly: $('.hud-fly:not(.hud-turbo)'), turbo: $('.hud-turbo'), help: $('.hud-help'), helpKey: $('.hud-helpkey'), botKey: $('.hud-botkey'), photoKey: $('.hud-photokey'), newsKey: $('.hud-newskey'), gfxKey: $('.hud-gfxkey'), homeKey: $('.hud-homekey'), radioKey: $('.hud-radiokey'), radioT: $('.hud-radiokey span'), radioNext: $('.hud-radionext'), mapKey: $('.hud-mapkey:not(.hud-misskey)'), missKey: $('.hud-misskey'), missT: $('.hud-misskey span'),
     explore: $('.hud-explore'), exploreN: $('.hud-explore b'), exploreT: $('.hud-explore span'),
     carKey: $('.hud-carkey'), carT: $('.hud-carkey span'), gasFly: $('.hud-gasfly'), gas: $('.hud-gas'), gasI: $('.hud-gas i'), gasB: $('.hud-gas b'), gasH: $('.hud-gas .h'),
   };
@@ -171,7 +173,8 @@ export function createHud({ player, world, camera, container = globalThis.docume
     placeRadio();
   }
   function placeRadio() { // last in the row: the radio chip grows with the track name and the "next" chip follows it
-    el.radioKey.style.left = `${el.newsKey.offsetLeft + el.newsKey.offsetWidth + 8}px`;
+    el.gfxKey.style.left = `${el.newsKey.offsetLeft + el.newsKey.offsetWidth + 8}px`;
+    el.radioKey.style.left = `${el.gfxKey.offsetLeft + el.gfxKey.offsetWidth + 8}px`;
     el.radioNext.style.left = `${el.radioKey.offsetLeft + el.radioKey.offsetWidth + 6}px`;
   }
   const onResize = () => measure();
@@ -479,6 +482,7 @@ export function createHud({ player, world, camera, container = globalThis.docume
   el.homeKey.addEventListener('click', (e) => { e.preventDefault(); el.homeKey.blur(); hud.onHome?.(); });
   el.photoKey.addEventListener('click', (e) => { e.preventDefault(); el.photoKey.blur(); hud.onPhoto?.(); });
   el.carKey.addEventListener('click', (e) => { e.preventDefault(); el.carKey.blur(); hud.onCar?.(); });
+  el.gfxKey.addEventListener('click', (e) => { e.preventDefault(); el.gfxKey.blur(); hud.onGraphics?.(); });
   el.radioKey.addEventListener('click', (e) => { e.preventDefault(); el.radioKey.blur(); hud.onRadio?.(); });
   el.radioNext.addEventListener('click', (e) => { e.preventDefault(); el.radioNext.blur(); hud.onRadioNext?.(); });
   el.missKey.addEventListener('click', (e) => { e.preventDefault(); el.missKey.blur(); hud.onMissions?.(); });
@@ -525,7 +529,7 @@ export function createHud({ player, world, camera, container = globalThis.docume
     },
     root, // the HUD layer: other overlays that should hide with F2 go in here
     map: bigmap, painter, // painter: debug handle (tiles, places, street chains)
-    showHelp(v) { helpOn = !!v; applyHelp(); },
+    showHelp(v) { helpOn = !!v; applyHelp(); hud.onHelp?.(helpOn); },
     toggleHelp() { // with the HUD hidden (F2) H brings it back with the card open
       if (!visible) { hud.setVisible(true); hud.showHelp(true); } else hud.showHelp(!helpOn);
     },

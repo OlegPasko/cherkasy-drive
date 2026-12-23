@@ -10,11 +10,15 @@
 //             frozen: while true (the photo mode) only the `always` systems run and the clock, daylight and clouds stand
 //               still, but every frame still renders (sky, shadows, post) for the free camera; paused wins over it
 //             cycleTime(blendSec = 3): T's step morning -> midday -> evening (the photo mode jumps at once)
-//             setQuality('low' | 'medium' | 'high', by = 'user' | 'auto'), qualityBy, step(dt), start(), stop(), resize() }
-//     The graphics level: the player's own choice (G, F9: saved as cd.quality) always wins. Without one the game picks:
-//     the level it lowered itself to on this machine before (cd.quality.auto, forgotten after AUTO_TTL so a fixed machine
-//     gets the full picture back), else a guess from the graphics card's name (render/gpuinfo.js suggestQuality); and
-//     while the pick is the game's (qualityBy 'auto') ui/perfhint.js steps it down by itself when the game stays slow.
+//             graphics (render/graphics.js: the level, the groups of settings a player set apart), quality, qualityBy,
+//             setQuality('min' | 'low' | 'medium' | 'high', by = 'user' | 'auto') – everything to that level,
+//             setGraphics(group, level) – one group (view, resolution, plants, shadows, ...) apart, autoGraphics() – back
+//             to the game's own pick; all three emit 'quality' (a group that waits for the next load, textures: 'graphics'),
+//             lost: the graphics card dropped the game (ui/contextlost.js): start() does nothing any more,
+//             drawn { calls, triangles, work }: the last frame's, every pass of it (work: its JS, ms; the graphics panel)
+//             step(dt), start(), stop(), resize() }
+//     The player's own choice of a level (G, F9, the graphics panel) always wins; without one the game picks, and while the
+//     pick is the game's (qualityBy 'auto') ui/perfhint.js steps it down by itself when the game stays slow.
 //   startGame({ container, overlay? }) -> Promise<ctx>   the game page: world (Cherkasy, or the test world with ?testworld
 //     or when src/world/cherkasy/city.js is absent), the car, HUD and missions as systems (car -> traffic player sync ->
 //     world.update(dt, camera) -> missions -> partners -> explore -> quests -> audio -> perf -> hud -> photo). ctx gains { world, car, hud, missions, partners, explore, garage, quests, audio, perf, photo, fly }.
@@ -33,7 +37,8 @@
 //   World contract (legacy Cherkasy shape, see src/game/testworld.js for a complete small example): raycast(o, d, max),
 //     groundHeight(x, z, yHint), surfaceAt, collision, spawn / spawnYaw, carSpawn / carSpawnYaw, streetsAt(x, z), ram(q),
 //     collideDynamic(p, r, h), cherkasy.{ map, ground }, life.{ traffic, crowd }, mapFeatures | getMapFeatures(),
-//     update(dt, camera), setQuality?(q) (what the world draws at each graphics level; called at start and on every change).
+//     update(dt, camera), setQuality?(q, of) (what the world draws at each graphics level, of(group) -> the level of one
+//     group of settings; called at start and on every change).
 //
 // Frame order: input.update -> daylight.update (+ city material uniforms) -> systems (world, car, camera...) -> sky -> shadows -> post.render.
 // Sky and shadows run after the systems so they see the final camera; the shadow redraw is flagged after the sky's
@@ -41,11 +46,11 @@
 import * as THREE from 'three';
 import { createRenderer, warmupShaders } from './render/renderer.js';
 import { unifyMaterials, warmupDraws } from './render/warmup.js';
-import { suggestQuality } from './render/gpuinfo.js';
+import { createGraphicsSettings, GROUPS, LEVELS } from './render/graphics.js';
 import { createPostProcessing } from './render/post.js';
 import { createAdaptiveRes } from './render/adaptive.js';
 import { createPerfSample } from './render/perfsample.js';
-import { createSky } from './render/sky.js';
+import { createSky, REACH } from './render/sky.js';
 import { createDaylight } from './render/daylight.js';
 import { createShadows } from './render/shadows.js';
 import { createInput } from './core/input.js';
@@ -61,48 +66,36 @@ import { showSoftwareWarning } from './ui/softwarewarn.js';
 import './ui/softwarewarn.css'; // here, not in softwarewarn.js: node tests import the module without a css loader
 import { createQuests } from './game/quests.js';
 import { roadSpotNear } from './game/placeat.js';
-import { worldXZ } from './ui/botlink.js';
+import { botLink, worldXZ } from './ui/botlink.js';
 import { createTestWorld } from './game/testworld.js';
 import { createHud } from './ui/hud.js';
 import { createFlyIn } from './ui/flyin.js';
 import { createPerfHint } from './ui/perfhint.js';
+import { watchContext } from './ui/contextlost.js';
+import { createGraphicsPanel } from './ui/graphicspanel.js';
+import './ui/graphicspanel.css'; // here, not in graphicspanel.js: node tests import the module without a css loader
 import { createPhotoMode } from './ui/photomode.js';
 import './ui/photomode.css'; // here, not in photomode.js: node tests import the module without a css loader
 import { createGameAudio } from './audio/game.js';
 import { showConsent } from './ui/consent.js';
 import { track } from './analytics.js';
 
-// graphics levels: each render module has its table (post, shadows, sky), the world its DETAIL (city.js world.setQuality)
-export const QUALITY_LEVELS = ['low', 'medium', 'high'];
-const QUALITY_KEY = 'cd.quality', AUTO_KEY = 'cd.quality.auto', AUTO_TTL = 30 * 864e5; // the player's level; the game's own pick { q, t }
 const TIME_CYCLE = ['morning', 'day', 'sunset']; // T: morning, midday, evening
 const POS_KEY = 'cherkasy.pos', POS_EVERY = 10; // saved car spot: { x, y, z, yaw }
 
-function savedQuality() {
-  try { const q = localStorage.getItem(QUALITY_KEY); return QUALITY_LEVELS.includes(q) ? q : null; } catch { return null; }
-}
-
-function savedAuto() {
-  try {
-    const r = JSON.parse(localStorage.getItem(AUTO_KEY) || 'null');
-    return r && QUALITY_LEVELS.includes(r.q) && Date.now() - r.t < AUTO_TTL ? r.q : null;
-  } catch { return null; }
-}
-
-export function createCore({ container = document.body, quality = savedQuality(), preset = 'day', far = 24000, adaptive = false } = {}) {
+export function createCore({ container = document.body, quality = null, preset = 'day', far = 24000, adaptive = false } = {}) {
   const renderer = createRenderer({ container });
-  const qualityBy = quality ? 'user' : 'auto'; // a level passed in or saved by the player is theirs; else the game picks
-  quality ||= savedAuto() || suggestQuality(renderer.userData.caps.device);
+  const graphics = createGraphicsSettings({ device: renderer.userData.caps.device, level: quality });
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, 1, 0.3, far);
   camera.position.set(0, 40, 120);
   const events = createEvents();
   const input = createInput({ element: renderer.domElement });
   const daylight = createDaylight({ preset });
-  const sky = createSky({ scene, renderer, daylight, quality });
-  const shadows = createShadows({ scene, renderer, daylight, quality });
   const flags = new URLSearchParams(globalThis.location?.search || '');
-  const post = createPostProcessing({ renderer, scene, camera, quality, daylight, film: !flags.has('nofilm') });
+  const sky = createSky({ scene, renderer, daylight, quality: graphics.of('effects') });
+  const shadows = createShadows({ scene, renderer, daylight, quality: graphics.of('shadows') });
+  const post = createPostProcessing({ renderer, scene, camera, quality: graphics.of('effects'), daylight, film: !flags.has('nofilm') });
   const systems = [];
   const failed = new Set();
   // scene.environment (sky PMREM) already reflects on glass; keep the materials' fake sky reflection as a light top-up
@@ -111,7 +104,8 @@ export function createCore({ container = document.body, quality = savedQuality()
   const ctx = {
     renderer, scene, camera, events, input, daylight, sky, shadows, post, systems,
     groundAt: () => 0,
-    time: 0, frame: 0, dt: 0, quality, qualityBy, paused: false, frozen: false, device: renderer.userData.caps.device,
+    time: 0, frame: 0, dt: 0, graphics, paused: false, frozen: false, device: renderer.userData.caps.device,
+    get quality() { return graphics.level; }, get qualityBy() { return graphics.by; },
     addSystem(sys, name = sys?.name || `system${systems.length}`, { always = false } = {}) {
       const fn = typeof sys === 'function' ? sys : (dt, c) => sys.update(dt, c);
       const entry = { name, fn, always };
@@ -119,17 +113,30 @@ export function createCore({ container = document.body, quality = savedQuality()
       return () => { const i = systems.indexOf(entry); if (i >= 0) systems.splice(i, 1); };
     },
     setQuality(q, by = 'user') {
-      if (!QUALITY_LEVELS.includes(q)) return;
-      ctx.quality = q; ctx.qualityBy = by === 'auto' ? 'auto' : 'user';
-      post.setQuality(q); sky.setQuality(q); shadows.setQuality(q);
-      post.resetHistory();
-      try {
-        if (ctx.qualityBy === 'user') localStorage.setItem(QUALITY_KEY, q);
-        else localStorage.setItem(AUTO_KEY, JSON.stringify({ q, t: Date.now() }));
-      } catch { /* storage off */ }
-      track('quality', { quality: q, by: ctx.qualityBy });
+      const dpr = post.pixelRatio;
+      if (!graphics.setLevel(q, by)) return;
+      applyGraphics();
+      ctx.adaptive?.restart(by === 'auto' ? { grace: 5, dpr } : {}); // the game's own step keeps the softer image it had come to: the full one would first slow the slow machine down
+      track('quality', { quality: q, by: graphics.by });
       events.emit('quality', q);
     },
+    setGraphics(group, q) {
+      const dpr = post.pixelRatio;
+      if (!graphics.setGroup(group, q)) return;
+      track('graphics', { group, quality: q, level: graphics.level });
+      if (GROUPS[group].reload) { events.emit('graphics'); return; } // nothing changes before the next load
+      applyGraphics(group);
+      if (group === 'resolution') ctx.adaptive?.restart(); else if (group === 'effects') ctx.adaptive?.restart({ grace: 5, dpr }); else ctx.adaptive?.settle();
+      events.emit('quality', graphics.level);
+    },
+    autoGraphics() {
+      graphics.setAuto();
+      applyGraphics();
+      ctx.adaptive?.restart();
+      track('quality', { quality: graphics.level, by: 'auto' });
+      events.emit('quality', graphics.level);
+    },
+    drawn: { calls: 0, triangles: 0, work: 0 },
     step(dt) {
       dt = Math.min(Math.max(dt || 0, 0), 0.1);   // tab suspension / breakpoints never produce huge steps
       ctx.frame++;
@@ -163,6 +170,7 @@ export function createCore({ container = document.body, quality = savedQuality()
       daylight.setPreset(TIME_CYCLE[(i + 1) % TIME_CYCLE.length], blendSec);
     },
     start() {
+      if (ctx.lost) return; // the graphics card dropped the game (ui/contextlost.js): nothing draws on this page any more
       let last = performance.now();
       let work = 0;
       renderer.setAnimationLoop((t) => {
@@ -176,6 +184,7 @@ export function createCore({ container = document.body, quality = savedQuality()
         const t0 = performance.now();
         ctx.step(dt);
         work = (performance.now() - t0) / 1000;
+        ctx.drawn.work += (1000 * work - ctx.drawn.work) * 0.05;
       });
     },
     stop() { renderer.setAnimationLoop(null); },
@@ -185,11 +194,22 @@ export function createCore({ container = document.body, quality = savedQuality()
     },
   };
 
+  function applyGraphics(group = null) { // null: all of it (post.setQuality puts the full resolution back)
+    const of = graphics.of, on = (...g) => !group || g.includes(group);
+    if (on('effects', 'resolution')) post.setQuality(of('effects'), of('resolution'));
+    if (on('effects')) sky.setQuality(of('effects'));
+    if (on('view')) sky.setReach(REACH[of('view')]);
+    if (on('shadows')) shadows.setQuality(of('shadows'));
+    post.resetHistory();
+  }
+  applyGraphics();
+
   function render(dt) {
-    sky.update(dt, camera);
-    const p = camera.position;
-    shadows.update(dt, camera, ctx.groundAt(p.x, p.z));
+    const p = camera.position, groundY = ctx.groundAt(p.x, p.z);
+    sky.update(dt, camera, groundY);
+    shadows.update(dt, camera, groundY);
     post.render(dt);
+    ctx.drawn.calls = renderer.info.render.calls; ctx.drawn.triangles = renderer.info.render.triangles;
   }
 
   // weak machines: a softer image before stutter (full resolution again on every quality change, never saved)
@@ -201,7 +221,6 @@ export function createCore({ container = document.body, quality = savedQuality()
         track('adaptive_res', { dpr: s.dpr, step: s.to, reason: s.reason, quality: ctx.quality });
       },
     });
-    events.on('quality', () => ctx.adaptive.restart());
   } else ctx.adaptive = null;
 
   const ro = new ResizeObserver(() => ctx.resize());
@@ -213,7 +232,7 @@ export function createCore({ container = document.body, quality = savedQuality()
   input.bind('quality', ['F9']);
   ctx.addSystem(() => {
     if (input.pressed('timeOfDay')) ctx.cycleTime(3);
-    if (input.pressed('quality')) ctx.setQuality(QUALITY_LEVELS[(QUALITY_LEVELS.indexOf(ctx.quality) + 1) % 3]);
+    if (input.pressed('quality')) ctx.setQuality(graphics.next(+1));
   }, 'renderKeys');
   return ctx;
 }
@@ -223,6 +242,13 @@ function setOverlay(overlay, text, part = null) { // part: how much is done, 0..
   if (el && text) el.textContent = text;
   if (bar && part !== null) { bar.classList.add('known'); bar.style.setProperty('--p', part); }
 }
+
+// the hand-built sites' painted textures at half their size, a quarter of their memory, on the two lowest levels and where
+// the browser reports little memory (navigator.deviceMemory: Chrome only); fixed for a load, a level changed later keeps them
+const textureScale = ({ graphics, device }) => {
+  const q = graphics.of('textures'), tight = device.mem > 0 && device.mem <= 4 && !graphics.custom.textures;
+  return tight || q === 'min' || q === 'low' ? 0.5 : 1;
+};
 
 // the Cherkasy city (src/world/cherkasy/city.js) when it is present in the build; else null -> the test world
 const CITY = import.meta.glob('./world/cherkasy/city.js');
@@ -241,18 +267,19 @@ export async function startGame({ container = document.getElementById('app') || 
   const params = new URLSearchParams(globalThis.location?.search || '');
   const ctx = createCore({ container, adaptive: !params.has('noadapt') });
   const { scene, camera, input, renderer } = ctx;
+  watchContext({ canvas: renderer.domElement, graphics: ctx.graphics, onLost: ({ again }) => { ctx.lost = true; ctx.stop(); track('context_lost', { gpu: ctx.device.gpu, quality: ctx.quality, again, s: Math.round(ctx.time) }); } });
   ctx.sky.update(0, camera); ctx.post.render(0); // one frame of the bare sky under the loading screen: the post chain's programs are built while the map downloads
 
   // world: the city, or (?testworld, or no city in the build) the flat test world
   setOverlay(overlay, 'Будуємо Черкаси…');
-  let world = params.has('testworld') ? null : await loadCity({ scene, renderer, camera, ctx, quality: ctx.quality, onProgress: (f, text) => setOverlay(overlay, text, f) });
+  let world = params.has('testworld') ? null : await loadCity({ scene, renderer, camera, ctx, textureScale: textureScale(ctx), quality: ctx.graphics.of('textures'), onProgress: (f, text) => setOverlay(overlay, text, f) });
   if (!world) world = createTestWorld({ scene });
   ctx.world = world;
   if (world.photo?.clouds) { ctx.sky.setClouds(world.photo.clouds); ctx.sky.setCloudShade(0.62); }
   ctx.groundAt = (x, z) => world.groundHeight(x, z);
   // the graphics level also sets what the world draws (city.js DETAIL: draw / shadow distances, the river mirror, ...)
-  const worldQuality = (q) => world.setQuality?.(q);
-  worldQuality(ctx.quality);
+  const worldQuality = () => world.setQuality?.(ctx.quality, ctx.graphics.of);
+  worldQuality();
   ctx.events.on('quality', worldQuality);
   // the clock runs: a day in an hour of play, the night skipped (the city reads badly in the dark): once the sun is
   // under the horizon after the evening, it is dawn, the cut hidden under a short fade. ?stilltime keeps the clock still
@@ -273,6 +300,8 @@ export async function startGame({ container = document.getElementById('app') || 
   world.water?.reflectCull?.(car.object); // the river mirror skips the car's ~200 unculled draws when it cannot show it
   const hud = createHud({ player: car, world, camera, container: document.body });
   car.hud = hud;
+  const carQuality = () => car.setDetail(ctx.graphics.of('detail'));
+  carQuality(); ctx.events.on('quality', carQuality);
   const missions = createMissions({ world, player: car, hud, scene, input });
   const partners = createPartners({ world, player: car, scene, isBlocked: () => hud.map.isOpen });
   const explore = createExplore({ world, player: car, hud, reward: (n) => missions.addMoney(n) });
@@ -336,14 +365,25 @@ export async function startGame({ container = document.getElementById('app') || 
   hud.onMissions = () => missions.toggle();
   hud.onRadio = () => audio.radio.toggle();
   hud.onRadioNext = () => audio.radio.next();
-  // a sustained low frame rate offers G (simpler graphics) at the bottom; G steps the quality down any time, the lowest wraps to the highest
+  // a sustained low frame rate offers G (simpler graphics) at the bottom; while it does, G takes that step, otherwise it opens the graphics panel
   // while the adaptive resolution still has a lower step it corrects first, so the pill never doubles it
   const perf = createPerfHint({
-    container: hud.root, getQuality: () => ctx.quality, setQuality: (q, by) => ctx.setQuality(q, by), levels: QUALITY_LEVELS,
+    container: hud.root, getQuality: () => ctx.quality, setQuality: (q, by) => ctx.setQuality(q, by), levels: LEVELS,
     canAdapt: () => !!ctx.adaptive && !ctx.adaptive.atFloor, auto: () => ctx.qualityBy === 'auto',
   });
   ctx.perf = perf;
-  ctx.events.on('quality', () => perf.restart()); // F9 too, not only G
+  // the «Графіка» panel (G, its chip): the levels and the groups of settings, live, with the frame rate
+  const gfx = createGraphicsPanel({
+    container: hud.root, graphics: ctx.graphics, device: ctx.device, feedbackUrl: botLink('fb'),
+    setLevel: (q) => ctx.setQuality(q), setGroup: (g, q) => ctx.setGraphics(g, q), setAuto: () => ctx.autoGraphics(),
+    getStats: () => ({ ...ctx.drawn, cpuBound: !!ctx.adaptive?.cpuBound, dpr: ctx.post.pixelRatio }),
+    onOpen: () => { hud.showHelp(false); input.unlock(); }, // it wants the mouse, and the help card's place
+  });
+  ctx.gfx = gfx;
+  hud.onGraphics = () => gfx.toggle();
+  hud.onHelp = (on) => { if (on) gfx.close(); };
+  ctx.events.on('quality', () => { perf.restart(); gfx.refresh(); }); // F9 too, not only G
+  ctx.events.on('graphics', () => gfx.refresh()); // a group that waits for the next load
   // the photo mode (P): the world freezes, the HUD hides, a free camera; Esc / P back to the car's camera
   const photo = createPhotoMode({ ctx, world, camera, input, renderer, post: ctx.post,
     canOpen: () => !hud.map.isOpen && !quests.isOpen && !news?.isOpen && !warn?.isOpen && !fly.active });
@@ -370,7 +410,7 @@ export async function startGame({ container = document.getElementById('app') || 
   ctx.addSystem((dt) => explore.update(dt), 'explore');
   ctx.addSystem((dt) => quests.update(dt), 'quests');
   ctx.addSystem((dt) => audio.update(dt), 'audio');
-  ctx.addSystem(() => { if (fly.active) return; if (input.pressed('simpler')) perf.cycle(); perf.update(); }, 'perf');
+  ctx.addSystem(() => { if (fly.active) return; if (input.pressed('simpler')) { if (perf.shown === 'offer') perf.cycle(); else gfx.toggle(); } perf.update(); gfx.update(); }, 'perf');
   let quiet = false;
   ctx.addSystem((dt) => {
     if (fly.active) return; // the opening flight: the HUD is hidden and any key only hurries it
@@ -414,7 +454,7 @@ export async function startGame({ container = document.getElementById('app') || 
     const showNews = () => { news = showRoadsterNews({ onSwitch: () => { if (garage.kind !== 'roadster') garage.toggle(); } }); };
     // software rendering: say how to turn the graphics acceleration on first (?softwarn shows the card in dev builds)
     if (software || (!!import.meta.env?.DEV && params.has('softwarn'))) {
-      warn = showSoftwareWarning({ gpu, lowered: ctx.quality === 'low', onClose: showNews });
+      warn = showSoftwareWarning({ gpu, lowered: ctx.quality === 'min' || ctx.quality === 'low', onClose: showNews });
       if (warn) track('software_warn', { gpu });
     }
     if (!warn) showNews();

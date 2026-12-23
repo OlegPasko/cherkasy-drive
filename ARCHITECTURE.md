@@ -11,16 +11,19 @@ the Dnipro, +z south-east, origin at Soborna square).
       core/
         input.js              keyboard + mouse + gamepad -> action state (held / pressed this frame / axes)
         events.js             tiny pub/sub used between systems
+        storage.js            localStorage / sessionStorage, or null where the browser refuses them (reading throws there)
       render/
         renderer.js           WebGLRenderer setup (reversed depth, shadows, colour space)
         warmup.js             the first frame's shader programs: fewer of them, built behind the loading screen
         film.js               the picture from the light: metering, local exposure, balance, curve, grade
         worldlight.js         clouds' shadows and the lamps' light, for every lit material
         post.js               post chain: SSAO (n8ao), bloom, the film stage, AA (postprocessing lib)
+        graphics.js           the graphics settings: four levels, the groups a player sets apart, what is saved
         adaptive.js           adaptive render resolution: steps the pixel ratio down on a machine that misses 48 fps
+        stillmatrix.js        objects that stand still keep their matrices (three recomposes all of them every frame)
         gpuinfo.js            the graphics card's name, software rendering and the screen (analytics, renderer caps.device)
         perfsample.js         the frame rate after 60 s and 300 s of play, sent to analytics as `perf`
-        sky.js                sky dome, sun/moon, fog, environment map
+        sky.js                sky dome, sun/moon, fog and the view distance of the lower levels, environment map
         daylight.js           time of day; nightFactor() in [0..1] used by lamps and windows
         shadows.js            cascaded sun shadows (three's CSM addon)
       kit/
@@ -36,25 +39,31 @@ the Dnipro, +z south-east, origin at Soborna square).
         trees.js              procedural low-poly trees, instanced LODs, breakable items
         nature/               treegeo.js: the species' meshes (treegeo_legacy.js: the old ones, ?notreeplus);
                               shrubs.js: the shrub layer (instanced bushes, scenery only, its own short draw distance)
-        farcull.js            draw-distance cull of the hand-built sites on the lower graphics levels (layer 0 off)
+        farcull.js            draw-distance cull of the hand-built sites on the lower graphics levels (layer 0 off; long
+                              meshes in cells; a site with nothing drawn leaves the graph)
+        release.js            the sites' canvases and vertex arrays leave the page once the graphics card has them
         drawdist.js           draw distances per class for chunked small detail (kerb faces, road paint, sleepers, rails,
                               the shore's wet bands and foam); the ground owns the registry (ground.drawDist)
         water.js              river surface, reflections, wet shoreline bands
+        snowfall.js           light snow round the camera, animated in the shader (the winter holidays)
         collision.js          static collision world: grid of boxes / cylinders / prisms; ray, ground height,
                               capsule / box push-out
         cherkasy/             Oleg's Cherkasy modules: landmarks, ground, city assembly; proxies.js: far boxes for the hand-built buildings
                               ground.js + groundfar.js: the ground in 1 km units, full tiles near the camera, one far sheet
-                              (a few thousand triangles + a map of surface ids) beyond the level's far distance
+                              (a few thousand triangles + a map of surface ids) beyond the level's far distance; on the lower
+                              levels sheets everywhere and 128 m pieces of the full ground round the camera
                               street.js: the generated streets' furniture (lamps, utility poles and wires, bus stops,
                               benches, bins) from map_street.json, merged per 48 m cell into five meshes round the camera
                               fences.js + fencework.js (worker) + fencebreak.js: the city's fences from map_fences.json, and
                               how a car breaks through them (the solid is cut, the shader leaves the hole out)
+                              holidays.js: 22 December to 7 January: decorated firs on бульвар Шевченка (trees.js items), snow
                               roadcensus.js: on demand, what stands on the roads and paths (houses, trees, lamps, fences)
       npc/
         lanes.js              lane graph from OSM roads; junctions; traffic lights
         vehicles.js           loads public/assets/vehicles/*.glb; instanced bodies with LOD and paint colours
         traffic.js            traffic simulation + wrecks (rigid bodies, dents)
-        people.js             pedestrians: procedural low-poly people, instanced, walk / run / idle / flee
+        people.js             pedestrians: procedural low-poly people, instanced, walk / run / idle / flee; people/network.js:
+                              the paths they walk, people/detour.js: round trees, posts, benches and walls
         gibs.js               debris and gibs
       game/
         car/                  the flying Cybertruck
@@ -74,6 +83,8 @@ the Dnipro, +z south-east, origin at Soborna square).
                               right click -> the Telegram bot at that point
         botlink.js            t.me links into @driver_game_bot (game x/z -> lat/lon for the /start payload)
         perfhint.js           slow-frame watch: lowers the graphics level by itself (the game's pick) or offers G (the player's)
+        graphicspanel.js, .css the «Графіка» panel (G): levels, groups, frame rate, a line about the machine to copy
+        contextlost.js        the graphics card dropped the game: reload, or a card when it happens again soon
         softwarewarn.js, .css the "no graphics card" card when the browser draws in software
         photomode.js, .css    photo mode (P): ctx.frozen world, free camera (core/flycam.js), watermarked PNG, save / share
         peek3d.js             the phone map's 3D peek: one hand-built site built on its own over the map (mapview.js only)

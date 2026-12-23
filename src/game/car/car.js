@@ -4,6 +4,7 @@
 //     kind ('cybertruck' | 'roadster'), gas (true for the Roadster), swap(kind) -> bool (the other car in place:
 //     position, velocity and heading kept; each model built once), teleport(pos, yaw), reset(toSafe?), home() (back to
 //     the start), setControlOverride(fn),
+//     setDetail(level) (the graphics level: 'low' and 'min' draw the cabin only from the seat and through open doors),
 //     frozen, onEvents (set by missions: fn(events[]) with { type: 'crash' | 'land' | 'splat' | 'takeoff' | 'splash', severity, ram? }),
 //     onSound (set by src/audio/game.js: the same events, first; the motor sound reads `state` itself),
 //     hud (set by main: { setTelemetry(state, vF, camMode) } – the chase-view speed readout) }
@@ -508,6 +509,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
     update, teleport, reset, hud: null,
     home: () => teleport(spawn.clone(), spawnYaw), // the world's start spot, whatever the saved position
     setControlOverride(fn) { override = fn instanceof Function ? fn : null; },
+    setDetail(q) { cam.cabin = q === 'low' || q === 'min' ? 0 : 45; }, // the cabin and driver behind the dark glass are half of the car's ~50 draw calls
     get frozen() { return frozen; },
     set frozen(v) { frozen = Boolean(v); },
   };
@@ -517,7 +519,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
 
 // ---------------------------------------------------------------- camera: chase (default) / cockpit
 function createCarCamera(camera, world, model, K) {
-  const c = { mode: 'chase', yaw: 0, lookYaw: 0, lookPitch: 0, idle: 9, pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 68, trauma: 0, t: 0, chaseYaw: 0, chasePitch: 0.12, dist: 6.4, blend: 1 };
+  const c = { mode: 'chase', cabin: 45, yaw: 0, lookYaw: 0, lookPitch: 0, idle: 9, pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 68, trauma: 0, t: 0, chaseYaw: 0, chasePitch: 0.12, dist: 6.4, blend: 1 };
   let saved = null;
   try { saved = localStorage.getItem(CAM_KEY); } catch { /* storage off */ }
   if (saved === 'chase' || saved === 'cockpit') c.mode = saved;
@@ -587,7 +589,7 @@ function createCarCamera(camera, world, model, K) {
     }
     c.yaw = c.mode === 'cockpit' ? yawNow + c.lookYaw : c.chaseYaw + c.lookYaw;
     if (Math.abs(camera.fov - c.fov) > 0.05) { camera.fov = c.fov; camera.updateProjectionMatrix(); }
-    model.interior.visible = c.mode === 'cockpit' || c.pos.distanceTo(s.p) < 45; // the driver shows through the glass
+    model.interior.visible = c.mode === 'cockpit' || model.open || c.pos.distanceTo(s.p) < c.cabin; // the driver shows through the glass, the whole cabin through the Roadster's open doors
   };
   return c;
 }

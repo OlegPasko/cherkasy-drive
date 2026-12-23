@@ -6,7 +6,7 @@
 //                                               camera's height above ground, schedule the atlas redraw
 //     shadows.light              the THREE SunLight (the only shadow-casting light; add no other shadowed sun light)
 //     shadows.sunDirection       world unit vector toward the active light (sun by day, moon by night)
-//     shadows.setQuality('low' | 'medium' | 'high'), shadows.setReachLimit(m), shadows.invalidate()
+//     shadows.setQuality('min' | 'low' | 'medium' | 'high'), shadows.setReachLimit(m), shadows.invalidate()
 //     shadows.stats { reach, mapSize, redraws }, shadows.dispose()
 //
 // Reach (the far end of the second cascade) grows with altitude: ~250 m at street level keeps the first cascade a few
@@ -18,6 +18,7 @@ import { SunLight } from 'three/addons/lights/SunLight.js';
 import { isReversedDepth } from './renderer.js';
 
 const QUALITY = {
+  min: { mapSize: 1024, maxReach: 150, radius: 1, every: 3 },
   low: { mapSize: 1024, maxReach: 900, radius: 1.2, every: 2 },
   medium: { mapSize: 2048, maxReach: 1700, radius: 1.8, every: 1 },
   high: { mapSize: 2048, maxReach: 2800, radius: 2.2, every: 1 },

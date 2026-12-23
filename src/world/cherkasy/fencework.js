@@ -5,8 +5,8 @@
 //   samplePoints(F) -> Float32Array [x, z] x 3 per piece (first point, middle, last): what fences.js tests the sites with
 //   buildFenceChunks(F, heightAt, dead?, { size = 512 }) -> { chunks, solids, spans, stats }
 //     dead: Uint8Array per piece, 1 = not built (a hand-built site's lot)
-//     chunks: [{ box: [x0, y0, z0, x1, y1, z1], position, normal (Int8, normalised), uv, color (Uint8, linear,
-//       normalised), index (Uint32), lite }] – index holds the panels first (`lite` indices: what a far chunk draws),
+//     chunks: [{ box: [x0, y0, z0, x1, y1, z1], position, normal (Int8 x4, normalised), uv, color (Uint8 x4,
+//       linear, normalised), index (Uint16 or Uint32), lite }] – index holds the panels first (`lite` indices: what a far chunk draws),
 //       then the near detail (brick posts, plinths, gate posts, open gate leaves)
 //     solids: Float32Array [x0, z0, x1, z1, y0, y1] per straight run of fence (collinear pieces merged, <= 48 m,
 //       within 0.25 m of the fence line and 1.2 m of ground rise)
@@ -115,28 +115,28 @@ export function gridHeight({ meta, grid: g }) {
 class Chunk {
   constructor() {
     this.cap = 1024; this.nv = 0;
-    this.pos = new Float32Array(this.cap * 3); this.nrm = new Int8Array(this.cap * 3); this.uv = new Float32Array(this.cap * 2); this.col = new Uint8Array(this.cap * 3);
+    this.pos = new Float32Array(this.cap * 3); this.nrm = new Int8Array(this.cap * 4); this.uv = new Float32Array(this.cap * 2); this.col = new Uint8Array(this.cap * 4);
     this.lite = []; this.det = [];
     this.box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   }
   vert(x, y, z, nx, ny, nz, u, v, c) {
     if (this.nv === this.cap) {
       const grow = (A, k) => { const B = new A.constructor(this.cap * 2 * k); B.set(A); return B; };
-      this.pos = grow(this.pos, 3); this.nrm = grow(this.nrm, 3); this.uv = grow(this.uv, 2); this.col = grow(this.col, 3); this.cap *= 2;
+      this.pos = grow(this.pos, 3); this.nrm = grow(this.nrm, 4); this.uv = grow(this.uv, 2); this.col = grow(this.col, 4); this.cap *= 2;
     }
     const i = this.nv++, b = this.box;
     this.pos[3 * i] = x; this.pos[3 * i + 1] = y; this.pos[3 * i + 2] = z;
-    this.nrm[3 * i] = nx * 127; this.nrm[3 * i + 1] = ny * 127; this.nrm[3 * i + 2] = nz * 127;
+    this.nrm[4 * i] = nx * 127; this.nrm[4 * i + 1] = ny * 127; this.nrm[4 * i + 2] = nz * 127;
     this.uv[2 * i] = u; this.uv[2 * i + 1] = v;
-    this.col[3 * i] = c[0]; this.col[3 * i + 1] = c[1]; this.col[3 * i + 2] = c[2];
+    this.col[4 * i] = c[0]; this.col[4 * i + 1] = c[1]; this.col[4 * i + 2] = c[2]; this.col[4 * i + 3] = 255;
     if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (z < b[2]) b[2] = z; if (x > b[3]) b[3] = x; if (y > b[4]) b[4] = y; if (z > b[5]) b[5] = z;
     return i;
   }
   quad(I, a, b, c, d) { I.push(a, b, c, a, c, d); }
   pack() {
-    const n = this.nv, index = new Uint32Array(this.lite.length + this.det.length);
+    const n = this.nv, index = new (n > 65535 ? Uint32Array : Uint16Array)(this.lite.length + this.det.length);
     index.set(this.lite); index.set(this.det, this.lite.length);
-    return { box: this.box, position: this.pos.slice(0, n * 3), normal: this.nrm.slice(0, n * 3), uv: this.uv.slice(0, n * 2), color: this.col.slice(0, n * 3), index, lite: this.lite.length };
+    return { box: this.box, position: this.pos.slice(0, n * 3), normal: this.nrm.slice(0, n * 4), uv: this.uv.slice(0, n * 2), color: this.col.slice(0, n * 4), index, lite: this.lite.length };
   }
 }
 const jit = (c, k) => [Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k)];

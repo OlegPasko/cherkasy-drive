@@ -5,13 +5,16 @@
 //     film: false keeps the plain Khronos PBR Neutral tone curve (?nofilm)
 //     post.render(dt)            draw one frame (resets renderer.info first, so stats cover the whole frame)
 //     post.setSize(w, h)         CSS pixels; zero or hidden sizes are ignored until a real size arrives
-//     post.setQuality('low' | 'medium' | 'high')   AO on / resolution / glass-aware, AA kind, render scale; resets adaptive
+//     post.setQuality(effects, resolution = effects)   levels 'min' | 'low' | 'medium' | 'high' (render/graphics.js):
+//                                effects: AO on / resolution / glass-aware, AA kind, glow (QUALITY); resolution: the
+//                                render scale and its limits (RES); resets adaptive
 //     post.setAdaptive(f)        render at baseDpr * f (0.25..1, floored at post.minDpr unless the quality's own base is
 //                                lower); CSS size unchanged; post.adaptive, post.baseDpr (min(devicePixelRatio, maxDpr) *
 //                                scale), post.pixelRatio (effective). Driven by render/adaptive.js
-//     post.minDpr                the adaptive floor: 1 device pixel per CSS pixel on an ordinary window, 0.75 on one over
-//                                MID_H CSS pixels high and 0.5 over BIG_H (a 1440p / 4K monitor at 100 % scaling has
-//                                2-4x the pixels of 1080p at pixel ratio 1), and 0.5 at the lowest graphics level
+//     post.minDpr                the adaptive floor, device pixels per CSS pixel: RES has one per level (0.85 at 'high' to
+//                                0.4 at 'min'; a floor of 1 left an ordinary 1080p window nothing to give up), at most
+//                                0.7 on a window over MID_H CSS pixels high and 0.5 over BIG_H (a 1440p / 4K monitor at
+//                                100 % scaling has 2-4x the pixels of 1080p at pixel ratio 1)
 //     post.setCaptureDpr(dpr | null)   render at exactly this pixel ratio until cleared (the photo mode's one sharper
 //                                frame: src/ui/photomode.js); a size change clears the canvas, so render before the screen shows it
 //     post.setEffect('ao' | 'bloom' | 'aa', on), post.effects -> { ao, bloom, aa }
@@ -35,10 +38,19 @@ import { isReversedDepth } from './renderer.js';
 
 // aoGlass: n8ao's transparency mode (AO stays off glass and other see-through surfaces). It costs two extra renders of the
 // whole scene and four scene walks a frame, so only 'high' keeps it; below that AO may show through the car glass.
+// bloom: how many times the glow halves the picture and blurs it back (two full passes each; the wide halo is the first to
+// go), 0 = no glow and none of its passes.
 const QUALITY = {
-  low: { ao: false, aoHalf: true, aoGlass: false, aa: 'fxaa', scale: 0.75, maxDpr: 1, minDpr: 0.5 },
-  medium: { ao: true, aoHalf: true, aoGlass: false, aa: 'smaa', smaa: SMAAPreset.MEDIUM, scale: 1, maxDpr: 1.25 },
-  high: { ao: true, aoHalf: true, aoGlass: true, aa: 'smaa', smaa: SMAAPreset.HIGH, scale: 1, maxDpr: 1.6 },
+  min: { ao: false, aoHalf: true, aoGlass: false, aa: 'none', bloom: 0 },
+  low: { ao: false, aoHalf: true, aoGlass: false, aa: 'fxaa', bloom: 4 },
+  medium: { ao: true, aoHalf: true, aoGlass: false, aa: 'smaa', smaa: SMAAPreset.MEDIUM, bloom: 6 },
+  high: { ao: true, aoHalf: true, aoGlass: true, aa: 'smaa', smaa: SMAAPreset.HIGH, bloom: 7 },
+};
+const RES = {
+  min: { scale: 0.6, maxDpr: 1, minDpr: 0.4 },
+  low: { scale: 0.75, maxDpr: 1, minDpr: 0.5 },
+  medium: { scale: 1, maxDpr: 1.25, minDpr: 0.7 },
+  high: { scale: 1, maxDpr: 1.6, minDpr: 0.85 },
 };
 const MID_H = 1300, BIG_H = 1900; // window heights (CSS px) from which the adaptive floor drops to 0.75 and 0.5
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -63,6 +75,10 @@ export function createPostProcessing({ renderer, scene, camera, quality = 'high'
     screenSpaceRadius: false,
     color: new THREE.Color(0, 0, 0),
   });
+  // n8ao looks for glass in the scene every frame and turns its transparency mode (aoGlass below) on by itself. Setting the
+  // mode by hand stops that only when the value changes, and a start at 'medium' sets the false it already has: that
+  // level drew everything see-through twice more a frame, a fifth of its CPU time, for the picture of 'high'
+  ao.autoDetectTransparency = false;
   // n8ao copies its result into the composer buffer with a depth-tested quad; under a reversed depth buffer the stale
   // depth in that buffer rejects it and the frame goes black (until a frame without AO happens to clear it)
   Object.assign(ao.copyQuad.material, { depthTest: false, depthWrite: false });
@@ -77,29 +93,31 @@ export function createPostProcessing({ renderer, scene, camera, quality = 'high'
     const haze = scene.fog;
     if (haze?.isHaze) {
       aoFog.near = haze.start; aoFog.far = haze.start + 2.3 / Math.max(haze.density, 1e-6);
+      if (haze.reach) aoFog.far = Math.min(aoFog.far, 0.85 * haze.reach);
       scene.fog = aoFog;
     }
     try { aoRender(...args); } finally { scene.fog = haze; }
   };
   const bloom = new BloomEffect({ luminanceThreshold: 2.2, luminanceSmoothing: 0.4, intensity: 0.35, mipmapBlur: true, radius: 0.62, levels: 7 });
-  // the film stage (film.js: metering, local exposure, balance, curve); film: false keeps the plain Khronos PBR Neutral curve
+  // the film stage (film.js: metering, local exposure, balance, curve), or the plain Khronos PBR Neutral curve, which keeps
+  // contrast and hue (AgX read flat)
   const tone = film ? new FilmEffect({ hdr }) : new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL });
   const gains = [1, 1, 1];
-  const gradePass = new EffectPass(camera, bloom, tone);
+  const gradePass = new EffectPass(camera, bloom, tone), plainPass = new EffectPass(camera, tone); // with the glow, and without
   const smaa = new SMAAEffect({ preset: SMAAPreset.HIGH, edgeDetectionMode: EdgeDetectionMode.COLOR });
   const smaaPass = new EffectPass(camera, smaa);
   const fxaaPass = new EffectPass(camera, new FXAAEffect());
-  const chain = [renderPass, ao, gradePass, smaaPass, fxaaPass];
+  const chain = [renderPass, ao, gradePass, plainPass, smaaPass, fxaaPass];
   for (const p of chain) composer.addPass(p);
 
   const fx = { ao: true, bloom: true, aa: true };
-  let Q = QUALITY.high, qName = 'high', ev = 0, exposure = daylight?.state.exposure ?? 1, bloomBase = 0.35, bloomThreshold = 2.2;
+  let Q = QUALITY.high, R = RES.high, qName = 'high', ev = 0, exposure = daylight?.state.exposure ?? 1, bloomBase = 0.35, bloomThreshold = 2.2;
   let cssW = w0, cssH = h0;
 
   // exactly one pass writes to the screen: the last enabled one
   function relink() {
     ao.enabled = fx.ao && Q.ao;
-    bloom.blendMode.opacity.value = fx.bloom ? 1 : 0;
+    gradePass.enabled = fx.bloom && Q.bloom > 0; plainPass.enabled = !gradePass.enabled;
     smaaPass.enabled = fx.aa && Q.aa === 'smaa';
     fxaaPass.enabled = fx.aa && Q.aa === 'fxaa';
     let last = null;
@@ -107,21 +125,21 @@ export function createPostProcessing({ renderer, scene, camera, quality = 'high'
     for (const p of chain) p.renderToScreen = p === last;
   }
 
-  // adapt: the adaptive-resolution factor (render/adaptive.js); never below 1 device pixel per CSS pixel unless the
-  // quality itself asks for less, back to 1 on every quality change, never saved
+  // adapt: the adaptive-resolution factor (render/adaptive.js); never below minDpr, back to 1 on every quality change,
+  // never saved
   let adapt = 1, capDpr = null;
-  const baseDpr = () => Math.min(globalThis.devicePixelRatio || 1, Q.maxDpr) * Q.scale;
-  const minDpr = () => Q.minDpr ?? (cssH >= BIG_H ? 0.5 : cssH >= MID_H ? 0.75 : 1);
+  const baseDpr = () => Math.min(globalThis.devicePixelRatio || 1, R.maxDpr) * R.scale;
+  const minDpr = () => Math.min(R.minDpr, cssH >= BIG_H ? 0.5 : cssH >= MID_H ? 0.7 : 1);
   function applySize() {
     const base = baseDpr(), dpr = capDpr ?? Math.max(base * adapt, Math.min(base, minDpr()));
     renderer.setPixelRatio(dpr);
     composer.setSize(cssW, cssH, true); // also sets the canvas CSS size
   }
 
-  function setQuality(q) {
-    Q = QUALITY[q] || QUALITY.high; qName = QUALITY[q] ? q : 'high';
+  function setQuality(q, res = q) {
+    Q = QUALITY[q] || QUALITY.high; R = RES[res] || RES.high; qName = QUALITY[q] ? q : 'high';
+    if (Q.bloom && bloom.mipmapBlurPass.levels !== Q.bloom) bloom.mipmapBlurPass.levels = Q.bloom;
     if (ao.configuration.halfRes !== Q.aoHalf) ao.configuration.halfRes = Q.aoHalf;
-    // setting it by hand also stops n8ao's per-frame auto-detection, which would turn it back on (the scene has glass)
     if (ao.configuration.transparencyAware !== Q.aoGlass) ao.configuration.transparencyAware = Q.aoGlass;
     if (Q.smaa !== undefined) smaa.applyPreset(Q.smaa);
     relink();
@@ -155,7 +173,7 @@ export function createPostProcessing({ renderer, scene, camera, quality = 'high'
   return {
     composer, render, setSize, setQuality,
     get quality() { return qName; },
-    get renderScale() { return Q.scale; },
+    get renderScale() { return R.scale; },
     get baseDpr() { return baseDpr(); },
     get minDpr() { return minDpr(); },
     get pixelRatio() { return renderer.getPixelRatio(); },
@@ -176,7 +194,7 @@ export function createPostProcessing({ renderer, scene, camera, quality = 'high'
       if (intensity !== undefined) ao.configuration.intensity = clamp(intensity, 0, 6);
     },
     resetHistory() { if (ao.configuration.accumulate) ao.configuration.accumulate = false; if (film) tone.snap(); },
-    passes: { renderPass, ao, gradePass, smaaPass, fxaaPass, bloom, tone, smaa },
+    passes: { renderPass, ao, gradePass, plainPass, smaaPass, fxaaPass, bloom, tone, smaa },
     dispose() { composer.dispose(); },
   };
 }

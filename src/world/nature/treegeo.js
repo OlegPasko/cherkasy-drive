@@ -290,14 +290,31 @@ function broadleaf(R, lod, leafy = true) {
   return S.geometry();
 }
 
-// spruce: drooping tiers of boughs on a tapering trunk (each tier a skirt: apex -> shoulder ring -> jagged rim)
+// a spruce's tiers, bottom to top, as the points its boughs are drawn between: rim – the branch tips (even k) and the
+// notches between them, the tips hanging lowest; sh – the shoulder, where the bough turns down; apex, under – the top
+// and the underside's middle
+function tiersOf(R, near, r) {
+  const n = R.tiers - (near ? 0 : 3), sides = near ? R.sides ?? 9 : Math.round((R.sides ?? 9) * 2 / 3), span = (R.H - R.clear) / n;
+  return Array.from({ length: n }, (_, tier) => {
+    const f = tier / n, yb = R.clear + tier * span * 0.96, rad = R.W / 2 * Math.pow(1 - f, 0.9) * (0.9 + r() * 0.2), top = yb + span * (1.75 - f * 0.4), turn = tier * 0.7 + r();
+    const rim = Array.from({ length: sides }, (_, k) => {
+      const ang = (k / sides) * Math.PI * 2 + turn, rk = rad * (k % 2 ? 0.7 : 1) * (0.88 + r() * 0.24);
+      return [Math.cos(ang) * rk, yb - span * (k % 2 ? 0.02 : 0.2 + 0.12 * r()), Math.sin(ang) * rk];
+    });
+    const sh = rim.map((p) => [p[0] * 0.52, yb + span * 0.42, p[2] * 0.52]);
+    return { rim, sh, apex: [(r() - 0.5) * 0.1, top, (r() - 0.5) * 0.1], under: [0, yb + span * 0.25, 0] };
+  });
+}
+export const spruceTiers = (R) => tiersOf(R, true, rng32(R.seed)); // the near mesh's (cherkasy/holidays.js hangs baubles on the tips)
+
+// spruce: drooping tiers of boughs on a tapering trunk (each tier a skirt: apex -> shoulder ring -> jagged rim).
+//   still: no wind and no per-tree warp, so what hangs on the tree stays on it; snow: white branch tips
 function spruce(R, lod, leafy = true) {
   const r = rng32(R.seed), S = new Soup(), near = lod === 'near';
-  const H = R.H, W = R.W / 2, y0 = R.clear, n = R.tiers - (near ? 0 : 3), sides = near ? 9 : 6;
+  const H = R.H, W = R.W / 2, y0 = R.clear;
   tube(S, [[0, -0.4, 0], [0, H * 0.5, 0], [0, H * 0.97, 0]], [R.trunkR * 1.3, R.trunkR * 0.6, R.trunkR * 0.12], near ? 6 : 4, (i, k) => R.bark.map(v => v * (k % 2 ? 0.8 : 1)), () => 0);
-  const span = (H - y0) / n;
   const hy = (yy) => sat((yy - y0) / (H - y0));
-  if (leafy) { // whorls of flat drooping boughs round a slim dark core; the leader is the trunk's own tip
+  if (leafy && !R.still) { // whorls of flat drooping boughs round a slim dark core; the leader is the trunk's own tip (a still one keeps its tiers: baubles hang on their tips)
     const g = rng32(R.seed * 5 + (near ? 1 : 2)), ctx = { c: [0, (y0 + H) / 2, 0], y0, y1: H, rad: W }, rows = near ? 17 : 9;
     const cone = (yb, yt, rad) => { for (let k = 0; k < 6; k += 1) {
       const a = k / 6 * 6.283, b = (k + 1) / 6 * 6.283, A = [Math.cos(a) * rad, yb, Math.sin(a) * rad], B = [Math.cos(b) * rad, yb, Math.sin(b) * rad], T = [0, yt, 0], fn = norm(cross(sub(B, T), sub(A, T)));
@@ -315,31 +332,24 @@ function spruce(R, lod, leafy = true) {
     for (let k = 0; k < 3; k += 1) { const a = k / 3 * 3.1416, f = [Math.cos(a), 0, Math.sin(a)]; spray(S, [0, H - 1.7, 0], [0, H + 0.1, 0], f, 0.95, g, ctx, { layer: LEAF.spruce, tone: 1.1, sway: 0.6 }); }
     return S.geometry();
   }
-  const leaf = (p, n3, sh, mixAB, sw) => S.v(p, n3, [sh, sh, sh], [1, mixAB, sw], leafyFace(n3));
-  for (let tier = 0; tier < n; tier += 1) {
-    const f = tier / n, yb = y0 + tier * span * 0.96, rad = W * Math.pow(1 - f, 0.9) * (0.9 + r() * 0.2), top = yb + span * (1.75 - f * 0.4), turn = tier * 0.7 + r();
-    // rim: branch tips and notches between them, the tips hanging lowest; shoulder: where the bough turns down
-    const rim = Array.from({ length: sides }, (_, k) => {
-      const ang = (k / sides) * Math.PI * 2 + turn, rk = rad * (k % 2 ? 0.7 : 1) * (0.88 + r() * 0.24);
-      return [Math.cos(ang) * rk, yb - span * (k % 2 ? 0.02 : 0.2 + 0.12 * r()), Math.sin(ang) * rk];
-    });
-    const sh = rim.map((p) => [p[0] * 0.52, yb + span * 0.42, p[2] * 0.52]);
-    const apex = [(r() - 0.5) * 0.1, top, (r() - 0.5) * 0.1], under = [0, yb + span * 0.25, 0];
+  const leaf = (p, n3, sh, mixAB, sw, card = leafyFace(n3)) => S.v(p, n3, [sh, sh, sh], [1, mixAB, R.still ? 0 : sw], card);
+  for (const { rim, sh, apex, under } of tiersOf(R, near, r)) {
     const col = (p, k) => (k === 0 ? 0.56 : k === 1 ? 0.78 : 0.98) + 0.16 * hy(p[1]);
     const nrm = (p, fn) => norm(mixv(fn, norm([p[0], Math.hypot(p[0], p[2]) * 0.7 + 0.05, p[2]]), 0.6));
     const tri = (A, B, C, ka, kb, kc) => {
-      const fn = norm(cross(sub(B, A), sub(C, A)));
-      [[A, ka], [B, kb], [C, kc]].forEach(([p, k]) => leaf(p, nrm(p, fn), col(p, k), Math.min(1, 0.12 + 0.5 * hy(p[1]) + (k === 2 ? 0.3 : 0)), k === 2 ? 0.35 + 0.4 * hy(p[1]) : 0.12));
+      const fn = norm(cross(sub(B, A), sub(C, A))), card = leafyFace(fn);
+      [[A, ka], [B, kb], [C, kc]].forEach(([p, k]) => (k === 2 && R.snow && !(rim.indexOf(p) % 2) ? S.v(p, nrm(p, fn), R.snow, [0, 0, 0], card)
+        : leaf(p, nrm(p, fn), col(p, k), Math.min(1, 0.12 + 0.5 * hy(p[1]) + (k === 2 ? 0.3 : 0)), k === 2 ? 0.35 + 0.4 * hy(p[1]) : 0.12, card)));
     };
-    for (let k = 0; k < sides; k += 1) {
-      const k1 = (k + 1) % sides;
+    for (let k = 0; k < rim.length; k += 1) {
+      const k1 = (k + 1) % rim.length;
       if (near) { tri(apex, sh[k1], sh[k], 0, 1, 1); tri(sh[k], sh[k1], rim[k1], 1, 1, 2); tri(sh[k], rim[k1], rim[k], 1, 2, 2); }
       else tri(apex, rim[k1], rim[k], 0, 2, 2);
       for (const p of [rim[k], rim[k1], under]) leaf(p, norm([p[0] * 0.3, -1, p[2] * 0.3]), 0.42 + 0.1 * hy(p[1]), 0.08, 0.2);
     }
   }
   const ctx = { c: [0, (y0 + H) / 2, 0], y0, y1: H, rad: W };
-  puff(S, [0, H + 0.1, 0], [0.12, 0.6, 0.12], 0, r, ctx, { lobe: 0.1, tone: 1.3, under: 1 }); // leader
+  if (!R.still) puff(S, [0, H + 0.1, 0], [0.12, 0.6, 0.12], 0, r, ctx, { lobe: 0.1, tone: 1.3, under: 1 }); // leader
   return S.geometry();
 }
 
@@ -405,6 +415,8 @@ export const RECIPES = {
   poplar:   { kind: 'broad', seed: 101, H: 8.5, W: 3.6, clear: 1.2, trunkR: 0.3, shape: 'flame', limbs: 5, fill: 8, cr: 0.3, rise: 0.55, lobe: 0.22, flat: 1.25, sprigs: 12, trunkReach: 0.5, bark: [0.16, 0.152, 0.131] },
   willow:   { kind: 'broad', seed: 131, H: 9.5, W: 10, clear: 2.6, trunkR: 0.36, shape: 'dome', limbs: 5, fill: 3, cr: 0.27, rise: 0.4, lobe: 0.24, flat: 0.7, sprigs: 0, strands: 32, strandLen: 5.6, strandW: 0.42, hang: 1.4, trunkReach: 0.3, limbR: 0.6, lean: 0.2, bark: [0.123, 0.107, 0.087] },
   spruce:   { kind: 'cone', seed: 113, H: 8.5, W: 4.2, clear: 0.5, trunkR: 0.22, tiers: 9, bark: [0.102, 0.075, 0.058] },
+  // the holiday fir (cherkasy/holidays.js): dense, down to the ground, on a stand (foot: the stand's radius collides)
+  xmas:     { kind: 'cone', seed: 149, H: 7, W: 3.9, clear: 0.62, trunkR: 0.13, tiers: 10, sides: 14, still: true, snow: [0.74, 0.79, 0.88], foot: 0.5, bark: [0.102, 0.075, 0.058] },
   hedge:    { kind: 'hedge', seed: 127, H: 1, W: 1, clear: 0, trunkR: 0, bark: BARK },
 };
 
@@ -426,7 +438,7 @@ export function buildTreeGeometries({ leafy = true } = {}) {
     variants[name] = {
       near, mid, far: R.kind === 'cone' ? 'cone' : R.kind === 'hedge' ? null : 'round',
       fit: { hx: hx * slim, hz: hz * slim, top: y1 * (leafy ? 0.97 : 1), cb: Math.max(0.02, y0 / y1) },
-      trunk: { r: R.trunkR, h: Math.max(2.2, Math.min(R.clear + 0.8, 4.5)) }, bark: R.bark,
+      trunk: { r: R.foot ?? R.trunkR, h: Math.max(2.2, Math.min(R.clear + 0.8, 4.5)) }, bark: R.bark,
     };
   }
   return { variants, far: { round: farRound(), cone: farCone() } };

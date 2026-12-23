@@ -351,11 +351,12 @@ export function buildPlane({ root, heightAt }) {
   const LC = new Float32Array(15), BASE = [[3, 0.15, 0.1], [0.15, 3, 0.4], [2.2, 2.2, 2.2]];
   const lightGeo = new THREE.BufferGeometry();
   lightGeo.setAttribute('position', new THREE.BufferAttribute(LP, 3));
-  lightGeo.setAttribute('color', new THREE.BufferAttribute(LC, 3));
+  lightGeo.setAttribute('color', new THREE.BufferAttribute(LC, 3).setUsage(THREE.DynamicDrawUsage)); // the strobes: written every frame
   const lightMat = new THREE.PointsMaterial({ size: 9, sizeAttenuation: false, map: glowTex, vertexColors: true, transparent: true,
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   const lights = new THREE.Points(lightGeo, lightMat);
   const plane = Object.assign(new THREE.Group(), { name: 'plane', matrixAutoUpdate: false });
+  plane.userData.moves = true; // farcull.js never parks it
   plane.add(body, prop, lights);
   for (const o of [body, prop, lights]) o.updateMatrix();
   // small meshes meant to be spotted from afar: off the far cull of the lower levels (world/farcull.js); the group

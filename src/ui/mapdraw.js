@@ -11,7 +11,8 @@
 //   painter.tile(level, i, j) -> t        cached tile (t.c canvas, t.ready, t.m metres, t.row > 0 while half painted)
 //   painter.work(budgetMs) -> ms          paints queued tiles within the budget (at least one per call)
 //   painter.pending                       queued tile count
-//   painter.drop('big' | 'mini')          forget that group's unpainted tiles (the big map closed: no backlog for the game)
+//   painter.drop('big' | 'mini')          the big map closed: forget that group's unpainted tiles (no backlog for the
+//                                          game) and all but the last KEEP painted ones (they are a megabyte each)
 //   painter.levelFor(pxPerM) -> level     the big-map level nearest to that device px / metre (log scale)
 //   painter.frame()                       starts a draw: tiles asked for after it are not evicted until the next one
 //   painter.bounds                        { x0, z0, x1, z1 } the area worth painting (map region + margin) or null
@@ -39,6 +40,7 @@ export const COL = {
 export const LEVELS = { mini: { m: 256, px: 192 } };
 for (let k = 0; k < 6; k++) LEVELS[k] = { m: 2048 / 2 ** k, px: 512 };
 const CACHE_MAX = { mini: 64, big: 140 }; // big: a retina screen at the finest level needs ~90 (1 MB each)
+const KEEP = 24; // ~ one screen, so the map opens again where it was
 const BUCKET = 256;
 const EMOJI_FONT = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
 
@@ -377,6 +379,8 @@ export function createMapPainter({ world, features = null, doc = globalThis.docu
     drop(group) { // unpainted tiles of the group leave the cache; work() pops them as dead
       const C = caches.get(group); if (!C) return;
       for (const [k, t] of C) if (!t.ready) { t.dead = true; C.delete(k); }
+      const old = [...C].sort((a, b) => b[1].used - a[1].used).slice(KEEP);
+      for (const [k, t] of old) { t.dead = true; t.c.width = t.c.height = 0; C.delete(k); }
     },
     stats: () => Object.fromEntries([...caches].map(([L, C]) => [L, `${[...C.values()].filter((t) => t.ready).length}/${C.size}`])),
     get pending() { while (queue.length && (queue[queue.length - 1].dead || (queue[queue.length - 1].ready && !queue[queue.length - 1].stale))) queue.pop(); return queue.length; },

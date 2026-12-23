@@ -303,6 +303,7 @@ export function buildYacht({ root }) {
   root.add(wake);
 
   const group = Object.assign(new THREE.Group(), { name: 'yacht' });
+  group.userData.moves = true; // farcull.js never parks it
   group.rotation.order = 'YXZ';                        // heading, then heel about the fore-aft axis, then pitch
   group.add(body, sails, rigging, lights);
   root.add(group);

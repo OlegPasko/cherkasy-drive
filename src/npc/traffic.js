@@ -1,5 +1,7 @@
 // Street traffic simulation on the lane network (lanes.js): streaming around the camera, car following, junction
 // reservations, signals, yielding to people on the carriageway, parked cars, player collision, wrecks (wrecks.js).
+// No car may ever be inside another on its lane (tests/traffic.test.mjs checks every frame): a new one starts only where
+// everybody can still brake (fits), and a car looks ahead through the bends up to the next stop line (leaderOf).
 //   createTrafficSimulation({ scene, net, models?, phase?, hooks?, density?, radius?, maxCars?, parked? }) -> sim
 //     net: buildLaneNetwork() result; models: loadTrafficVehicles() result (null = headless, nothing drawn)
 //     phase(t, axis) -> 2 go / 1 amber / 0 stop (default net.phase); hooks: { dress(car, link), route(car, link, move)
@@ -25,7 +27,8 @@
 //   sim.makeMesh(type, colour, seed) (added to the traffic scene), sim.setSolid(s), sim.setDebris(d)
 //   sim.stats() -> numeric counters; sim.ms { sim, draw } last frame timings
 //   urbanDress(car, type, color) -> color   the paid URBAN buses / trucks (adSeed, colour); dress hooks call it last
-//   createSignalProps(scene, signals, phaseAt(axis)) -> { update() } posts with 3-lamp heads that follow the phase
+//   createSignalProps(scene, signals, phaseAt(axis)) -> { update(camera?), setReach(m), dispose() } posts with 3-lamp heads
+//     that follow the phase; only those within `reach` of the camera are drawn (all of them without a camera)
 import * as THREE from 'three';
 import { pathAt } from './lanes.js';
 import { VTYPES, createFleet, AD_URBAN, LIVERY_URBAN, URBAN_BLUE, adSeedFor } from './vehicles.js';
@@ -179,6 +182,21 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
     refillSpots(cx, cz);
   }
   function visible(x, y, z, r) { ball.center.set(x, y, z); ball.radius = r; return frustum.intersectsSphere(ball); }
+  // a new car starts only where everybody has room to brake: no faster than it can stop behind the car ahead or at the
+  // line, and not in front of one that comes too fast from behind (on its lane, or over any way into it)
+  function fits(c) {
+    const L = c.L, half = c.len / 2, ld = leaderOf(c), room = Math.min(ld.gap - GAP0, ld.line - half, gives(nodes[L.to]) || !c.next ? L.stopS - c.s - half : Infinity);
+    if (room < 0 || c.s - half < L.inRes) return false; // (inRes: the start of the lane is promised to the cars in the junction)
+    c.v = Math.min(c.v, Math.sqrt(2 * B_COMF * room + (room === ld.gap - GAP0 ? ld.v * ld.v : 0)));
+    const late = (o, gap) => gap < GAP0 || o.v * o.v - c.v * c.v > 2 * B_COMF * (gap - GAP0);
+    const b = L.cars[L.cars.indexOf(c) + 1];
+    if (b) return !late(b, c.s - b.s - half - b.len / 2);
+    for (const mv of nodes[L.from].moves) {
+      const o = mv.link === L ? mv.cars[0] ?? (mv.from.cars[0]?.next === mv ? mv.from.cars[0] : null) : null;
+      if (o && late(o, c.s + mv.path.len - (o.mv ? o.ms : o.s - mv.from.len) - half - o.len / 2)) return false;
+    }
+    return true;
+  }
   function trySpawn(cam) {
     if (!activeSum) return false;
     const r = Math.random() * activeSum;
@@ -191,11 +209,11 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
     if (clearSpot && Math.hypot(px - clearSpot.x, pz - clearSpot.z) < clearSpot.r) return false;
     if (!first && Math.hypot(px - cam.x, pz - cam.z) < 140 && visible(px, L.y0, pz, 4)) return false; // never pop in on screen nearby
     for (const o of L.cars) if (Math.abs(o.s - s) < o.len / 2 + 7) return false;
-    if (L.inRes > 0 && s < 12) return false;
     const c = makeCar(L, s, (Math.random() * 1e9) | 0);
     c.v = c.v0 * (0.4 + Math.random() * 0.4);
     insertOnLink(L, c);
     c.next = choose(c, L);
+    if (!fits(c)) { removeFrom(L.cars, c); return false; }
     live.push(c); cnt.spawned++;
     pose(c, cam, true);
     return true;
@@ -318,7 +336,9 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
     }
   }
 
-  // ---- junction entry: conflicts, priority (main roads and straight moves first, then first come) and room beyond
+  // ---- junction entry (and two lanes becoming one): conflicts, priority (main roads and straight moves first, then first
+  // come) and room beyond
+  const gives = (node) => node.junction || node.merge;
   function waitingKey(c) { return c.arrive - (c.next ? c.next.pri * 2.5 : 0); }
   // c.ready: the last check found the box clear and room beyond; only such rivals compete on priority (a rival held by
   // its red light or a full exit must not block anyone)
@@ -342,27 +362,38 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
     const g = Math.max(0.1, gap);
     return A_MAX * (1 - (v / Math.max(0.5, v0)) ** 4 - (ss / g) ** 2);
   }
-  // distance from car c's front to the rear of the nearest car ahead (on link, its next move, the link after); speed
-  const lead = { gap: 0, v: 0 };
+  // the nearest car ahead on c's way: on its lane, its next move, the lane after that and on, through the bends (a road
+  // may bend in 10 m pieces: a queue seen only from the last of them is seen too late), to the first junction past its
+  // next move. gap: from c's front to that car's rear, v: its speed; line: from c's middle to that junction's stop line,
+  // when nobody stands before it (c has no right of way there yet, so it must come at a speed it can stop from)
+  const lead = { gap: 0, v: 0, line: 0 };
   function leaderOf(c) {
-    lead.gap = Infinity; lead.v = 0;
-    const half = c.len / 2;
-    if (c.mv) {
-      const mv = c.mv, i = mv.cars.indexOf(c);
-      if (i > 0) { const o = mv.cars[i - 1]; lead.gap = o.ms - o.len / 2 - c.ms - half; lead.v = o.v; return lead; }
-      const O = mv.link, last = O.cars[O.cars.length - 1];
-      if (last) { lead.gap = mv.path.len - c.ms + last.s - last.len / 2 - half; lead.v = last.v; }
-      return lead;
+    lead.gap = lead.line = Infinity; lead.v = 0;
+    const seen = (o, at) => { lead.gap = at - (o.len + c.len) / 2; lead.v = o.v; return lead; };
+    let L = c.L, mv = c.mv, d;
+    if (mv) {
+      const i = mv.cars.indexOf(c);
+      if (i > 0) return seen(mv.cars[i - 1], mv.cars[i - 1].ms - c.ms);
+      d = mv.path.len - c.ms;
+    } else {
+      const i = L.cars.indexOf(c);
+      if (i > 0) return seen(L.cars[i - 1], L.cars[i - 1].s - c.s);
+      d = L.len - c.s; mv = c.next;
+      if (d > LOOK || !mv) return lead;
+      let o = mv.cars[mv.cars.length - 1]; // or one that turned off another way with its tail still on this lane
+      for (const q of L.out) { const t = q.cars[q.cars.length - 1]; if (t && t.ms < Math.min(o ? o.ms : Infinity, t.len / 2 + 1)) o = t; }
+      if (o) return seen(o, d + o.ms);
+      d += mv.path.len;
     }
-    const L = c.L, i = L.cars.indexOf(c);
-    if (i > 0) { const o = L.cars[i - 1]; lead.gap = o.s - o.len / 2 - c.s - half; lead.v = o.v; return lead; }
-    const toEnd = L.len - c.s;
-    if (toEnd > LOOK || !c.next) return lead;
-    const mv = c.next;
-    if (mv.cars.length) { const o = mv.cars[mv.cars.length - 1]; lead.gap = toEnd + o.ms - o.len / 2 - half; lead.v = o.v; return lead; }
-    const O = mv.link, last = O.cars[O.cars.length - 1];
-    if (last) { lead.gap = toEnd + mv.path.len + last.s - last.len / 2 - half; lead.v = last.v; }
-    return lead;
+    for (L = mv.link; ; L = mv.link) {
+      const o = L.cars[L.cars.length - 1];
+      if (o) return seen(o, d + o.s);
+      if (d + L.len > LOOK) return lead;
+      if (L.out.length !== 1 || gives(nodes[L.to])) { lead.line = d + L.stopS; return lead; }
+      d += L.len; mv = L.out[0];
+      if (mv.cars.length) { const o = mv.cars[mv.cars.length - 1]; return seen(o, d + o.ms); }
+      d += mv.path.len;
+    }
   }
 
   // walkers on the carriageway (and the player standing on the road) as forward obstacles, bucketed on a grid
@@ -399,6 +430,8 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
     let acc = idm(c.v, c.mv ? Math.min(c.v0, TURN_V[c.mv.turn]) : c.v0, Infinity, 0);
     const ld = leaderOf(c);
     if (ld.gap < LOOK) acc = Math.min(acc, idm(c.v, c.v0, ld.gap, c.v - ld.v));
+    const line = Math.max(1, ld.line - c.len / 2 - 1);
+    if (c.v * c.v > 2 * B_COMF * line) acc = Math.min(acc, -c.v * c.v / (2 * line));
     let stopping = false;
     if (!c.mv) {
       const toEnd = L.len - c.s, mv = c.next, node = nodes[L.to];
@@ -407,7 +440,7 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
       let hold = false;
       if (!mv) { // no way on: a sink at the map edge (or a broken end): wait at the end
         hold = true;
-      } else if (node.junction && !c.grant) {
+      } else if (gives(node) && !c.grant) {
         const reach = Math.max(14, c.v * c.v / (2 * B_COMF) + 8);
         if (toEnd < reach && L.cars[0] === c) {
           if (!c.waitT) c.arrive = clock;
@@ -466,7 +499,7 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
     }
     if (c.s < L.len) return;
     const mv = c.next, node = nodes[L.to];
-    if (node.junction && c.grant !== mv) { c.s = L.len - 0.01; c.v = 0; return; } // (never granted: hold at the line)
+    if (gives(node) && c.grant !== mv) { c.s = L.len - 0.01; c.v = 0; return; } // (never granted: hold at the line)
     removeFrom(L.cars, c);
     c.mv = mv; c.ms = c.s - L.len; c.pi = 0; c.next = null;
     mv.cars.push(c);
@@ -664,6 +697,7 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
 // follows phaseOf(axis); lens colours are rewritten only when a head changes state.
 const LENS_ON = [0xff2a14, 0xffb01a, 0x22ff9a].map(c => new THREE.Color(c).multiplyScalar(2.2));
 const LENS_OFF = [0x1a0404, 0x1a1103, 0x03140c].map(c => new THREE.Color(c));
+const SIGNAL_STEP = 25;
 export function createSignalProps(scene, signals, phaseOf) {
   const count = signals?.length || 0;
   if (!count) return { update() {}, dispose() {} };
@@ -678,33 +712,50 @@ export function createSignalProps(scene, signals, phaseOf) {
   const posts = new THREE.InstancedMesh(geoPost, metal, count), heads = new THREE.InstancedMesh(geoHead, metal, count);
   const lenses = new THREE.InstancedMesh(geoLens, glow, count * 3);
   const xf = new THREE.Matrix4(), rot = new THREE.Quaternion(), at = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1);
+  const poseM = new Float32Array(16 * count), lensM = new Float32Array(48 * count);
   for (let i = 0; i < count; i++) {
     const sg = signals[i];
     rot.setFromAxisAngle(UP, sg.ry);
-    xf.compose(at.set(sg.x, sg.y + 0.15, sg.z), rot, ONE);
-    posts.setMatrixAt(i, xf); heads.setMatrixAt(i, xf);
+    xf.compose(at.set(sg.x, sg.y + 0.15, sg.z), rot, ONE).toArray(poseM, 16 * i);
     for (let k = 0; k < 3; k++) { // red on top, then amber, green; the lens sits just proud of the housing
       at.set(0.19, 3.27 - 0.27 * k, 0).applyQuaternion(rot);
       at.x += sg.x; at.y += sg.y + 0.15; at.z += sg.z;
-      xf.compose(at, rot, ONE);
-      lenses.setMatrixAt(3 * i + k, xf);
-      lenses.setColorAt(3 * i + k, LENS_OFF[k]);
+      xf.compose(at, rot, ONE).toArray(lensM, 48 * i + 16 * k);
     }
   }
+  lenses.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(9 * count), 3);
   posts.name = 'signal-posts'; heads.name = 'signal-heads'; lenses.name = 'signal-lamps';
   posts.castShadow = heads.castShadow = true;
   const parts = [posts, heads, lenses];
-  for (const m of parts) { m.computeBoundingSphere(); scene.add(m); }
-  const shown = new Int8Array(count).fill(-1);
+  for (const m of parts) scene.add(m);
+  const near = new Int32Array(count), shown = new Int8Array(count); // the signals drawn now and the state each one shows
+  let n = 0, reach = Infinity, px = NaN, pz = NaN;
+  function pick(x, z) { // the ones in reach, chosen again every STEP m of the camera's way
+    px = x; pz = z; n = 0;
+    const r2 = (reach + SIGNAL_STEP) ** 2;
+    for (let i = 0; i < count; i++) {
+      if ((signals[i].x - x) ** 2 + (signals[i].z - z) ** 2 > r2) continue;
+      const P = poseM.subarray(16 * i, 16 * i + 16);
+      posts.instanceMatrix.array.set(P, 16 * n); heads.instanceMatrix.array.set(P, 16 * n);
+      lenses.instanceMatrix.array.set(lensM.subarray(48 * i, 48 * i + 48), 48 * n);
+      near[n++] = i;
+    }
+    posts.count = heads.count = n; lenses.count = 3 * n;
+    shown.fill(-1);
+    for (const m of parts) { m.visible = n > 0; m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); }
+  }
   return {
-    update() {
+    setReach(m = Infinity) { if (m !== reach) { reach = m; px = NaN; } },
+    update(camera = null) {
+      const x = camera?.position.x ?? 0, z = camera?.position.z ?? 0;
+      if (!((x - px) ** 2 + (z - pz) ** 2 <= SIGNAL_STEP ** 2) && !(px === px && reach === Infinity)) pick(x, z);
       let changed = false;
-      for (let i = 0; i < count; i++) {
-        const st = phaseOf(signals[i].ax);
-        if (shown[i] === st) continue;
-        shown[i] = st; changed = true;
+      for (let j = 0; j < n; j++) {
+        const st = phaseOf(signals[near[j]].ax);
+        if (shown[j] === st) continue;
+        shown[j] = st; changed = true;
         const lit = st === 2 ? 2 : st === 1 ? 1 : 0;
-        for (let k = 0; k < 3; k++) lenses.setColorAt(3 * i + k, k === lit ? LENS_ON[k] : LENS_OFF[k]);
+        for (let k = 0; k < 3; k++) lenses.setColorAt(3 * j + k, k === lit ? LENS_ON[k] : LENS_OFF[k]);
       }
       if (changed) lenses.instanceColor.needsUpdate = true;
     },

@@ -31,7 +31,7 @@
 //     mat.setSigns(tex), mat.setDetail(k = 1): k > 1 trades the window detail (frames, rooms, blinds) for the flat
 //     far average k times nearer – the lower graphics levels; 1 is the full picture
 import * as THREE from 'three';
-import { Grow, triangulateRings } from '../kit/mesh.js';
+import { Grow, markBuilt, triangulateRings } from '../kit/mesh.js';
 import { WALL_LAYERS } from '../kit/textures.js';
 import { GLSL_COMMON, bindCityUniforms, patchMaterial } from './materials.js';
 
@@ -44,13 +44,15 @@ Object.assign(LAYER, { PLASTER: LAYER.STUCCO, SILICATE: LAYER.WHITE, BRICK: LAYE
 
 const u8 = (v) => Math.max(0, Math.min(255, Math.round(v)));
 // vertex streams: [field, typed array, components, normalized]
-const STREAMS = [['P', Float32Array, 3, false, 'position'], ['N', Int8Array, 3, true, 'normal'], ['UV', Float32Array, 4, false, 'fuv'],
+const STREAMS = [['P', Float32Array, 3, false, 'position'], ['N', Int8Array, 4, true, 'normal'], ['UV', Float32Array, 4, false, 'fuv'],
   ['G', Uint8Array, 4, false, 'fgrid'], ['M', Uint8Array, 4, false, 'fmat'], ['T', Uint8Array, 4, true, 'ftint'], ['E', Uint8Array, 4, false, 'fext']];
 
 export class FacadeBuilder {
-  constructor() {
+  constructor() { this.clear(); }
+  clear() {
     for (const [f, Type] of STREAMS) this[f] = new Grow(Type, 1024);
     this.I = new Grow(Uint32Array, 1024); this.v = 0;
+    return this;
   }
   get n() { return this.v; }
 
@@ -66,7 +68,7 @@ export class FacadeBuilder {
     ];
   }
   _vert(x, y, z, n, u, h, H, nb, k) {
-    this.P.push3(x, y, z); this.N.push3(Math.round(n[0] * 127), Math.round(n[1] * 127), Math.round(n[2] * 127));
+    this.P.push3(x, y, z); this.N.push4(Math.round(n[0] * 127), Math.round(n[1] * 127), Math.round(n[2] * 127), 0);
     this.UV.push4(u, h, H, nb);
     this.G.push4(k[0], k[1], k[2], k[3]); this.M.push4(k[4], k[5], k[6], k[7]); this.T.push4(k[8], k[9], k[10], k[11]); this.E.push4(k[12], k[13], k[14], k[15]);
     return this.v++;
@@ -155,6 +157,7 @@ export class FacadeBuilder {
     for (const [f, , size, norm, name] of STREAMS) geo.setAttribute(name, new THREE.BufferAttribute(this[f].take(), size, norm));
     geo.setIndex(new THREE.BufferAttribute(this.v > 65535 ? this.I.take() : Uint16Array.from(this.I.view()), 1));
     geo.computeBoundingBox(); geo.computeBoundingSphere();
+    markBuilt(this);
     return geo;
   }
 }

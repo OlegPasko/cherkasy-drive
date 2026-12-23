@@ -43,8 +43,8 @@
   transform-origin: right top; transition: opacity .3s, left .7s ease-in-out, top .7s ease-in-out, transform .7s ease-in-out; }
 .hud-panel.off { opacity: 0; }
 /* docked: right edge under the money and the sights counter, a bit smaller */
-.hud-panel.side { left: calc(100% - 2.4vw); top: calc(2.4vh + 72px); transform: translateX(-100%) scale(.78); }
-.hud-panel.side ~ .hud-toast { left: calc(100% - 2.4vw - 150px); top: calc(2.4vh + 190px); }
+.hud-panel.side { left: calc(100% - 2.4vw); top: calc(2.4vh + 102px); transform: translateX(-100%) scale(.78); }
+.hud-panel.side ~ .hud-toast { left: calc(100% - 2.4vw - 150px); top: calc(2.4vh + 220px); }
 .hud-panel .ttl { color: var(--c, #f5c52e); font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: .18em; }
 .hud-panel .obj { font-size: 21px; font-weight: 600; line-height: 1.15; margin-top: 3px; text-wrap: balance; }
 .hud-panel .row { display: flex; gap: 14px; align-items: center; justify-content: center; margin-top: 7px; font-size: 15px; font-variant-numeric: tabular-nums; }

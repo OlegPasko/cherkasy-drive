@@ -23,8 +23,13 @@
 //     .merge(other)          appends another MeshBuilder's data (its transform is already baked)
 //     .build({part=false, uv=true}) -> BufferGeometry: position, normal, color (linear), uv, [part: Uint8 per vertex];
 //                           index Uint16/Uint32, bounds computed. Flat 'part' varyings read the provoking (last) vertex
-//                           of each triangle: for .quad that is c and d.
+//                           of each triangle: for .quad that is c and d. With `part` (the detail material's geometry,
+//                           millions of vertices in the city) the normals are four signed bytes and the colours four
+//                           unsigned shorts, normalised: the shader reads the same values out of 12 bytes, not 24
+//                           (four components, because D3D has no three-component byte or short format)
 //     .clear()
+//   dropBuilt()   empties every builder (and facade builder) that has built its geometry. The city calls it at the end
+//                 of its load: the sites' closures (clear, update) keep their builders alive, 110 MB of vertices twice
 //   M4(x,y,z, ry=0, s=1) -> Matrix4 = translate * rotateY(ry) * uniformScale (local +x -> world (cos ry, 0, -sin ry))
 //   rotX(a), rotY(a), rotZ(a) -> Matrix4
 //   srgbToLinear(v), hexLin(c) -> [r,g,b] linear (c: number | '#rrggbb' | [r,g,b] sRGB 0..1)
@@ -63,6 +68,10 @@ export class Grow {
   view() { return this.a.subarray(0, this.n); }
   take() { return this.a.slice(0, this.n); } // exact-size copy for the GPU buffer
 }
+
+const done = [];
+export const markBuilt = (b) => { done.push(new WeakRef(b)); };
+export function dropBuilt() { for (const r of done.splice(0)) r.deref()?.clear(); }
 
 // unit circle samples, closed (first == last) so revolved rows get a clean uv seam
 const circles = new Map();
@@ -243,22 +252,31 @@ export class MeshBuilder {
   }
 
   build({ part = false, uv = true } = {}) {
-    const n = this.v, src = this.buf.a;
-    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), tex = new Float32Array(n * 2), col = new Float32Array(n * 3);
+    const n = this.v, src = this.buf.a, w = part ? 4 : 3; // part: the compact layout (see the header)
+    const pos = new Float32Array(n * 3), nor = new (part ? Int8Array : Float32Array)(n * w), tex = uv ? new Float32Array(n * 2) : null, col = new (part ? Uint16Array : Float32Array)(n * w);
     for (let i = 0; i < n; i++) {
-      const o = i * STRIDE, k = i * 3;
+      const o = i * STRIDE, k = i * 3, q = i * w;
       pos[k] = src[o]; pos[k + 1] = src[o + 1]; pos[k + 2] = src[o + 2];
+      if (uv) { tex[i * 2] = src[o + 6]; tex[i * 2 + 1] = src[o + 7]; }
+      if (part) {
+        for (let c = 0; c < 3; c++) {
+          const a = src[o + 3 + c], b = src[o + 8 + c];
+          nor[q + c] = Math.round(a * 127); col[q + c] = b <= 0 ? 0 : b >= 1 ? 65535 : Math.round(b * 65535);
+        }
+        col[q + 3] = 65535;
+        continue;
+      }
       nor[k] = src[o + 3]; nor[k + 1] = src[o + 4]; nor[k + 2] = src[o + 5];
-      tex[i * 2] = src[o + 6]; tex[i * 2 + 1] = src[o + 7];
       col[k] = src[o + 8]; col[k + 1] = src[o + 9]; col[k + 2] = src[o + 10];
     }
-    const layout = [['position', pos, 3], ['normal', nor, 3], ['color', col, 3]];
+    const layout = [['position', pos, 3], ['normal', nor, w, part], ['color', col, w, part]];
     if (uv) layout.push(['uv', tex, 2]);
     if (part) layout.push(['part', this.parts.take(), 1]);
     const geo = new THREE.BufferGeometry();
-    for (const [name, arr, size] of layout) geo.setAttribute(name, new THREE.BufferAttribute(arr, size));
+    for (const [name, arr, size, norm] of layout) geo.setAttribute(name, new THREE.BufferAttribute(arr, size, !!norm));
     geo.setIndex(new THREE.BufferAttribute(n > 65535 ? this.tris.take() : Uint16Array.from(this.tris.view()), 1));
     geo.computeBoundingBox(); geo.computeBoundingSphere();
+    markBuilt(this);
     return geo;
   }
 }

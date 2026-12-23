@@ -3,7 +3,7 @@
 //   logoTexture(name, { width = 1024, color = '#111', pad = 0.04, plate? }) -> CanvasTexture (blank until the SVG loads)
 //     color: null keeps the logo's own colours (a full-colour badge such as the Tors disc)
 //     plate: { bg, edge } paints a number-plate blank (rounded, rimmed) behind the logo
-//     .userData.aspect: height / width of the whole texture
+//     .userData.aspect: height / width of the whole texture; .userData.live: painted after its creation (world/release.js keeps its canvas)
 import * as THREE from 'three';
 
 const ASPECT = { everlabs: 78 / 392, tors: 1, urban: 256 / 543 }; // viewBox h / w, so the texture has its final shape before the file arrives
@@ -22,7 +22,7 @@ export function logoTexture(name, { width = 1024, color = '#111', pad = 0.04, pl
   const out = Object.assign(document.createElement('canvas'), { width: lw + 2 * px, height: lh + 2 * py });
   const tex = new THREE.CanvasTexture(out);
   Object.assign(tex, { colorSpace: THREE.SRGBColorSpace, anisotropy: 8 });
-  tex.userData.aspect = out.height / out.width;
+  tex.userData.aspect = out.height / out.width; tex.userData.live = true;
   if (typeof Image === 'undefined') return tex; // headless (node tests): the blank texture is enough
   const img = new Image();
   img.onload = () => {

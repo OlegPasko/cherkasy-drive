@@ -5,7 +5,8 @@
 // Events sent today: game_ready (load_ms, quality, quality_by: user | auto, and the machine: gpu – the graphics card's name –, software – the browser
 // draws without it –, screen in device pixels, view – the window –, dpr_dev, cores, mem; render/gpuinfo.js), perf (at: 60 | 300 s
 // of play, fps, low – the slowest tenth of frames –, js_ms, quality, dpr, cpu_bound, gpu, software, screen: how it really runs
-// there; render/perfsample.js), quality (quality, by: user | auto: a graphics level change, by G / F9 or by the slow-frame watch), software_warn (gpu: the
+// there; render/perfsample.js), quality (quality, by: user | auto: a graphics level change, by the graphics panel / F9 or by the slow-frame watch), graphics (group, quality, level: one group of
+// settings set apart in the panel), context_lost (gpu, quality, again, s – seconds of play: the card dropped the game, ui/contextlost.js), software_warn (gpu: the
 // "no graphics card" card was shown), mission_start / mission_end (mission_type, ok), partner_open
 // (partner, via: key | card | map), sight_visited (sight), adaptive_res (dpr, step, reason, quality: the adaptive
 // resolution changed the render pixel ratio on a slow machine), teleport (place: the big map moved the car there), photo (action: capture | save | share: the photo mode, ui/photomode.js). Outbound link clicks (the Telegram bot) come from GA's own

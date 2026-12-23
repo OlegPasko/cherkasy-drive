@@ -54,12 +54,16 @@ ok(!!street && tBuild < 250, `buildStreet: ${tBuild.toFixed(0)} ms`);
 ok(asked === 0, 'the sites are not asked at the load');
 const st = street.stats();
 console.log('stats', JSON.stringify(st.props), 'solids', st.solids);
-ok(scene.children.length === 1 && street.root.children.length === 4, 'one group, four meshes');
+ok(scene.children.length === 1 && street.root.children.length === 5, 'one group, five meshes');
 ok(st.solids === st.props.lamps + st.props.poles + st.props.shelters + st.props.containers && solids.count === st.solids, `colliders: ${st.solids} (poles, shelter walls, container sites)`);
 ok(st.props.lamps > 9000 && st.props.poles > 3500 && st.props.main2 > 200, `placed: ${st.props.lamps} lamps (${st.props.main2} double), ${st.props.poles} utility poles`);
 
 // every pole off the carriageways (0.3 m beyond the kerb at least) and off the buildings
 const posts = [...street.props('lamp'), ...street.props('pole')];
+// what people walk round (street.near): the live props without a collider of their own, and the shelters
+const about = (x, z, r) => { const L = []; street.near(x - r, z - r, x + r, z + r, (i, px, pz, ry, hx, hz) => L.push({ i, x: px, z: pz, ry, hx, hz })); return L; };
+const benchIn = street.props('bench').find((p) => p.alive && inSite(p.x, p.z) && Math.hypot(p.x - 160, p.z - 620) < 500), listed = benchIn && about(benchIn.x, benchIn.z, 0.5).find((q) => q.x === benchIn.x && q.z === benchIn.z);
+ok(!!listed && listed.hx > 0.7 && listed.hz < 0.5 && listed.ry === benchIn.ry && street.standing(listed.i) && street.props('lamp').slice(0, 300).every((p) => !about(p.x, p.z, 0.1).some((q) => q.x === p.x && q.z === p.z)), 'street.near lists a bench, not the lamps (they are solids)');
 let onRoad = 0, inBld = 0, outside = 0, worst = Infinity;
 for (const p of posts) {
   const d = kerb(p.x, p.z); if (d < worst) worst = d;
@@ -132,13 +136,13 @@ solids.obox(fencedBench.x + 0.5, fencedBench.z, 6, 0.09, 2.1, -0.5, 1.8, 'wall')
 
 // ---- streaming
 const cam = (x, z, y = 2) => ({ position: new THREE.Vector3(x, y, z) });
-street.setDetail({ near: 120, far: 560, wires: 220, glow: 3500 });
+street.setDetail({ near: 120, far: 560, wires: 220, pools: 320, glow: 3500 });
 const t1 = performance.now();
 street.update(0, cam(160, 560)); // the centre, 60 m off the stand-in site
 const tFirst = performance.now() - t1;
 let s = street.stats();
 ok(asked > 0 && s.checked > 300, `the first refresh asks the sites for ${s.checked} cells in ${tFirst.toFixed(0)} ms`);
-ok(s.drawn.near > 500 && s.drawn.far > 5000 && s.drawn.near * 3 + s.drawn.far < 110000, `centre: ${s.drawn.near} near + ${s.drawn.far} far triangles, ${s.drawn.wires} wire pieces`);
+ok(s.drawn.near > 500 && s.drawn.far > 5000 && s.drawn.near * 3 + s.drawn.far < 110000, `centre: ${s.drawn.near} near + ${s.drawn.far} far triangles, ${s.drawn.wires} wire pieces, ${s.drawn.pools} pool triangles`);
 const before = s.refreshes;
 street.update(1 / 60, cam(161, 561)); street.update(1 / 60, cam(162, 562));
 ok(street.stats().refreshes === before, 'no refresh inside a cell');
@@ -150,26 +154,26 @@ ok(street.stats().refreshes === before + 1 && tMove < 12, `a cell change refresh
 const here = (p) => Math.hypot(p.x - 160, p.z - 620) < 500;
 const gone = street.props().filter((p) => here(p) && inSite(p.x, p.z)), kept = street.props().filter((p) => here(p) && !inSite(p.x, p.z));
 ok(gone.length > 20 && gone.every((p) => !p.alive) && kept.every((p) => p.alive), `${gone.length} props on the site's ground dropped, ${kept.length} round it kept`);
-ok(gone.filter((p) => p.kind === 'lamp').every((p) => !hit(p)), 'their colliders are off');
+ok(gone.filter((p) => p.kind === 'lamp').every((p) => !hit(p)) && !street.standing(listed.i) && !about(benchIn.x, benchIn.z, 0.5).some((q) => q.i === listed.i), 'their colliders are off, and the bench is in nobody’s way');
 ok(street.stats().dropped.site === gone.length, `dropped.site = ${street.stats().dropped.site}`);
 // a private street: utility poles and their wires
 street.update(1 / 60, cam(-1308, 2117));
 s = street.stats();
 ok(s.drawn.wires > 300, `private sector: ${s.drawn.wires} wire pieces, ${s.drawn.near} near + ${s.drawn.far} far triangles`);
 // the graphics level
-street.setDetail({ near: 60, far: 240, wires: 100, glow: 1200 });
+street.setDetail({ near: 60, far: 240, wires: 100, pools: 0, glow: 1200 });
 street.update(1 / 60, cam(-1308, 2117));
 const low = street.stats();
-ok(low.drawn.far < s.drawn.far * 0.5 && low.drawn.near < s.drawn.near && low.drawn.wires < s.drawn.wires, `low level: ${low.drawn.near} near + ${low.drawn.far} far triangles, ${low.drawn.wires} wire pieces`);
+ok(low.drawn.far < s.drawn.far * 0.5 && low.drawn.near < s.drawn.near && low.drawn.pools === 0 && low.drawn.wires < s.drawn.wires, `low level: ${low.drawn.near} near + ${low.drawn.far} far triangles, ${low.drawn.wires} wire pieces, no pools`);
 // the worst cell of the whole city at 'high' stays inside the triangle budget (near counts three times: two shadow cascades)
 street.setDetail({});
 let worstTris = 0, at = null;
 for (let x = R.x0 + 200; x < R.x1; x += 240) for (let z = R.z0 + 200; z < R.z1; z += 240) {
   street.update(0, cam(x, z));
-  const d = street.stats().drawn, t = d.near * 3 + d.far;
+  const d = street.stats().drawn, t = d.near * 3 + d.far + d.pools;
   if (t > worstTris) { worstTris = t; at = [x, z, d.near, d.far]; }
 }
-ok(worstTris < 150000, `worst spot ${at?.slice(0, 2)}: ${at?.[2]} near x 3 + ${at?.[3]} far = ${worstTris} triangles a frame`);
+ok(worstTris < 150000, `worst spot ${at?.slice(0, 2)}: ${at?.[2]} near x 3 + ${at?.[3]} far + pools = ${worstTris} triangles a frame`);
 street.checkAll();
 ok(street.stats().checked >= street.stats().cells, 'checkAll covers every cell');
 {

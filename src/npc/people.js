@@ -1,10 +1,12 @@
 // Pedestrians of Cherkasy: procedural low-poly people walking the map's sidewalks, footways, park paths and zebra
 // crossings, standing groups on squares, scripted mission actors and pigeon flocks.
-//   createPeople({ scene, map, ground, buildings?, traffic?, gibs?, opts? }) -> api
+//   createPeople({ scene, map, ground, buildings?, traffic?, gibs?, stands?, opts? }) -> api
 //     scene: THREE.Object3D to add to; map: map.json; ground: { heightAt(x, z), onAsphalt?(x, z), isWater?(x, z),
 //       isBuilding?(x, z) } (missing classifiers are rasterised from map.asphalt / map.water / buildings);
 //     buildings: map_buildings.json footprints [{ p, k }]; traffic: optional (setPeds(api), carNear(x, z, r) or
 //       sim.cars() for crossing waits); gibs: optional npc/gibs.js debris (hit bursts)
+//     stands: what people walk round (people/detour.js): { solids (the collision world), reach?(id), things? }; without
+//       it they walk through trees and posts
 //     opts: { maxWalkers = 1400, density = 1, radius = 250, birds = true, blobs = true, budgetMs = 2,
 //       standY(x, z, onRoad) -> y, carNear(x, z, r) -> bool, area = true (false: walk every way of the map; else people
 //       stay in people/area.js's walk area: inside map.region, near buildings or in parks, never out in the fields) }
@@ -12,7 +14,8 @@
 //     update(dt, camera), redraw(camera) (the draw lists for this camera only, nothing moves: the photo mode), hitBox(q) -> people hit, alarm(pos, r), honk(q), spawnActor({ x, z, ry, clip, seed, kind }) -> actor,
 //     removeActor(actor), pedOnRoad(x, z, r) -> bool, setTraffic(t), stats(), root, dispose(),
 //     setDrawDistance(view = 300, k = 1): the graphics quality's draw reach for ambient people (mission actors keep 300 m)
-//       and a factor on the LOD / blob-shadow distances; drawing only, the crowd and its simulation stay the same }
+//       and a factor on the LOD / blob-shadow distances; drawing only, the crowd and its simulation stay the same,
+//     rechart(): look again at what stands on the paths (the fences and slow street furniture land after the start) }
 //   hitBox q: { x, z, fx, fz (forward unit), hl, hw (half length / width), y0, y1, vx, vy, vz }
 //   honk q: { x, y, z, fx, fz } – the player's horn: people in a cone ahead dash sideways off the car's line
 //   actor handle: x y z ry dead gone; missions write hx/hz (walk there), goSpeed (> 2.4 runs), hry (face), idleClip
@@ -21,6 +24,7 @@
 import * as THREE from 'three';
 import { createPolyMask } from './people/mask.js';
 import { createNetwork, KIND } from './people/network.js';
+import { createDetours } from './people/detour.js';
 import { createWalkArea } from './people/area.js';
 import { makeLook } from './people/looks.js';
 import { createCrowdMaterials, createCrowdLayer, CLIP } from './people/body.js';
@@ -34,7 +38,7 @@ const REACT_FLEE = 1, REACT_COWER = 2, REACT_DASH = 3;
 const DASH_SPEED = 5, BACK_SPEED = 1.1; // m/s: the sprint off the car's line, the walk back afterwards
 const POI_BIRDS = /memorial|monument|fountain|artwork|attraction|place_of_worship|theatre/;
 
-export function createPeople({ scene, map, ground, buildings = null, traffic = null, gibs = null, opts = {} }) {
+export function createPeople({ scene, map, ground, buildings = null, traffic = null, gibs = null, stands = null, opts = {} }) {
   const maxWalkers = opts.maxWalkers ?? 1400, R_ACT = opts.radius ?? 250, R_DROP = R_ACT + 70, budget = opts.budgetMs ?? 2;
   const blds = buildings || map.buildings || [];
   const H = (x, z) => ground.heightAt(x, z);
@@ -46,7 +50,8 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
   const isWater = ground.isWater ? (x, z) => ground.isWater(x, z) : (x, z) => wMask.has(x, z);
   const standY = opts.standY || ((x, z, road) => H(x, z) + (road ? 0.02 : 0.19));
   const area = opts.area === false ? null : createWalkArea({ region: map.region, buildings: blds, cover: map.cover });
-  const net = createNetwork({ map, isBuilding, isAsphalt, isWater, allow: area?.has, cell: CELL });
+  const way = createDetours({ ...stands, heightAt: H, free: (x, z) => !isAsphalt(x, z) && !isWater(x, z) && (!area || area.has(x, z)) });
+  const net = createNetwork({ map, isBuilding, isAsphalt, isWater, allow: area?.has, onPath: way.chart, cell: CELL });
 
   // busy-ness per cell: apartment / public buildings around it and closeness to the centre (Soborna square = origin)
   const urb = new Map();
@@ -132,12 +137,14 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
     for (let g = 0; g < groups; g++) {
       const w = Math.floor(r() * cs.wide.length / 2) * 2, P = net.paths[cs.wide[w]];
       net.place(P, cs.wide[w + 1], 0, tmp);
-      const lat = (tmp.lo + tmp.hi) / 2 + (r() - 0.5) * (tmp.hi - tmp.lo) * 0.4;
+      let lat = (tmp.lo + tmp.hi) / 2 + (r() - 0.5) * (tmp.hi - tmp.lo) * 0.4;
+      const size = r() < 0.25 ? 1 : 2 + Math.floor(r() * 2.2), a0 = r() * 6.283, rr = size === 1 ? 0 : 0.5 + size * 0.07;
+      if ((lat = way.stand(P, cs.wide[w + 1], lat, rr)) === null) continue; // no room there
       net.place(P, cs.wide[w + 1], lat, tmp);
-      const size = r() < 0.25 ? 1 : 2 + Math.floor(r() * 2.2), a0 = r() * 6.283, cx = tmp.x, cz = tmp.z;
+      const cx = tmp.x, cz = tmp.z;
       for (let k = 0; k < size; k++) {
         const seed = hash2(c.ix, c.iz, 1000 + g * 8 + k), p = person(makeLook(seed), seed, 1);
-        const a = a0 + k * 6.283 / size, rr = size === 1 ? 0 : 0.5 + size * 0.07;
+        const a = a0 + k * 6.283 / size;
         p.x = cx + Math.cos(a) * rr; p.z = cz + Math.sin(a) * rr; p.y = standY(p.x, p.z, false);
         p.ry = size === 1 ? r() * 6.283 : Math.atan2(cx - p.x, cz - p.z);
         p.clipA = p.base = size === 1 ? CLIP.phone : k === 0 ? CLIP.talk : r() < 0.5 ? CLIP.talk2 : CLIP.idle;
@@ -223,10 +230,10 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
     const look = makeLook(seed), p = person(look, seed, 0);
     const dir = r() < 0.5 ? 1 : -1;
     p.nav = { path: P, u, dir, lat: 0, side: 0.2 + r() * 0.75, bias: 0, speed: (1.0 + r() * 0.45) * look.speed, cur: 0, lim: 9,
-      wait: 0, waitClip: CLIP.idle, cross: false, waited: 0, crossKey: -1, hop: null, react: 0, rk: 0, pauseT: 15 + r() * 60, prev: -1, prevT: 0, acc: 0, rng: rng(seed ^ 0x5bd1e995) };
+      wait: 0, waitClip: CLIP.idle, cross: false, waited: 0, crossKey: -1, hop: null, react: 0, rk: 0, pauseT: 15 + r() * 60, prev: -1, prevT: 0, acc: 0, ahead: null, rng: rng(seed ^ 0x5bd1e995) };
     p.nav.cur = p.nav.speed;
     net.place(P, u, 0, tmp);
-    p.nav.lat = dir > 0 ? p.nav.side * tmp.hi : p.nav.side * tmp.lo;
+    p.nav.lat = dir > 0 ? p.nav.side * tmp.hi : p.nav.side * tmp.lo; p.nav.lat = way.lane(p.nav, p.nav.lat);
     net.place(P, u, p.nav.lat, tmp);
     p.x = tmp.x; p.z = tmp.z; p.road = !!tmp.road; p.y = standY(p.x, p.z, p.road);
     p.ry = Math.atan2(tmp.tx * dir, tmp.tz * dir); p.clipA = CLIP.walk;
@@ -270,10 +277,11 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
     const u2 = Math.min(Q.n - 1, Math.max(0, l.u2));
     const dir = u2 < 1 ? 1 : u2 > Q.n - 2 ? -1 : w.rng() < 0.5 ? 1 : -1;
     net.place(Q, u2, 0, tmp);
-    const lat = dir > 0 ? w.side * tmp.hi : w.side * tmp.lo;
-    net.place(Q, u2, lat, tmp);
-    w.hop = { x0: p.x - (w.dash?.ox ?? 0), z0: p.z - (w.dash?.oz ?? 0), x1: tmp.x, z1: tmp.z, t: 0, len: Math.max(0.2, Math.hypot(tmp.x - p.x, tmp.z - p.z)), road: l.road };
-    w.prev = w.path.id; w.prevT = time; w.path = Q; w.u = u2; w.dir = dir; w.lat = lat;
+    w.prev = w.path.id; w.prevT = time; w.path = Q; w.u = u2; w.dir = dir;
+    w.lat = dir > 0 ? w.side * tmp.hi : w.side * tmp.lo; w.lat = way.lane(w, w.lat);
+    net.place(Q, u2, w.lat, tmp);
+    const x = p.x - (w.dash?.ox ?? 0), z = p.z - (w.dash?.oz ?? 0);
+    w.hop = { x, z, to: [...way.bend(x, z, tmp.x, tmp.z), [tmp.x, tmp.z]], road: l.road }; // straight across, or round what stands there
     return true;
   }
 
@@ -293,9 +301,14 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
     if (w.cur < 0.12 && want === 0) w.cur = Math.max(0, w.cur - dt);
     const x0 = p.x, z0 = p.z;
     if (w.hop) {
-      const h = w.hop; h.t = Math.min(1, h.t + w.cur * dt / h.len);
-      p.x = h.x0 + (h.x1 - h.x0) * h.t; p.z = h.z0 + (h.z1 - h.z0) * h.t; p.road = !!h.road;
-      if (h.t >= 1) w.hop = null;
+      const h = w.hop; let ds = w.cur * dt;
+      while (h.to.length) {
+        const [x, z] = h.to[0], d = Math.hypot(x - h.x, z - h.z);
+        if (d > ds) { h.x += (x - h.x) / d * ds; h.z += (z - h.z) / d * ds; break; }
+        h.x = x; h.z = z; ds -= d; h.to.shift();
+      }
+      p.x = h.x; p.z = h.z; p.road = !!h.road;
+      if (!h.to.length) w.hop = null;
     } else {
       const n = P.n, u0 = w.u;
       let i = Math.floor(w.u); if (w.dir < 0 && i === w.u && i > 0) i--; i = Math.min(n - 2, Math.max(0, i));
@@ -331,8 +344,7 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
         if (!w.hop) {
           net.place(w.path, w.u, 0, tmp);
           const t = w.dir > 0 ? w.side * tmp.hi : w.side * tmp.lo;
-          const latT = t + w.dir * w.bias;
-          w.lat += (latT - w.lat) * Math.min(1, dt * 1.2);
+          way.steer(w, t + w.dir * w.bias, w.cur * dt);
           net.place(w.path, w.u, w.lat, tmp);
           p.x = tmp.x; p.z = tmp.z; p.road = !!tmp.road;
         }
@@ -501,10 +513,11 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
   // the horn: everyone in a cone ahead of the car runs off its line, each to their own side (a coin toss for those
   // dead ahead), a little forward and at a slant, so a crowd splits apart; never into a building or the river
   const HONK_R = 45;
+  const taken = (x, z) => stands?.solids?.solidAt(x, H(x, z) + 1, z) >= 0; // a trunk, a post
   function dashTarget(x, z, dx, dz, len) { // -> the share of len that is clear ground, or 0
     for (const k of [1, 0.6, 0.35]) {
       const L = len * k;
-      if (!isBuilding(x + dx * L, z + dz * L) && !isWater(x + dx * L, z + dz * L) && !isBuilding(x + dx * L * 0.5, z + dz * L * 0.5)) return k;
+      if (!taken(x + dx * L, z + dz * L) && !isBuilding(x + dx * L, z + dz * L) && !isWater(x + dx * L, z + dz * L) && !isBuilding(x + dx * L * 0.5, z + dz * L * 0.5)) return k;
     }
     return 0;
   }
@@ -630,13 +643,14 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
       a._removed = true; a.road = false;
     },
     pedOnRoad(x, z, r = 3) { for (const p of walkers) if (p.road && !p.dead && (p.x - x) ** 2 + (p.z - z) ** 2 < r * r) return true; return false; },
+    rechart() { for (const P of net.paths) way.chart(P); },
     setTraffic(t) { traffic = t; t?.setPeds?.(api); },
     setDrawDistance(view = VIEW, k = 1) { draw.view = Math.min(VIEW, view); draw.k = k; },
     stats() {
       let active = 0, quota = 0; for (const c of cells.values()) if (c.active) { active++; quota += c.eff; }
       return { walkers: walkers.length - actors.length, statics: statics.length, actors: actors.length, onRoad: walkers.filter(p => p.road).length,
         cells: active, quota, spawned, hits, drawn: layers.map(l => l.count), tris: layers.reduce((s, l) => s + l.count * l.tris, 0),
-        net: net.stats(), birds: flocks?.stats() ?? null, ms: +prof.ms.toFixed(3), maxMs: +prof.max.toFixed(2), streamMs: +prof.stream.toFixed(3) };
+        net: net.stats(), way: way.stats(), birds: flocks?.stats() ?? null, ms: +prof.ms.toFixed(3), maxMs: +prof.max.toFixed(2), streamMs: +prof.stream.toFixed(3) };
     },
     dispose() {
       scene.remove(root);

@@ -9,6 +9,7 @@
 //   createExplore({ world, player, hud?, reward?(n) (money for a new sight), storage? (localStorage) })
 //     -> { update(dt), visit(id) (debug), reset() (debug), visited: n, total: n, list: [place] }
 //   reachOf(place) -> metres (pure: the footprint's radius around its anchor + 40, at least 60)
+import { localStore } from '../core/storage.js';
 import { track } from '../analytics.js';
 
 const KEY = 'cherkasy.explore';
@@ -22,7 +23,7 @@ export function reachOf(p) {
   return Math.max(60, r + 40);
 }
 
-export function createExplore({ world, player, hud = null, reward = null, storage = globalThis.localStorage }) {
+export function createExplore({ world, player, hud = null, reward = null, storage = localStore() }) {
   const list = (world?.places || []).filter((q) => q.kind === 'sight' && Number.isFinite(q.x) && Number.isFinite(q.z));
   const reach = new Map(list.map((q) => [q, reachOf(q)]));
   let saved = {};

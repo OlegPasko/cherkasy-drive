@@ -1,14 +1,16 @@
 // Walking network built lazily from map.json: sidewalk bands beside streets, footways, park paths, steps and zebra
 // crossings, resampled and checked against buildings, water and carriageway asphalt, then linked end-to-path and at
 // intersections so walkers can turn corners and cross streets.
-//   createNetwork({ map, isBuilding, isAsphalt, isWater, allow?, cell = 96 }) -> {
+//   createNetwork({ map, isBuilding, isAsphalt, isWater, allow?, onPath?, cell = 96 }) -> {
 //     allow(x, z) -> bool: where walkers may be at all (people.js: the playable region, near buildings or in a park);
 //       a sample outside it is cut like one in a building, so paths end there and nobody spawns or walks beyond
+//     onPath(path): called with every new path before it is linked (detour.js charts what stands on it)
 //     STEP, CELL, paths, cellKey(x, z), request(key, prio = 0) (lower prio is processed first; re-requesting re-prioritises), pump(budgetMs) -> sources done, ready(key) -> bool,
 //     cellSamples(key) -> { s: [pathId, index, ...], wlen, wide: [pathId, index, ...] } | null,
-//     place(path, u, lat, out) -> out { x, z, tx, tz, lo, hi, road }, stats() }
+//     place(path, u, lat, out) -> out { x, z, tx, tz, lo, hi (the free band there), road }: the spot lat m to the right of the
+//       path at u, moving evenly with both; stats() }
 // A path: { id, kind, n, x, z, lo, hi (lateral free range per sample, + = right of travel toward +u), road (on the
-// carriageway), seg (sample-to-sample length), links [{ u, p, u2, road }] sorted by u }.
+// carriageway), seg (sample-to-sample length), nx, nz (the way across at a sample, turning evenly through a corner), links [{ u, p, u2, road }] sorted by u }.
 export const KIND = { SIDE: 0, FOOT: 1, PED: 2, STEPS: 3, DIRT: 4, CROSS: 5 };
 const KW = [1, 0.45, 1.8, 0.2, 0.25, 0]; // walker density weight per kind (crossings get walkers only in passing)
 const MAIN = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
@@ -16,7 +18,7 @@ const SIDE = new Set([...MAIN, 'residential', 'living_street', 'unclassified']);
 const BUSY = /Шевченка|Хрещатик|Соборн|Смілянськ|Байди Вишневецького|Гоголя|Святотроїцьк|Небесної Сотні|Дашковича|Благовісн/;
 const STEP = 2.5, LINK_END = 4.2, LINK_X = 1.4;
 
-export function createNetwork({ map, isBuilding, isAsphalt, isWater, allow = null, cell = 96 }) {
+export function createNetwork({ map, isBuilding, isAsphalt, isWater, allow = null, onPath = null, cell = 96 }) {
   const K = (i, j) => (i + 32768) * 65536 + (j + 32768);
   const cellKey = (x, z) => K(Math.floor(x / cell), Math.floor(z / cell));
   const srcs = [], cellSrc = new Map();
@@ -121,24 +123,27 @@ export function createNetwork({ map, isBuilding, isAsphalt, isWater, allow = nul
         if (!cross && g < n && st[g] === 1 && g - j - 1 <= maxGap && g - j - 1 > 0 && clearLine(X[j], Z[j], X[g], Z[g], true)) { j = g; continue; }
         break;
       }
-      if (j > i) makePath(s, X, Z, NX, NZ, st, i, j);
+      if (j > i) makePath(s, X, Z, st, i, j);
       i = j + 1;
     }
   }
 
-  function makePath(s, X, Z, NX, NZ, st, i0, i1) {
+  function makePath(s, X, Z, st, i0, i1) {
     const n = i1 - i0 + 1, id = paths.length;
-    const p = { id, kind: s.kind, w: s.w, n, x: new Float32Array(n), z: new Float32Array(n), lo: new Float32Array(n), hi: new Float32Array(n), road: new Uint8Array(n), seg: new Float32Array(n), links: [] };
-    for (let m = 0; m < n; m++) {
-      const i = i0 + m, x = X[i], z = Z[i], k = m;
-      p.x[k] = x; p.z[k] = z; p.road[k] = st[i] === 2 ? 1 : 0;
-      if (st[i] === 2) { p.lo[k] = -0.7; p.hi[k] = 0.7; continue; }
-      const lim = s.hw + 0.5;
-      const reach = (sg) => { let d = 0; for (let o = 0.5; o <= lim + 0.01; o += 0.5) { if (!free(x + NX[i] * o * sg, z + NZ[i] * o * sg)) break; d = o; } return Math.max(0, d - 0.35); };
-      p.lo[k] = -Math.min(s.hw, reach(-1)); p.hi[k] = Math.min(s.hw, reach(1));
-    }
+    const p = { id, kind: s.kind, w: s.w, n, x: new Float32Array(n), z: new Float32Array(n), lo: new Float32Array(n), hi: new Float32Array(n), road: new Uint8Array(n), seg: new Float32Array(n), nx: new Float32Array(n), nz: new Float32Array(n), links: [] };
+    for (let m = 0; m < n; m++) { p.x[m] = X[i0 + m]; p.z[m] = Z[i0 + m]; p.road[m] = st[i0 + m] === 2 ? 1 : 0; }
     p.seg.forEach((_, m) => { const b = Math.min(n - 1, m + 1), a = b - 1; p.seg[m] = Math.max(0.05, Math.hypot(p.x[b] - p.x[a], p.z[b] - p.z[a])); });
-    paths.push(p); nSamples += n;
+    for (let m = 0, ux = 0, uz = 0; m < n; m++) { // across at a corner: half-way between its two sides, a little longer so the way keeps its width
+      const a = ux, c = uz, l = p.seg[m]; if (m < n - 1) { ux = (p.x[m + 1] - p.x[m]) / l; uz = (p.z[m + 1] - p.z[m]) / l; }
+      const sx = m ? a + ux : ux, sz = m ? c + uz : uz, sl = Math.hypot(sx, sz), k = sl > 0.1 ? Math.min(1.25, 2 / sl) / sl : 0; // 2 / sl: the mitre of two unit vectors
+      p.nx[m] = k ? -sz * (m ? k : 1) : -uz; p.nz[m] = k ? sx * (m ? k : 1) : ux;
+    }
+    for (let m = 0; m < n; m++) { // the free band there, along the way across that place() uses
+      if (p.road[m]) { p.lo[m] = -0.7; p.hi[m] = 0.7; continue; }
+      const reach = (sg) => { let d = 0; for (let o = 0.5; o <= s.hw + 0.51; o += 0.5) { if (!free(p.x[m] + p.nx[m] * o * sg, p.z[m] + p.nz[m] * o * sg)) break; d = o; } return Math.max(0, d - 0.35); };
+      p.lo[m] = -Math.min(s.hw, reach(-1)); p.hi[m] = Math.min(s.hw, reach(1));
+    }
+    onPath?.(p); paths.push(p); nSamples += n;
     // index, per-cell spawn lists
     for (let m = 0, k = 0; m < n; k = ++m) {
       hpush(sHash, p.x[k], p.z[k], id, k);
@@ -209,8 +214,7 @@ export function createNetwork({ map, isBuilding, isAsphalt, isWater, allow = nul
       const ax = p.x[i], az = p.z[i], dx = p.x[i + 1] - ax, dz = p.z[i + 1] - az, len = Math.hypot(dx, dz) || 1e-6;
       const tx = dx / len, tz = dz / len;
       const lo = Math.max(p.lo[i], p.lo[i + 1]), hi = Math.min(p.hi[i], p.hi[i + 1]); // the tighter side: kerbs bend between samples
-      const l = Math.min(hi, Math.max(lo, lat));
-      out.x = ax + dx * f - tz * l; out.z = az + dz * f + tx * l;
+      out.x = ax + dx * f + (p.nx[i] + (p.nx[i + 1] - p.nx[i]) * f) * lat; out.z = az + dz * f + (p.nz[i] + (p.nz[i + 1] - p.nz[i]) * f) * lat;
       out.tx = tx; out.tz = tz; out.lo = lo; out.hi = hi; out.road = p.road[Math.round(u) < p.n ? Math.max(0, Math.round(u)) : p.n - 1];
       return out;
     },

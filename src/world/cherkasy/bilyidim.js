@@ -612,6 +612,7 @@ export function buildBilyiDim({ root, map, solids: S, zips: Z, heightAt }) {
   const cloth = [], wind = Math.atan2(0.35, 1); // flags stream towards the south-east
   for (const q of flags) {
     const geo = new THREE.PlaneGeometry(q.w, q.h, 10, 4); geo.translate(q.w / 2, -q.h / 2, 0);
+    geo.attributes.position.setUsage(THREE.DynamicDrawUsage); // the cloth is written 30 times a second (world/release.js keeps its arrays)
     const mat = new THREE.MeshStandardMaterial({ map: flagTex(q.kind), roughness: 0.8, side: THREE.DoubleSide });
     const m = new THREE.Mesh(geo, mat); m.position.set(...q.at); m.rotation.y = -Math.PI / 2 + wind; m.castShadow = true; group.add(m);
     cloth.push({ pos: geo.attributes.position, base: Float32Array.from(geo.attributes.position.array), w: q.w, ph: r() * 6 });

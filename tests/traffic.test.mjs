@@ -1,5 +1,7 @@
-// Headless checks for the traffic area: lane network on the real map, a simulated two minutes around the centre,
-// signals, player ram -> wreck -> sleep, dents, collision push-out, glb names vs the vehicle catalog.
+// Headless checks for the traffic area: lane network on the real map (streets that cross meet at a junction), a simulated
+// two minutes around the centre with no car inside another on any frame, signals, player ram -> wreck -> sleep (never on
+// its bumper), dents, collision push-out, glb names vs the vehicle catalog. The simulation is not seeded on purpose:
+// every run is another one.
 //   node tests/traffic.test.mjs
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
@@ -7,6 +9,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { buildLaneNetwork, signalPhase } from '../src/npc/lanes.js';
 import { VTYPES, makeModels } from '../src/npc/vehicles.js';
 import { createTrafficSimulation } from '../src/npc/traffic.js';
+import { createWrecks } from '../src/npc/wrecks.js';
+import { settlePosts } from '../src/world/cherkasy/traffic.js';
 
 const root = new URL('../', import.meta.url);
 let fails = 0;
@@ -27,6 +31,36 @@ ok(buildLaneNetwork({ roads: [] }, null).links.length === 0, 'empty map -> empty
   const R = map.region, past = net.links.filter(L => [0, L.len].some(s => { const x = L.ax + L.dx * s, z = L.az + L.dz * s; return x < R.x0 - 150 || x > R.x1 + 150 || z < R.z0 - 150 || z > R.z1 + 150; })).length;
   ok(past === 0, `lanes past the map's edge: ${past}`);
 }
+{ // two streets that cross, or one that ends on another's line, meet there though the map holds no common point
+  const road = (p, o) => ({ p, w: 6.5, c: 'residential', k: 'm', ...o }), A = road([-80, 0, 80, 0]);
+  const legs = (b) => buildLaneNetwork({ roads: [A, b] }, null).nodes.filter(n => n.junction && Math.abs(n.z) < 1 && Math.abs(n.x) < 40).map(n => n.legs).join();
+  const X = legs(road([5, -80, 5, 80])), T = legs(road([20, 0.2, 20, 90])), over = legs(road([5, -80, 5, 80], { br: 1 }));
+  ok(X === '4' && T === '3' && over === '', `lost joints restored: a crossing (${X} legs), a side street (${T}), none under a bridge (${over || 0})`);
+  // on the real map no lane crosses another away from a junction, bridges aside
+  const J = net.nodes.filter(n => n.junction), ls = net.links.filter(L => !L.bridge), loose = [];
+  for (let i = 0; i < ls.length; i++) for (let j = i + 1; j < ls.length; j++) {
+    const a = ls[i], b = ls[j], r = (a.len + b.len) / 2;
+    if (Math.abs(a.cx - b.cx) > r || Math.abs(a.cz - b.cz) > r) continue;
+    const d = a.dx * b.dz - a.dz * b.dx, ex = b.ax - a.ax, ez = b.az - a.az, s = (ex * b.dz - ez * b.dx) / d, t = (ex * a.dz - ez * a.dx) / d;
+    if (!(s > 0 && s < a.len && t > 0 && t < b.len)) continue;
+    const x = a.ax + a.dx * s, z = a.az + a.dz * s;
+    if (!J.some(n => Math.hypot(n.x - x, n.z - z) < 30)) loose.push([Math.round(x), Math.round(z)]);
+  }
+  ok(!loose.length, `lanes crossing with no junction: ${loose.length} ${loose.slice(0, 4).join(' ')}`);
+}
+{ // no signal post stands on a carriageway
+  const M = map.roads.filter(r => r.k === 'm').map(r => { const X = r.p.filter((_, i) => !(i % 2)), Z = r.p.filter((_, i) => i % 2); return { p: r.p, h: r.w / 2, x0: Math.min(...X) - r.w, x1: Math.max(...X) + r.w, z0: Math.min(...Z) - r.w, z1: Math.max(...Z) + r.w }; });
+  const free = (x, z) => !M.some(({ p, h, x0, x1, z0, z1 }) => {
+    if (x < x0 || x > x1 || z < z0 || z > z1) return false;
+    for (let k = 0; k + 3 < p.length; k += 2) {
+      const ex = p[k + 2] - p[k], ez = p[k + 3] - p[k + 1], t = Math.max(0, Math.min(1, ((x - p[k]) * ex + (z - p[k + 1]) * ez) / (ex * ex + ez * ez || 1)));
+      if (Math.hypot(p[k] + ex * t - x, p[k + 1] + ez * t - z) < h) return true;
+    }
+    return false;
+  });
+  const S = settlePosts(net.signals, free, () => 0), on = (l) => l.filter(s => !free(s.x, s.z)).length, far = Math.max(...S.map((s, i) => Math.hypot(s.x - net.signals[i].x, s.z - net.signals[i].z)));
+  ok(on(S) === 0, `signal posts on a carriageway: ${on(S)} of ${S.length} (${on(net.signals)} before they step aside, by ${far.toFixed(1)} m at most)`);
+}
 { // one plan: axis 0 and axis 1 are never both green
   const ax = net.links.find(L => L.signal).axis, other = { o: ax.o, g: 1 - ax.g };
   let clash = 0, greens = 0;
@@ -42,13 +76,26 @@ cam.position.set(0, 60, 80); cam.lookAt(0, 0, 0); cam.updateMatrixWorld();
 const walkers = [];
 sim.setPeds({ walkers });
 const t0 = performance.now();
-let maxMs = 0, minCars = Infinity, maxCars = 0;
+let maxMs = 0, minCars = Infinity, maxCars = 0, overl = 0, worst = '';
+// the car right ahead of c on its way (its lane, the turn it takes, the lane after) and how far it is, middle to middle
+const ahead = (c) => {
+  const Q = c.mv ? c.mv.cars : c.L.cars, i = Q.indexOf(c), mv = c.mv ?? c.next;
+  if (i > 0) return [Q[i - 1], c.mv ? Q[i - 1].ms - c.ms : Q[i - 1].s - c.s];
+  if (!mv) return [];
+  const o = c.mv ? null : mv.cars.at(-1), d = c.mv ? -c.ms : c.L.len - c.s, last = mv.link.cars.at(-1);
+  return o ? [o, d + o.ms] : last ? [last, d + mv.path.len + last.s] : [];
+};
 const dt = 1 / 30;
 for (let i = 0; i < 30 * 120; i++) {
   const a = performance.now();
   sim.update(dt, cam, i * dt);
   maxMs = Math.max(maxMs, performance.now() - a);
   if (i > 30 * 10) { minCars = Math.min(minCars, sim.cars().length); maxCars = Math.max(maxCars, sim.cars().length); }
+  for (const c of sim.cars()) {
+    if (c.parked) continue;
+    const [o, gap] = ahead(c), deep = o && o !== c ? (o.len + c.len) / 2 - gap : 0;
+    if (deep > 0.2) { overl++; worst ||= `first at ${(i * dt).toFixed(1)} s: ${c.type} ${deep.toFixed(2)} m into ${o.type}, link ${c.L.id}`; }
+  }
 }
 const st = sim.stats();
 console.log('stats', st, `avg ${((performance.now() - t0) / 3600).toFixed(2)} ms/frame, max ${maxMs.toFixed(1)} ms`);
@@ -60,10 +107,7 @@ const moving = cars.filter(c => c.v > 1).length;
 ok(moving > cars.length * 0.3, `moving ${moving}/${cars.length}`);
 ok(st.granted > 100, `junction grants ${st.granted}`);
 ok(st.drawn > 0 && st.lod0 + st.lod1 + st.lod2 === st.drawn, `drawn ${st.drawn}`);
-// overlap check between live cars on the same lane
-let overl = 0;
-for (const L of net.links) for (let i = 1; i < L.cars.length; i++) if (L.cars[i - 1].s - L.cars[i].s < (L.cars[i - 1].len + L.cars[i].len) / 2 - 0.2) overl++;
-ok(overl === 0, `no overlapping cars on a lane (${overl})`);
+ok(overl === 0, `no car inside the one ahead of it on any frame (${overl}) ${worst}`);
 
 // ---- a walker steps onto the lane 14 m (or a hard stop) ahead of a moving car: the car stops short of them
 {
@@ -81,8 +125,10 @@ ok(overl === 0, `no overlapping cars on a lane (${overl})`);
   walkers.length = 0;
 }
 
-// ---- ram: a heavy player box at 20 m/s into the nearest car
-const target = cars.filter(c => c.dist < 150).sort((a, b) => a.dist - b.dist)[0];
+// ---- ram: a heavy player box at 20 m/s into the nearest car with room for the box beside it (a neighbour in the next lane
+// would be knocked too)
+const beside = (c) => { const k = c.wid / 2 + 1, x = c.x + Math.sin(c.ry) * k, z = c.z + Math.cos(c.ry) * k; return sim.cars().every(o => o === c || Math.hypot(o.x - x, o.z - z) > 3.2 + o.len / 2); };
+const target = cars.filter(c => c.dist < 150 && beside(c)).sort((a, b) => a.dist - b.dist)[0];
 sim.setPlayer(new THREE.Vector3(target.x, target.y, target.z), null, target.y);
 sim.update(dt, cam, 200); // index it for collisions
 const fx = Math.cos(target.ry), fz = -Math.sin(target.ry), rx = -fz, rz = fx; // hit it from its left side
@@ -127,6 +173,17 @@ ok(sim.massOf('bus') > 5 * sim.massOf('hatch'), `mass: bus ${sim.massOf('bus') |
 const mm = sim.makeMesh('suv2', [0.01, 0.01, 0.01], 0.37);
 ok(mm?.mesh?.isInstancedMesh && mm.g.attributes.position.count > 0, 'makeMesh -> standalone instanced mesh');
 mm.dispose();
+
+// ---- a wreck left standing on its bumper falls over onto its wheels (a box could balance there for good)
+{
+  const left = Object.keys(VTYPES).filter(type => [1, -1].some(end => {
+    const T = VTYPES[type], W = createWrecks(), w = W.knock({ type, ...T, color: [0, 0, 0], x: 0, z: 0, y: 0, ry: 0.4, v: 0 });
+    w.q.setFromEuler(new THREE.Euler(0, 0.4, end * Math.PI / 2, 'YZX')); w.p.y = w.hl; w.v.set(0, 0, 0); w.w.set(0, 0, 0);
+    for (let i = 0; i < 30 * 10; i++) W.update(dt, null);
+    return !w.sleep || new THREE.Vector3(0, 1, 0).applyQuaternion(w.q).y < 0.9;
+  }));
+  ok(!left.length, `no wreck stays standing on its bumper (${left.join(' ') || 'all ' + Object.keys(VTYPES).length + ' types fall over'})`);
+}
 
 // ---- glb meshes match the catalog
 for (const f of ['cars', 'big']) {

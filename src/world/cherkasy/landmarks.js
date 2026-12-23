@@ -681,6 +681,7 @@ export function buildLandmarks({ root, T, map, solids, zips, heightAt, facadeMat
     const col = new Float32Array(pos.length);
     for (let v = 0; v < pos.length / 3; v++) col.set(Math.floor(v / (FX + 1)) < FY / 2 ? [0, 0.12, 0.45] : [1, 0.72, 0], v * 3);
     g2.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g2.attributes.position.setUsage(THREE.DynamicDrawUsage); // written every frame (world/release.js keeps its arrays)
     const m = place(new THREE.Mesh(g2, mats.cloth), 'flag', true);
     m.position.set(x + 0.15, y, z); m.rotation.y = -0.6;
     nV += pos.length / 3;

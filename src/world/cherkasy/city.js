@@ -2,7 +2,10 @@
 // tools/cherkasy/build_map.mjs; map data (c) OpenStreetMap contributors, ODbL). Frame: +x north-east (toward the
 // Dnipro), +z south-east (down bul. Shevchenka), origin at Soborna square, y up, the river plane at WATER_Y.
 //
-//   buildCherkasy({ scene, renderer, onProgress?(fraction 0..1, text), quality = 'high', params? }) -> Promise<world>
+//   buildCherkasy({ scene, renderer, onProgress?(fraction 0..1, text), params?, textureScale = 1, quality = 'high' }) -> Promise<world>
+//     textureScale: the hand-built sites' big painted textures at this share of their size (0.5 on the lower graphics
+//       levels and on machines with little memory, main.js), for this load; world/release.js has the rest of the page's
+//       copies gone once the card has them
 //     quality: the level at the start: below 'high' the ground's photographs load at half size (a later change keeps them)
 //     params: URLSearchParams (default location.search): notraffic, nopeds, blood (blood on pedestrian hits), coll (collision wireframe), cam=x,y,z,tx,ty,tz
 //       nostreet (no street furniture: the A/B switch for its cost)
@@ -20,13 +23,13 @@
 //     (treebreak.js), breaks fences (fencebreak.js) and runs people over (people.hitBox) when |v| > 3 m/s
 //   spawn, spawnYaw (on foot: the kerb across from the "pixel" tower on vul. Serzhanta Zhuzhomy), carSpawn, carSpawnYaw
 //     (the right-hand lane next to it), viewpoints { street: { pos, target, subject } }
-//   streetsAt(x, z) -> { type: 'street' | 'sidewalk' };  getZipPoints(center, radius, kinds?) -> [{x,y,z,nx,ny,nz,kind}]
+//   streetsAt(x, z) -> { type: 'street' | 'sidewalk' }
 //   setPlayer(pos, vel?)  feeds the traffic (else it polls window.__game.player);  alarm(pos, r)  people flee;
 //   honk({ x, y, z, fx, fz })  the player's horn: people ahead dash off the car's line
 //   life { traffic: sim, crowd: people }  (missions: sim.links / cars() / knock / makeMesh, people.spawnActor ...)
 //   traffic (buildCherkasyTraffic api), people (npc/people.js api), trees, water, debris (npc/gibs.js), treeBreak
 //   collision (the collision world: pushBox / pushCylinder / topAt / disable ...), geoDebug { enabled, update }
-//   buildings: [{ min, max, id }], footprints: [{ poly, h, kind, name }], getMapFeatures() (minimap)
+//   footprints: [{ poly, h, kind, name }], getMapFeatures() (minimap)
 //   places: [{ id, kind ('sight' | 'ad'), name, note, icon, url, pitch, x, z, rings, door?, glow?(k) }]  map icons, highlighted
 //     footprints (places.js); door / glow come from the hand-built partner site (restinn.js, tors.js, urban.js: a site's `partners`)
 //     and feed game/partners.js
@@ -39,8 +42,9 @@
 //     building / tree LOD, the far culls and stand-ins, the cars' and people's draw lists), nothing advances – no clock, no
 //     sway, no traffic, no wall-clock movers. relight (after T): the sites' and landmarks' own updates run once with dt 0,
 //     so their lamps and lit windows follow the new light (the wall-clock movers – balloon, plane, yacht – catch up then)
-//   setQuality('low' | 'medium' | 'high')   what the graphics level draws (DETAIL below: tree / building / site / people /
-//     traffic draw and shadow distances, the river mirror, facade window detail); live, 'high' = the full picture
+//   setQuality(level, of = () => level)   what the graphics level ('min' | 'low' | 'medium' | 'high') draws (DETAIL below:
+//     tree / building / site / people / traffic draw and shadow distances, the river mirror, facade window detail); live,
+//     'high' = the full picture. of(group) -> the level of one group of settings (render/graphics.js GROUPS)
 //     (DETAIL.ground: the ground's far sheets and the draw distances of its small detail, ground.js setDetail; update
 //     and view keep both on the camera)
 //   street   the generated streets' furniture (street.js: lamps, utility poles and wires, bus stops, benches, bins,
@@ -55,6 +59,7 @@ import { nightFactor } from '../../render/daylight.js';
 import { loadCityTextures } from '../../kit/textures.js';
 import { loadPhotoTextures, dressWalls } from '../../kit/photo.js';
 import { WALL_LAYERS } from '../../kit/textures.js';
+import { dropBuilt } from '../../kit/mesh.js';
 import { createFacadeMaterial } from '../facade.js';
 import { createDetailMaterial } from '../materials.js';
 import { createCollisionWorld, createCollisionDebug } from '../collision.js';
@@ -62,6 +67,7 @@ import { buildTrees } from '../trees.js';
 import { buildWater, buildWetBands, buildPonds, waterNormalTexture } from '../water.js';
 import { createGibs } from '../../npc/gibs.js';
 import { createPeople } from '../../npc/people.js';
+import { posts } from '../../npc/people/detour.js';
 import { createHeightField, buildGroundAsync } from './ground.js';
 import { buildCityBuildings } from './buildings.js';
 import { treeSpots, footprintRaster } from './greenery.js';
@@ -73,11 +79,13 @@ import { loadTrafficVehicles } from '../../npc/vehicles.js';
 import { ringPts, bboxOf } from './geo.js';
 import { resolvePlaces } from './places.js';
 import { createFarCull } from '../farcull.js';
+import { createReleaser } from '../release.js';
 import { createSiteProxies } from './proxies.js';
 import { buildCarParks } from './carparks.js';
 import { buildStreet } from './street.js';
 import { createLampLight } from '../../render/worldlight.js';
 import { startFences } from './fences.js';
+import { isHoliday, firSpots, createHolidays } from './holidays.js';
 
 // Oleg's site modules, resolved at build time; a file that does not exist yet is simply absent
 const SITE_MODULES = import.meta.glob(['./landmarks.js', './frame.js', './restinn.js', './yalynka.js', './pagorb.js', './rosevalley.js',
@@ -109,48 +117,62 @@ const nextTask = () => new Promise((res) => { const ch = new MessageChannel(); c
 const nextFrame = () => new Promise((res) => (typeof requestAnimationFrame === 'function' && !document.hidden ? requestAnimationFrame(() => res()) : setTimeout(res, 0)));
 
 // What each graphics level draws (world.setQuality; the post chain, shadows and sky have their own tables). 'high' is
-// every module's default; the lower levels shorten draw and shadow distances and simplify far detail, never the
-// simulation, the collision or what missions use. Measured in the centre (M5 Pro, 1280x760): the sites are ~450-690 of
-// ~800-1000 draw calls, the river mirror re-renders the scene (~550 calls a capture), trees 0.4-1 M triangles.
-//   trees: LOD bands (trees.js setDetail); bld: roof-detail reach, roof / facade shadow reach (buildings.js);
+// every module's default and the full picture; the lower levels shorten draw and shadow distances and simplify far
+// detail, never the simulation, the collision or what missions use. The order of worth on a weak machine: draw calls
+// (25-40 us each on its processor), triangles, then pixels (post.js). A whole frame of the centre is ~800-1000 calls and
+// 2-3 M triangles at 'high', ~250 and 0.7 M at 'low', ~160 and 0.4 M at 'min' (sky.js REACH closes the view there).
+//   trees: LOD bands (trees.js setDetail); bld: roof-detail reach, the entrances' reach (near), roof / facade shadow
+//   reach (buildings.js);
 //   trees.shrubNear / shrubOut / shrubShadow: the shrub layer's own short bands (the detailed bush, how far any shrub
 //   is drawn, whether the near ones cast shadows);
-//   sites: farcull.js (ratio: hidden under ratio x distance, shadow: no shadow beyond); people / traffic: [draw reach m,
-//   LOD distance factor]; proxy: beyond it (m) a hand-built building is drawn as a plain box (proxies.js); water: the
+//   sites: farcull.js (ratio: hidden under ratio x distance; detail: a mesh of fine triangles goes sooner than one of
+//   big ones; shadow: no shadow beyond); people / traffic: [draw reach m, LOD distance factor] (the traffic lights
+//   follow the cars' reach); proxy: beyond it (m) a hand-built building is drawn as a plain box (proxies.js); water: the
 //   river mirror (on, hz, scale); facade: window-detail distance divisor (facade.js);
 //   ground: draw distances in m (ground.js setDetail) – far: beyond it a 1 km unit of the ground is its far sheet
-//   (groundfar.js); kerbs, paint, sleepers, rails, wet (the shore's stain band), foam: the chunks of that detail are
-//   not drawn beyond it (drawdist.js). At 'high' they are far enough that the picture does not change.
+//   (groundfar.js), or near: every unit is its sheet and only the 128 m pieces of the full ground within this lie on
+//   top; kerbs, paint, sleepers, rails, wet (the shore's stain band), foam: the chunks of that detail are not drawn
+//   beyond it (drawdist.js). At 'high' they are far enough that the picture does not change.
+// setQuality takes each row from the level of its group (render/graphics.js GROUPS): plants, shadows, life, effects
+// (the river), detail (the rest).
 const DETAIL = {
   high: { trees: {}, bld: {}, sites: {}, people: [300, 1], traffic: [700, 1], water: { on: true }, facade: 1,
     ground: { far: 2200, kerbs: 650, paint: 800, sleepers: 500, rails: 1500, wet: 2000, foam: 3000 } },
   medium: {
-    trees: { nearOut: [55, 68], midOut: [220, 250], farOut: [1100, 1250], shadow: 110, shrubNear: [20, 26], shrubOut: [85, 105] },
-    bld: { detailFar: 1800, detailShadow: 250, facadeShadow: 600 },
-    sites: { ratio: 1 / 150, shadow: 450 }, proxy: 500, people: [220, 0.85], traffic: [500, 0.85], water: { on: true, hz: 8, scale: 0.3 }, facade: 1.4,
-    ground: { far: 1100, kerbs: 400, paint: 500, sleepers: 300, rails: 800, wet: 1000, foam: 1500 },
+    trees: { nearOut: [42, 52], midOut: [190, 215], farOut: [1100, 1250], shadow: 100, shrubNear: [18, 23], shrubOut: [80, 98] },
+    bld: { detailFar: 1500, near: 140, detailShadow: 220, facadeShadow: 550 },
+    sites: { ratio: 1 / 110, detail: 2200, shadow: 400 }, proxy: 450, people: [220, 0.85], traffic: [500, 0.85], water: { on: true, hz: 8, scale: 0.3 }, facade: 1.4,
+    ground: { near: 450, kerbs: 350, paint: 450, sleepers: 250, rails: 700, wet: 1000, foam: 1500 },
   },
   low: {
-    trees: { nearOut: [40, 50], midOut: [150, 175], farOut: [900, 1050], shadow: 60, shrubNear: [13, 17], shrubOut: [48, 62], shrubShadow: false },
-    bld: { detailFar: 1100, detailShadow: 150, facadeShadow: 300 },
-    sites: { ratio: 1 / 60, shadow: 200 }, proxy: 250, people: [150, 0.7], traffic: [350, 0.7], water: { on: false }, facade: 2,
-    ground: { far: 500, kerbs: 250, paint: 320, sleepers: 180, rails: 450, wet: 500, foam: 800 },
+    trees: { nearOut: [18, 24], midOut: [95, 110], farOut: [800, 950], shadow: 45, shrubNear: [9, 12], shrubOut: [42, 55], shrubShadow: false },
+    bld: { detailFar: 700, near: 75, detailShadow: 120, facadeShadow: 250 },
+    sites: { ratio: 1 / 50, detail: 900, shadow: 180 }, proxy: 220, people: [130, 0.7], traffic: [320, 0.7], water: { on: false }, facade: 2,
+    ground: { near: 200, kerbs: 180, paint: 220, sleepers: 120, rails: 350, wet: 450, foam: 600 },
+  },
+  min: {
+    trees: { nearOut: [1, 2], midOut: [46, 50], farOut: [440, 500], shadow: 0, shrubNear: [1, 2], shrubOut: [28, 32], shrubShadow: false },
+    bld: { detailFar: 320, near: 25, detailShadow: 40, facadeShadow: 120 },
+    sites: { ratio: 1 / 35, detail: 500, shadow: 70 }, proxy: 140, people: [80, 0.5], traffic: [220, 0.5], water: { on: false }, facade: 3,
+    ground: { near: 110, kerbs: 90, paint: 140, sleepers: 60, rails: 200, wet: 250, foam: 300 },
   },
 };
 
 // street furniture (street.js setDetail), m: near – full models of every prop, casting shadows; far – plain stand-ins of
-// the poles, shelters and container sites; wires / glow – where the wires and the lamps' glow sprites fade out
-DETAIL.high.street = { near: 120, far: 560, wires: 220, glow: 3500 };
-DETAIL.medium.street = { near: 90, far: 380, wires: 150, glow: 2200 };
-DETAIL.low.street = { near: 60, far: 240, wires: 100, glow: 1200 };
+// the poles, shelters and container sites; wires / pools / glow – where the wires, the lamps' ground pools (0 = none)
+// and their glow sprites fade out
+DETAIL.high.street = { near: 120, far: 560, wires: 220, pools: 320, glow: 3500 };
+DETAIL.medium.street = { near: 90, far: 380, wires: 150, pools: 220, glow: 2200 };
+DETAIL.low.street = { near: 50, far: 220, wires: 90, pools: 0, glow: 1200 };
+DETAIL.min.street = { near: 25, far: 130, wires: 45, pools: 0, glow: 600 };
 // the light of the street lamps and headlights on what stands round them (render/worldlight.js)
 DETAIL.high.lamps = DETAIL.medium.lamps = { on: true };
-DETAIL.low.lamps = { on: false };
+DETAIL.low.lamps = DETAIL.min.lamps = { on: false };
 
 // spawn: vul. Serzhanta Zhuzhomy, the far kerb across from tower No 4 (zhuzhoma.js), looking at it
 const SPAWN = [886, 506], SPAWN_LOOK = [831, 530], CAR_DIR = [-0.55, -0.83];
 
-export async function buildCherkasy({ scene, renderer, onProgress = null, quality = 'high', params = new URLSearchParams(globalThis.location?.search ?? '') }) {
+export async function buildCherkasy({ scene, renderer, onProgress = null, params = new URLSearchParams(globalThis.location?.search ?? ''), textureScale = 1, quality = 'high' }) {
   const t0 = performance.now(), stages = {};
   let tPrev = t0;
   const stage = (name, f, text) => {
@@ -220,7 +242,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, qualit
   const url = (f) => `${import.meta.env?.BASE_URL ?? '/'}assets/cherkasy/${f}`;
   const fenceJob = guard('fences', () => startFences({ url: url('map_fences.json'), root, params })); // a worker fetches the fences while the city builds (?nofences: none)
   const collision = createCollisionWorld({ cell: 24 });
-  const zips = createZipStore();
+  const zips = { add() {}, edge() {} }; // the sites' roof anchors, from a climbing game: nothing reads them, so nothing keeps them
   const skip = new Set();
   for (const [mod, key] of [['landmarks', 'LANDMARK_SKIP'], ['restinn', 'HERO_SKIP'], ['yalynka', 'TREE_SKIP'], ['restaurants', 'RESTAURANT_SKIP'],
     ['beaches', 'BEACH_SKIP'], ['yachtclub', 'YACHT_SKIP'], ['zhuzhoma', 'ZHU_SKIP'], ['khimikiv', 'KHIM_SKIP'], ['druzhba', 'DRUZHBA_SKIP'], ['kobzar', 'KOBZAR_SKIP'], ['museum', 'MUSEUM_SKIP'], ['market', 'MARKET_SKIP'], ['wedding', 'WEDDING_SKIP'], ['bohdan', 'BOHDAN_SKIP'], ['philharmonic', 'PHIL_SKIP'], ['bilyidim', 'BILYIDIM_SKIP'], ['lotus', 'LOTUS_SKIP'], ['station', 'STATION_SKIP'],
@@ -237,7 +259,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, qualit
   let groundDone = false, bldF = 0;
   const report = () => onProgress?.(0.15 + 0.55 * (0.3 * (groundDone ? 1 : 0) + 0.7 * bldF), `Рельєф, вулиці, будинки… ${Math.round(100 * (0.3 * (groundDone ? 1 : 0) + 0.7 * bldF))}%`);
   const groundP = buildGroundAsync({ scene: root, T, map, hf, strip, renderer, mapUrl: url('map.json') }).then((g) => { groundDone = true; report(); return g; });
-  const bldP = buildCityBuildings({ root, map, hf, solids: collision, zips, skip, facadeMat, detailMat, useWorkers: !params.has('noworkers'),
+  const bldP = buildCityBuildings({ root, map, hf, solids: collision, skip, facadeMat, detailMat, useWorkers: !params.has('noworkers'),
     onProgress: (f) => { bldF = f; report(); } });
   // the raised line east of the centre (railbridge.js): the bed level the railways lay their tracks at there
   const railLevel = guard('raised railway', () => S.railbridge?.railLevelFn?.(geo, hf.heightAt));
@@ -246,9 +268,13 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, qualit
   // replies get through; the rest (GROUND_SITES) follow once it is in. The list order stays the order of `sites`.
   const base = { root, T, map, solids: collision, zips, heightAt: hf.heightAt, ground: null, geo, facadeMat, detailMat, railLevel };
   const before = new Set(root.children); // what the sites add is theirs (farcull.js); the ground and buildings land meanwhile
+  // each site's painted canvases go, or shrink first, as soon as it is built: all of them at once are 600 MB
+  const release = createReleaser({ scale: textureScale }), taken = new Set(before);
+  const settle = () => { for (const o of root.children) if (!taken.has(o)) { taken.add(o); guard('release', () => release.take(o)); } };
   const landmarks = S.landmarks?.buildLandmarks ? guard('landmarks', () => S.landmarks.buildLandmarks(base), {}) : {};
   const yalynka = S.yalynka?.buildYalynka ? guard('yalynka', () => S.yalynka.buildYalynka(base), {}) : {};
   const hero = S.restinn?.buildRestInn ? guard('Rest Inn', () => S.restinn.buildRestInn(base), {}) : {};
+  settle();
   const list = [['Pagorb Slavy', 'pagorb', 'buildPagorb'], ['Rose Valley', 'rosevalley', 'buildRoseValley'], ['restaurants', 'restaurants', 'buildRestaurants'],
     ['beaches', 'beaches', 'buildBeaches'], ['yacht club', 'yachtclub', 'buildYachtClub'], ['embankment', 'embankment', 'buildEmbankment'],
     ['Stara Prystan', 'prystan', 'buildPrystan'], ['dam', 'dam', 'buildDam'], ['Zhuzhomy street', 'zhuzhoma', 'buildZhuzhoma'],
@@ -282,6 +308,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, qualit
       const f = S[mod]?.[fn];
       if (!f || GROUND_SITES.has(mod) !== late) continue;
       built[i] = guard(label, () => f(base));
+      settle();
       await nextTask();
     }
   };
@@ -301,7 +328,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, qualit
   const B = Bld.B;
   const notSite = new Set([...before, ground.root, ...Bld.meshes]);
   const siteRoots = root.children.filter((o) => !notSite.has(o));
-  const farCull = createFarCull(siteRoots);
+  const farCull = createFarCull(siteRoots, { parent: root });
   let proxies = null;
   for (const s of sites) if (s.footprints) B.footprints.push(...s.footprints);
   // replaced OSM buildings keep their footprints (trees avoid them, the minimap draws them)
@@ -331,6 +358,10 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, qualit
   const hedges = treePlus ? guard('hedges', () => hedgeRows({ ground, occ, clear: isCleared }), []) : []; // the OSM hedges (shrubbery.js)
   const spots = treeSpots({ map, ground, footprints: B.footprints, occ, clear: cleared, plus: treePlus, doors: doorClear,
     extra: sites.flatMap((s) => s.spots ?? []).concat(hedges), sparse: shore ? (x, z) => shore.lowK(x, heightAt(x, z), z) : null });
+  // the winter holidays (holidays.js): decorated firs on бульвар Шевченка, stood among the trees that are there
+  const holiday = isHoliday(new Date(), params), firs = holiday && treePlus ? guard('holiday firs', () => firSpots({ map, spots, onAsphalt: ground.onAsphalt, street: streetData }), []) : [];
+  for (const s of firs) spots.push({ ...s, y: heightAt(s.x, s.z) + 0.15 });
+  if (spots.stats) spots.stats.extra += firs.length;
   // floorY: the lowest terrain (carved ravines included) bounds how far a tree shadow can fall
   const trees = buildTrees({ scene: root, T, spots, plus: treePlus, leaves: photo.leaves ?? null, maxScale: 3.2, heightAt, floorY: hf.data.grid.reduce((m, h) => Math.min(m, h), Infinity) - 5 });
   // The shrub layer (shrubbery.js: bushes by the houses, front gardens, park belts) is not waited for: it is laid
@@ -386,17 +417,22 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, qualit
 
   // street life: traffic on the carriageways, people on the pavements, shared debris (each isolated)
   const debris = createGibs(root, (x, z, y) => collision.groundHeight(x, z, y ?? 1e4), { blood: params.has('blood') });
+  const holidays = holiday ? guard('holidays', () => createHolidays({ scene: root, trees, heightAt, debris })) : null; // light snow, the firs' decorations
+  if (holidays) water.reflectSkip(holidays.root);
   let traffic = null, people = null, carParks = null;
   if (!params.has('notraffic')) {
     // bridge lanes ride the hand-built decks (overpass.js, khimbridge.js, odeskabridge.js deckAt), not the terrain under them
     const decks = sites.filter((s) => s.deckAt); // two or three of the sites, not a scan of all of them per lane end
     const deckAt = (x, z) => { for (const s of decks) { const y = s.deckAt(x, z); if (y != null) return y; } return null; };
-    try { traffic = await buildCherkasyTraffic({ scene: root, map, ground, deckAt }); } catch (e) { console.error('[cherkasy] traffic failed', e); }
+    const free = (x, z) => !ground.onAsphalt(x, z) && collision.topAt(x, z).id < 0;
+    try { traffic = await buildCherkasyTraffic({ scene: root, map, ground, deckAt, free }); } catch (e) { console.error('[cherkasy] traffic failed', e); }
   }
   stage('traffic', 0.9, 'Люди…');
   if (!params.has('nopeds')) {
+    // they walk round what stands there: everything solid, the street props without a collider, the traffic lights' posts
+    const props = { near: (...q) => street?.near(...q), standing: (i) => street.standing(i) }, boughs = new Map(holidays?.firs.map((it) => [trunks.get(it), it.skirt]));
     people = guard('people', () => createPeople({ scene: root, map, ground: { heightAt, onAsphalt: ground.onAsphalt, isWater: ground.isWater, isBuilding: (x, z) => occ.get(x, z) === 1 },
-      buildings: map.buildings, traffic, gibs: debris }));
+      buildings: map.buildings, traffic, gibs: debris, stands: { solids: collision, reach: boughs.size ? (id) => boughs.get(id) : null, things: [props, posts(traffic?.signalPosts ?? [])] } }));
   }
   if (traffic) {
     traffic.attachSolids(collision, collision.groundHeight);
@@ -469,7 +505,6 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, qualit
       return r;
     },
     streetsAt: (x, z) => ({ type: ground.onAsphalt(x, z) ? 'street' : 'sidewalk' }),
-    getZipPoints: zips.query,
     setPlayer: (pos, vel) => traffic?.setPlayer(pos, vel),
     alarm: (pos, r) => people?.alarm?.(pos, r),
     honk: (q) => people?.honk?.(q),
@@ -477,7 +512,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, qualit
     traffic, people, trees, water, debris, treeBreak, collision, geoDebug,
     bridgeLimit: null, bridgeDeckY: () => null,
     propAnchors: () => [], grabbables: () => [], grabProp: () => null, releaseProp: () => {},
-    buildings: B.boxes, footprints: B.footprints,
+    footprints: B.footprints,
     getMapFeatures: () => mapFeatures(map, B),
     places: guard('places', () => { // + the hand-built door / glow (Rest Inn, and any site that returns `partners`)
       const partners = Object.assign({}, ...sites.map((x) => x.partners), hero.partners);
@@ -506,43 +541,48 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, qualit
       geoDebug.update(camera);
       landmarks.update?.(dt, camera); hero.update?.(dt, camera); yalynka.update?.(dt, camera);
       for (const s of sites) s.update?.(dt, camera);
-      farCull.update(camPos); proxies?.update(camPos);
-      street?.update(dt, camera); shine(camera);
+      farCull.update(camPos); proxies?.update(camPos); farCull.graph();
+      street?.update(dt, camera); holidays?.update(dt, camera); shine(camera);
       debris.update(dt); treeBreak.update(dt);
       try { traffic?.update(dt, camera); people?.update(dt, camera); } catch (e) { if (!lifeErr) { lifeErr = true; console.error('[cherkasy] life update failed', e); } }
     },
     view(camera, relight = false) {
       water.update(0, camera);
       camPos.copy(camera.position);
-      Bld.update(camPos); trees.update(0, camPos, camera); farCull.update(camPos); proxies?.update(camPos);
+      Bld.update(camPos); trees.update(0, camPos, camera); farCull.update(camPos); proxies?.update(camPos); farCull.graph();
       ground.update(0, camera);
-      street?.view(camera); shine(camera);
+      street?.view(camera); holidays?.view(camera); shine(camera);
       fences?.update(camPos);
       if (relight) {
         landmarks.update?.(0, camera); hero.update?.(0, camera); yalynka.update?.(0, camera);
         for (const s of sites) s.update?.(0, camera);
         traffic?.models?.setNight?.(nightFactor()); // the cars' lamps (traffic.update does it while the game runs)
       }
-      try { traffic?.sim?.redraw?.(camera); people?.redraw?.(camera); } catch (e) { if (!lifeErr) { lifeErr = true; console.error('[cherkasy] life redraw failed', e); } }
+      try { traffic?.redraw(camera); people?.redraw?.(camera); } catch (e) { if (!lifeErr) { lifeErr = true; console.error('[cherkasy] life redraw failed', e); } }
     },
-    // the graphics level ('low' | 'medium' | 'high'), live: see DETAIL
-    setQuality(q) {
-      const D = DETAIL[q] || DETAIL.high;
-      trees.setDetail(D.trees); Bld.setDetail(D.bld); farCull.set(D.sites); proxies?.set(D.proxy); facadeMat.setDetail(D.facade);
-      people?.setDrawDistance(...D.people); traffic?.sim?.setDrawDistance(...D.traffic);
-      water.setReflection(D.water.on, D.water);
+    // the graphics level, live: see DETAIL; a group of settings may stand at a level of its own
+    setQuality(q, of = () => q) {
+      const row = (g) => DETAIL[of(g)] || DETAIL.high, D = row('detail'), P = row('plants'), S = row('shadows'), L = row('life'), W = row('effects').water;
+      trees.setDetail({ ...P.trees, shadow: S.trees.shadow, shrubShadow: S.trees.shrubShadow });
+      Bld.setDetail({ ...D.bld, detailShadow: S.bld.detailShadow, facadeShadow: S.bld.facadeShadow });
+      farCull.set({ ...D.sites, shadow: S.sites.shadow }); proxies?.set(D.proxy); facadeMat.setDetail(D.facade);
+      people?.setDrawDistance(...L.people); traffic?.setDrawDistance(...L.traffic);
+      water.setReflection(W.on, W);
       ground.setDetail(D.ground);
-      streetDetail = D.street; street?.setDetail(streetDetail); lampLight?.setDetail(D.lamps);
-      fences?.setQuality(q); // its own table (fences.js QUALITY)
+      streetDetail = D.street; street?.setDetail(streetDetail); lampLight?.setDetail(row('effects').lamps);
+      fences?.setQuality(of('detail')); holidays?.setQuality(of('detail')); // their own tables (QUALITY in both)
     },
-    stats: () => ({ loadMs: world.loadMs, stages, solids: collision.count, zips: zips.count, buildings: Bld.stats(), ground: ground.stats, trees: trees.stats(),
-      spots: spots.stats, shrubSpots: shrubStats, carParks: carParks?.stats() ?? null, farCull: farCull.stats(), proxies: proxies?.stats() ?? null, traffic: traffic?.stats() ?? null, people: people?.stats?.() ?? null, treeBreak: treeBreak.stats(), sites: sites.length, modules: Object.keys(S) }),
+    stats: () => ({ loadMs: world.loadMs, stages, solids: collision.count, buildings: Bld.stats(), ground: ground.stats, trees: trees.stats(),
+      spots: spots.stats, shrubSpots: shrubStats, carParks: carParks?.stats() ?? null, farCull: farCull.stats(), proxies: proxies?.stats() ?? null, traffic: traffic?.stats() ?? null, people: people?.stats?.() ?? null, treeBreak: treeBreak.stats(), holidays: holidays?.stats() ?? null, sites: sites.length, modules: Object.keys(S) }),
   };
   world.cherkasy.proxies = proxies = guard('proxies', () => createSiteProxies({ parent: root, roots: siteRoots, places: world.places, map, skip, heightAt, facadeMat, detailMat }));
+  for (const o of siteRoots) guard('release', () => release.free(o)); // the stand-ins were the last to read the models' arrays
+  world.cherkasy.release = release;
+  dropBuilt();
   world.street = street; // street.js api (stats, setDetail), null with ?nostreet
-  if (streetP && streetData === undefined) streetP.then((d) => { world.street = street = mkStreet(d); if (streetDetail) street?.setDetail(streetDetail); });
+  if (streetP && streetData === undefined) streetP.then((d) => { world.street = street = mkStreet(d); if (streetDetail) street?.setDetail(streetDetail); people?.rechart(); });
   { const stats = world.stats; world.stats = () => Object.assign(stats(), { street: street?.stats() ?? null }); }
-  world.cherkasy.fences = fences;
+  world.cherkasy.fences = fences; fences?.ready?.then(() => people?.rechart()); // a few hundred of them reach into a footway
   startShrubs?.(fenceJob?.lines ?? null, streetP, () => street); // the shrub layer's layout (see the trees above): now that the fences and the street props are on their way
   { const plain = world.stats; world.stats = () => ({ ...plain(), fences: fences?.stats() ?? null }); }
   world.loadMs = Math.round(performance.now() - t0);
@@ -586,38 +626,6 @@ function spiralFind(cx, cz, step, rings, count, test) {
     }
   }
   return null;
-}
-
-// anchor points for the legacy zip / grab mechanics: points and sampled edges in 32 m buckets
-function createZipStore() {
-  const C = 32, cells = new Map(), key = (i, j) => i * 65536 + j;
-  let count = 0;
-  const add = (x, y, z, nx = 0, ny = 1, nz = 0, kind = 'point') => {
-    if (![x, y, z].every(Number.isFinite)) return;
-    const k = key(Math.floor(x / C), Math.floor(z / C));
-    (cells.get(k) ?? cells.set(k, []).get(k)).push({ x, y, z, nx, ny, nz, kind });
-    count++;
-  };
-  return {
-    add,
-    edge(ax, az, bx, bz, y, nx, nz, kind = 'roofEdge', step = 4) {
-      // evenly spaced samples, both ends included, about `step` apart
-      const pieces = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / step)), dx = (bx - ax) / pieces, dz = (bz - az) / pieces;
-      for (let x = ax, z = az, left = pieces; left >= 0; left--, x += dx, z += dz) add(x, y, z, nx, 0, nz, kind);
-    },
-    query(c, r, kinds = null) {
-      const out = [];
-      for (let i = Math.floor((c.x - r) / C); i <= Math.floor((c.x + r) / C); i++) {
-        for (let j = Math.floor((c.z - r) / C); j <= Math.floor((c.z + r) / C); j++) {
-          for (const p of cells.get(key(i, j)) ?? []) {
-            if ((p.x - c.x) ** 2 + (p.y - c.y) ** 2 + (p.z - c.z) ** 2 <= r * r && (!kinds || kinds.includes(p.kind))) out.push(p);
-          }
-        }
-      }
-      return out;
-    },
-    get count() { return count; },
-  };
 }
 
 // minimap / map-menu features

@@ -34,11 +34,14 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     map seen from above that a material reads once, whatever their number. By day it costs a compare; off at the lowest
     level; `?nolamps` turns it off.
   - `sky.js` – the clouds are a photographic panorama lit by the sky's own sun (`setClouds`), the painted ones without it.
-  - `daylight.js` exports `nightFactor()` and `nightK`.
+  - `daylight.js` exports `nightFactor()` and `nightK`; `setClouds(v)` sets the least overcast every preset gets (the winter
+    holidays).
   - `adaptive.js` – adaptive resolution: when the real frame interval stays over 1/48 s and the CPU is not the limit, it
-    lowers the render pixel ratio in ~0.2 steps (1.6 → 1.4 → 1.2 → 1.0) down to `post.minDpr` – 1 on an ordinary window,
-    0.75 on one over 1300 CSS px high and 0.5 over 1900 (a 1440p / 4K monitor at 100 % scaling), 0.5 at the lowest
-    graphics level (0.75 → 0.5) – and gives it back once there is room; reset on every quality change, never saved.
+    lowers the render pixel ratio in ~0.2 steps (1.6 → 1.4 → 1.2 → 1.0 …) down to `post.minDpr` – the level's own floor (`RES` in
+    `post.js`: 0.85 at high, 0.7 medium, 0.5 low, 0.4 min), at most 0.7 on a window over 1300 CSS px high and 0.5 over 1900 –
+    and gives it back once there is room; reset when the player picks a level, kept when the game steps one down itself,
+    never saved. A pause is an interval that stands out from those before it, so a machine at 3 fps counts as slow; a page
+    drawn once a second to the hundredth (nobody sees it) does not (`isPause`).
     `?noadapt` turns it off.
   - `gpuinfo.js` – what the game runs on (`renderer.userData.caps.device`, `ctx.device`): the graphics card's short name,
     whether the browser draws in software, the screen, cores. `perfsample.js` – the real frame rate after 60 s and 300 s of
@@ -54,21 +57,47 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     `floodlit`'s lamps are done so), and a patch that works with any set of textures says `userData.unify = true`.
     `isBlank(texture)` tells the blank one for code that reads a material's textures. `tests/warmup.test.mjs`.
   - Shadows use three's `SunLight` with 2 cascades.
-  - Graphics levels (`QUALITY_LEVELS` low / medium / high in `main.js`; G steps down, F9 cycles, both live, no reload).
-    The player's own choice is saved as `cd.quality` and always wins. Without one the game picks (`ctx.qualityBy`
-    'auto'): a first start gets a guess from the graphics card's name (`gpuinfo.js suggestQuality`: software → low,
-    integrated and small mobile cards → medium), and while the game stays slow `ui/perfhint.js` steps the level down by
-    itself, never up; that pick is kept as `cd.quality.auto` for 30 days. Each render module has its own table (`post.js`: AO, AA, render scale, max pixel ratio;
-    `shadows.js`: map size, reach, rate; `sky.js`: cloud octaves, env size), and `world.setQuality(q)` sets what the
-    city draws (`DETAIL` in `city.js`): tree LOD bands and tree-shadow reach (`trees.setDetail`), roof-detail and
-    building-shadow reach (`buildings.js setDetail`), the hand-built sites' draw-distance cull (`world/farcull.js`:
-    small far meshes leave the picture, far ones stop casting), the hand-built buildings' far stand-ins
-    (`world/cherkasy/proxies.js`: beyond 250 m at low and 500 m at medium a site holding a `places.js` building is hidden
-    and drawn as plain city-generator boxes on its footprints, at the model's height and wall colour, merged per 512 m
-    cell; built ~4 ms a frame on the first lower level; landmarks with a telling silhouette are kept), people and
-    traffic draw reach / LOD distances (`setDrawDistance`; the simulation, mission actors and the traffic's on-screen logic stay the same), the river mirror
-    (off at low, 8 Hz at a smaller size at medium) and the facade window detail (`facadeMat.setDetail`). 'high' is the
-    full picture, every module's default. Trees and buildings keep their colliders at every level.
+  - Graphics levels: `graphics.js` holds the settings – four levels `min` / `low` / `medium` / `high` and eight groups a player can
+    set apart from the level (`GROUPS`: view, resolution, detail, plants, shadows, life, effects, textures); all live but
+    the textures (half size at min / low and on ≤ 4 GB machines, from the next load on). `ui/graphicspanel.js` is the
+    «Графіка» panel (G or its chip): the levels, a row per group, the frame rate, what holds the game back and a button that
+    copies one line about the machine for a player's feedback; F9 cycles the levels. The player's own choice is saved
+    (`cd.quality`, the groups in `cd.graphics`) and always wins. Without one the game picks (`ctx.qualityBy` 'auto'): a first
+    start gets a guess from the graphics card's name (`gpuinfo.js suggestQuality`: software → min, small integrated chips →
+    low, better ones and older gaming cards → medium, two cores or 4 GB one step off), and while the game stays slow
+    `ui/perfhint.js` steps the level down by itself, never up; that pick is kept as `cd.quality.auto` for 30 days.
+    A module keeps one table by level and knows nothing of groups: `main.js applyGraphics` and `city.js setQuality(q, of)` hand
+    each its group's level. The tables: `post.js` (`QUALITY`: AO, AA, glow's mip levels; `RES`: render scale, max and min pixel
+    ratio), `shadows.js` (map size, reach, rate), `sky.js` (cloud octaves, env size, `REACH`), `street.js` / `fences.js` /
+    `holidays.js`, and `DETAIL` in `city.js` for what the city draws: tree LOD bands and tree-shadow reach
+    (`trees.setDetail`), roof-detail and building-shadow reach (`buildings.js setDetail`), the hand-built sites' cull
+    (`world/farcull.js`: small far meshes and fine far detail leave the picture, long meshes are drawn in 256 m cells, a site with
+    nothing drawn leaves the scene graph), the hand-built buildings' far stand-ins (`world/cherkasy/proxies.js`: beyond 140 / 220 /
+    450 m at min / low / medium a site holding a `places.js` building is hidden and drawn as plain city-generator boxes on its
+    footprints, at the model's height and wall colour, merged per 512 m cell; landmarks with a telling silhouette are kept), the
+    ground (`ground.js setDetail({ near })`: below high every unit is its far sheet and only the full tiles' 128 m pieces round
+    the camera lie on top; the sheet stands a hair behind its place there, or the two would fight for the same pixels), people, traffic and signal draw reach (`setDrawDistance`; the simulation, mission actors and the
+    traffic's on-screen logic stay the same), the river mirror (off at min / low, 8 Hz at a smaller size at medium) and the facade
+    window detail (`facadeMat.setDetail`). 'high' is the full picture, every module's default. Trees and buildings keep their
+    colliders at every level. `tests/graphics.test.mjs`, `tests/weakpc.test.mjs`.
+  - The view distance (`sky.js REACH`: 900 / 1700 / 4200 m at min / low / medium, none at high; more with height): the haze closes
+    the view and `camera.far` ends there, so what is beyond is not drawn at all. The reach rides in the fog's `near` with the
+    haze's start (`Haze.reach`, `Haze.start`: the only fog numbers three hands to every shader); a `ShaderMaterial` with the three
+    fog chunks gets it for free.
+  - Memory: the page lets go of what the card has. `world/release.js` takes the hand-built sites' painted canvases and vertex
+    arrays (and packs their normals into 4 bytes, colours into 4 x 16 bits), `kit/batch.js`, the facades and the fences drop theirs,
+    `kit/mesh.js dropBuilt()` empties every builder at the end of the load: 4 GB → 2.2 GB for page and card together. So a site must
+    not read or write its geometry after the load: mark what you animate `DynamicDrawUsage`, a texture you paint again
+    `tex.userData.live = true`, a whole object `userData.live`; a root that moves `userData.moves = true` (farcull keeps it in the graph).
+    A lost WebGL context therefore cannot be restored: `ui/contextlost.js` reloads the page (the car comes back to its spot; the
+    game's own level goes one step down), and a second loss within 3 minutes, or a reload it could not note down, shows a card
+    instead of looping.
+  - `stillmatrix.js` – three recomposes every object's matrix each frame; here an object whose position, rotation and scale have
+    not changed keeps it (`Object3D.updateMatrix` patched on import; `tests/stillmatrix.test.mjs` plays the same scene both ways).
+  - Weak machines, what to watch: draw calls first (25–40 µs each on a slow processor), then the number of objects in the graph,
+    triangles, pixels. Colours of 3 and of 4 components, or a see-through `DoubleSide` material without `forceSinglePass`, on
+    one material are two programs that switch every frame. n8ao looks for glass and draws everything see-through twice more
+    unless `autoDetectTransparency` is off.
 - `src/kit/` – mesh building blocks:
   - `mesh.js` – `MeshBuilder`/`MB`, `M4`, `hexLin`;
   - `logo.js` – brand SVGs from `public/assets/brand/` as recoloured textures (the Everlabs plate on the car, roof signs), or in their own colours (`color: null`, the Торс disc, the URBAN letters); a new logo adds its aspect to `ASPECT`;
@@ -154,11 +183,13 @@ See `ARCHITECTURE.md` for the module map. Where things live:
       are Scots pines in two shapes; weeping willows along the Dnipro shore and round the ponds.
     - `?notreeplus` builds the trees as before this upgrade (`nature/treegeo_legacy.js`, the old shader and planting,
       no shrubs) for A/B checks; `tests/greenery.test.mjs`, `tests/nature.test.mjs`.
-  - `farcull.js` – the draw-distance cull of the hand-built sites on the lower graphics levels;
+  - `farcull.js` – the draw-distance cull of the hand-built sites on the lower graphics levels; `release.js` – the sites' canvases
+    and vertex arrays leave the page once the card has them (both under Graphics levels / Memory above);
   - `drawdist.js` – draw distances per class for small repeated detail cut into chunks (kerb faces, road paint, sleepers,
     rails, the shore's wet bands and foam): a chunk beyond its class's distance is not drawn. The ground owns the
     registry (`ground.drawDist`); the distances come from `DETAIL.ground` in `city.js`;
   - `water.js`;
+  - `snowfall.js` – light snow round the camera, one GPU-animated mesh fixed to the world (only in the winter holidays);
   - `collision.js` – boxes, cylinders and prisms in a grid, with `walkSlope`; `cut(id, parts)` swaps a solid for what is
     left of it while the game runs (a broken fence), without rebuilding the grid.
 - `src/world/cherkasy/` – the city itself:
@@ -480,6 +511,15 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     cross over at the loop's ends, it heels, bobs, the sails flog head to wind; a foam wake; masthead and red / green bow lights
     by `nightK`. Its `collide(p, r, h)` (hull box + mast) joins `world.collideDynamic` after the traffic, so the car cannot
     drive or fly through it. Five draw calls, ~3.1k vertices; `tests/yacht.test.mjs`.
+  - `holidays.js` – the winter holidays, every year from 22 December to 7 January by the calendar in Kyiv (`isHoliday`, asked
+    once at the load; `?holiday` / `?noholiday`): light snow under a paler sky, and ~80 decorated firs on бульвар Шевченка. They
+    stand in the gaps of the promenade's two rows of trees (`firSpots`: 40 m apart or more, their boughs clear of the
+    carriageways, trunks, street props and the footpaths across) and are ordinary items of the tree system (variant `xmas`:
+    a spruce with `still`, so what hangs on it fits), so they collide, cast shadows and get rammed like any tree; `item.stand`
+    makes `treebreak.js` tip one over whole, without a stump. Baubles, star, stand and presents are two instanced meshes
+    within 180 / 120 / 80 m; the garlands are one cloud of points and their light on the paving one mesh, on
+    `street.js`'s lamp shaders. A fallen fir goes dark and its presents fly. People walk round a standing one, boughs and all
+    (`item.skirt`, passed to the people as a trunk's `reach` in `city.js`). ~0.3 ms a frame; `tests/holidays.test.mjs`.
   - `billboards.js` – roadside billboards sold through the bot: the `BILLBOARDS` list (spot, facing, art) and the
     builder; unsold ones show the "ваша реклама / @driver_game_bot" placeholder. The header says how to add a real one.
   - `carparks.js` – parked cars on the ordinary car parks: map.json `parking` (the open-air OSM lots; build_map leaves
@@ -564,12 +604,27 @@ See `ARCHITECTURE.md` for the module map. Where things live:
 - `src/npc/` – everything that moves on its own:
   - `lanes.js` – the lane graph and signals (ways cut 100 m past `map.region`, where the asphalt ends); with `opts.deckAt` (a site's deck heights) the lanes of a chain with an
     OSM bridge way take the deck's height where they end on it, split into pieces of at most `DECK_STEP` (16 m) on a
-    deck so they follow a humped one;
+    deck so they follow a humped one. `map.json` thins every road on its own, so about a quarter of the points two streets
+    share are lost there; `knit` puts them back first (streets that cross, side streets that end on a road), or their
+    cars would drive through each other with no junction, lights or turns. A bridge joins others only at its ends;
   - `vehicles.js` – loads the glb models, instanced fleet, `makeMesh`; the ad tiles on vans, bus sides and backs and roof signs (tile 1 is URBAN's, paid: a quarter of the 12 m buses wear it in URBAN blue) and `makeUrbanLivery`, the URBAN box-truck livery (sides and back doors) a quarter of the box trucks wear; both are picked by `urbanDress` in `traffic.js`, which every dress hook calls last (`defaultDress` there, `dressCar` in `world/cherkasy/traffic.js`);
-  - `traffic.js` and `wrecks.js` – the traffic sim, rigid-body wrecks and dents; the car rams through
-    `ram(q)`; car-park cars stream by lot through a 128 m grid at each 0.5 s refresh (`addParkingLots`, `setParkReach`);
+  - `traffic.js` and `wrecks.js` – the traffic sim, rigid-body wrecks and dents. No car is ever inside another on its
+    way (`tests/traffic.test.mjs` checks every frame of two unseeded minutes): a new one starts only where everybody can
+    still brake (`fits`), a car looks ahead through the bends to the next stop line (`leaderOf`), and two lanes becoming one
+    give way as at a junction (`node.merge`). The car rams through `ram(q)`; car-park cars stream by lot through a
+    128 m grid at each 0.5 s refresh (`addParkingLots`, `setParkReach`). The signal posts step off the asphalt and clear of
+    anything solid (`settlePosts` in `world/cherkasy/traffic.js`);
   - `people.js` and `people/` – procedural, GPU-animated pedestrians and pigeons; `people/area.js` keeps them inside
     `map.region`, near buildings or in parks (map.json's ways run on into the fields past the region);
+    - They walk round what stands on the pavement (`people/detour.js`, `tests/detour.test.mjs`): trunks, posts, porches and
+      walls out of the collision world, benches, bins, signs and shelters from `street.near()`, the traffic lights' posts.
+      Every path is charted once, when the network lays it (`chart`, ~10 µs a path): what reaches into its band, and on which
+      side there is room, if need be a step off the band. A walker looks 12 m ahead on the chart (`steer`) and keeps to the
+      side that stays free the longest, so a row of trees is passed in one line, not in a slalom; they move aside by at most
+      0.5 m a metre walked, so nobody jumps. Whatever breaks or is dropped stops counting at once (a solid's `isEnabled`, a
+      prop's `standing`; what is left of a broken fence is not charted again). Where a wall leaves no room they walk through
+      it. A walk from path to path goes round what stands between them (`bend`), a standing group picks a free spot
+      (`stand`). `people.rechart()` looks again once the fences, or street furniture on a slow link, have landed;
   - `gibs.js` – gore chunks and debris; `piece()` throws one box of a given size and colour (a fence's board).
 - `src/game/` – gameplay:
   - `car/` – `car.js` (control, flight, camera; `CARS` holds the two player cars, `swap(kind)` changes car in place,
@@ -646,8 +701,10 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     and a nameless "?" badge («Невідома пам’ятка» on hover), and only visited sights light up gold with their emoji and
     name (`painter.refresh(place)` repaints the tiles under one when it is found). The phone page marks every place.
   - `perfhint.js` – watches the real frame rate, once the adaptive resolution has nothing lower left to try: while the
-    level is the game's own pick it lowers it one step by itself after ~10 s under 40 fps (~6 s under 25) and says so in
-    a pill at the bottom; after the player has chosen a level it only offers G there (after ~6 s under 40 fps). G works any time and goes round (the lowest wraps to the highest); F9 cycles the levels upward.
+    level is the game's own pick it lowers it one step by itself after ~10 s under 40 fps (~6 s under 25; under 15 without
+    waiting for the resolution, under 8 by two levels) and says so in a pill at the bottom; after the player has chosen a level it only offers a simpler one there (after ~6 s under 40 fps), and
+    while that offer stands G takes it; otherwise G opens the graphics panel. F9 cycles the levels upward.
+  - `graphicspanel.js` (+ css) – the «Графіка» panel; `contextlost.js` – the reload after a lost WebGL context.
   - `bigmap.js` – the full-screen map on M: north up, wheel / drag / arrows or the + / − buttons, street names along the streets, sight and
     partner badges with hover notes, mission markers and the objective. A left click elsewhere plants the player's own mark (a yellow flag; a click on it
     clears it, driving within 25 m clears it too; `cherkasy.mark` in localStorage), which the minimap shows as a flag or a
@@ -752,6 +809,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   - `?nofacadeplus` – the generated buildings without their type detail and entrances (the A/B switch for `plus`);
   - `?stilltime` – the clock stands still (the game runs a day per hour of play and skips the night, `startGame` in `main.js`);
   - `?nostreet` – no street furniture (`street.js`): the A/B switch for its cost;
+  - `?holiday` / `?noholiday` – the winter holidays (`holidays.js`: snow, the firs) on or off whatever the date;
   - `?nodoorclear` – props, trees and shrubs may stand in front of the generated buildings' doors again (`doorways.js`; A/B);
   - `?nosound` – no sound at all (no AudioContext, nothing fetched, the radio muted); use it for every dev and test run;
   - `?mobile` / `?desktop` – force the phone map page or the game (`src/mapview.js`).
@@ -762,8 +820,8 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   `__game.start()` resumes the loop. Use this for scripted checks.
 - In the game: M opens the city map (Esc or M closes it), H (or the always-visible H chip) shows the controls card –
   every key, grouped; add new keys to `HELP` in `hud.js` –, F2 hides the HUD, T jumps to a time of day (morning, midday, evening – the clock runs on from there, a day per hour, and skips the night; the evening has the lights on: windows, lamps, signs, car lights, from `daylight.state.lamps`),
-  V switches between the Cybertruck and the Roadster (any time; `cherkasy.car` keeps the choice), Q turns the radio on / off and E skips a track, F honks the horn (people in a cone ahead dash off to the sides), G lowers the graphics quality one step (from the lowest back to the highest; besides the post chain a lower level draws
-  less: shorter tree / building / site / people / traffic draw and shadow distances, no river mirror at low), F9 cycles quality, B (or Home, or the "На старт" chip) takes a stuck car back to the start, N skips a mission call, J (or the «Місії» chip over the minimap) turns the missions off and on – just driving, no calls; kept as `cherkasy.missions` –, K opens the quest book, O opens a partner's site inside its ring, P opens the photo mode (a frozen world, a free camera, Enter shoots, P / Esc back), Enter retries after a failure, and Backspace abandons a mission.
+  V switches between the Cybertruck and the Roadster (any time; `cherkasy.car` keeps the choice), Q turns the radio on / off and E skips a track, F honks the horn (people in a cone ahead dash off to the sides), G (or the «Графіка» chip) opens the graphics panel
+  (four levels, eight groups of settings, the frame rate), F9 cycles the levels, B (or Home, or the "На старт" chip) takes a stuck car back to the start, N skips a mission call, J (or the «Місії» chip over the minimap) turns the missions off and on – just driving, no calls; kept as `cherkasy.missions` –, K opens the quest book, O opens a partner's site inside its ring, P opens the photo mode (a frozen world, a free camera, Enter shoots, P / Esc back), Enter retries after a failure, and Backspace abandons a mission.
 - Chrome gives hidden tabs no animation frames, so a background tab looks frozen. Keep the tab in front, or use
   `tick()`.
 - Reversed depth buffer: use `decalBias()` from `render/renderer.js` for decals and road markings, never

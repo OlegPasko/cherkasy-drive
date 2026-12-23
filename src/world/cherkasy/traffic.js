@@ -2,13 +2,17 @@
 // wrecks (src/npc/traffic.js, wrecks.js), signal posts at the big junctions, and the local touches: the Cherkasy
 // vehicle mix, route preferences, trolleybus poles, flying wrecks that run people over.
 //
-//   buildCherkasyTraffic({ scene, map, ground, density = 0.55, deckAt? }) -> Promise<api>
+//   buildCherkasyTraffic({ scene, map, ground, density = 0.55, deckAt?, free? }) -> Promise<api>
 //     scene: Object3D for the meshes; map: map.json; ground: { heightAt(x, z) }; deckAt(x, z) -> y | null: the
-//     hand-built bridge decks (npc/lanes.js opts.deckAt), so bridge lanes ride them
+//     hand-built bridge decks (npc/lanes.js opts.deckAt), so bridge lanes ride them; free(x, z) -> bool: a post can stand
+//     there (no asphalt, nothing solid)
 //   api = { net (alias roads), sim, models, phase(axis) -> 2 go / 1 amber / 0 stop now,
 //     collideDynamic(pos, r, h), setPlayer(pos, vel?, groundY?), setPeds(people), carNear(x, z, r) -> bool,
 //     attachSolids(collision, groundHeight)  wrecks bounce off buildings and land on roofs / the ground,
-//     update(dt, camera), stats() }
+//     signalPosts [{ x, z, ... }], update(dt, camera), stats(),
+//     setDrawDistance(far, k)  the graphics level's reach: the cars' (traffic.js) and, 2.6 times that, the signals',
+//     redraw(camera)  the frozen street from another camera (the photo mode) }
+//   settlePosts(signals, free, heightAt) -> signals   the posts that would stand on a road or in something moved off it
 //   The player is also polled from window.__game.player (position / object.position) when nobody calls setPlayer.
 //   Local mix (dressCar): Ukrainian paint (lots of silver / grey / white / black, some cherry and dark blue), yellow /
 //   white marshrutkas and the route buses (half 12 m city buses, half yellow Bogdan midibuses) in the curb lane of the
@@ -67,7 +71,21 @@ export function routeWeight(c, L, mv) {
   return L.main && !next.main ? 0.35 : 1;
 }
 
-export async function buildCherkasyTraffic({ scene, map, ground, density = 0.55, deckAt = null }) {
+// a signal post stands at the corner of its approach; where streets meet at a sharp angle, or a driveway joins there, that
+// corner is asphalt (every tenth post): it steps back along the approach, or outward, to the nearest free spot (a few
+// metres; at the two widest junctions 15 m, to the tip of the island)
+const STEPS = Array.from({ length: 147 }, (_, i) => [i % 21, Math.floor(i / 21) - 2]).sort((a, b) => a[0] + 1.5 * Math.abs(a[1]) - b[0] - 1.5 * Math.abs(b[1])); // [back, out] m
+export function settlePosts(signals, free, heightAt) {
+  const room = (x, z) => free(x, z) && free(x + 0.4, z) && free(x - 0.4, z) && free(x, z + 0.4) && free(x, z - 0.4);
+  return signals.map((s) => {
+    if (free(s.x, s.z)) return s;
+    const bx = Math.cos(s.ry), bz = -Math.sin(s.ry); // toward the drivers; their right is (bz, -bx)
+    for (const [b, o] of STEPS) { const x = s.x + bx * b + bz * o, z = s.z + bz * b - bx * o; if (room(x, z)) return { ...s, x, z, y: heightAt(x, z) || 0 }; }
+    return s;
+  });
+}
+
+export async function buildCherkasyTraffic({ scene, map, ground, density = 0.55, deckAt = null, free = null }) {
   const t0 = performance.now();
   const heightAt = (x, z) => ground.heightAt(x, z);
   const modelsP = loadTrafficVehicles();
@@ -77,14 +95,14 @@ export async function buildCherkasyTraffic({ scene, map, ground, density = 0.55,
   const sim = createTrafficSimulation({ scene, net, models, phase: signalPhase, density, hooks: { dress: dressCar, route: routeWeight, heightAt } });
   let clock = 0;
   const phase = (ax) => signalPhase(clock, ax);
-  const signals = createSignalProps(scene, net.signals, phase);
+  const signalPosts = free ? settlePosts(net.signals, free, heightAt) : net.signals, signals = createSignalProps(scene, signalPosts, phase);
   const poles = trolleyPoles(scene);
   let people = null, playerSet = false;
   const pp = new THREE.Vector3(), near = [];
   const ms = { net: Math.round(t1 - t0), total: 0 };
 
   const api = {
-    net, roads: net, sim, models, phase,
+    net, roads: net, sim, models, phase, signalPosts,
     collideDynamic: (pos, r, h) => sim.collideDynamic(pos, r, h),
     setPlayer(pos, vel = null, gy) { playerSet = true; sim.setPlayer(pos, vel, Number.isFinite(gy) ? gy : pos ? heightAt(pos.x, pos.z) : undefined); },
     setPeds(p) { people = p || null; sim.setPeds(p); },
@@ -104,6 +122,8 @@ export async function buildCherkasyTraffic({ scene, map, ground, density = 0.55,
       });
     },
     stats: () => ({ ...sim.stats(), net: net.stats, ms }),
+    setDrawDistance(far, k) { sim.setDrawDistance(far, k); signals.setReach(far * 2.6); },
+    redraw(camera) { sim.redraw?.(camera); signals.update(camera); },
     update(dt, camera) {
       if (!camera) return;
       dt = Math.min(dt, 0.1); clock += dt;
@@ -113,7 +133,7 @@ export async function buildCherkasyTraffic({ scene, map, ground, density = 0.55,
       }
       models?.setNight?.(nightFactor());
       sim.update(dt, camera, clock);
-      signals.update();
+      signals.update(camera);
       // flying wrecks run people over too
       if (people?.hitBox) for (const w of sim.wrecks) {
         if (w.sleep || w.v.lengthSq() < 16) continue;
