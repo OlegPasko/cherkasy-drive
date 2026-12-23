@@ -28,7 +28,7 @@ import { createFenceBreaker } from './fencebreak.js';
 
 // draw distances per graphics level (m, camera to the chunk's box): far = drawn at all, near = with posts, plinths and
 // open gates, shadow = casts
-const QUALITY = { high: { far: 700, near: 130, shadow: 60 }, medium: { far: 450, near: 100, shadow: 35 }, low: { far: 260, near: 70, shadow: 0 } };
+const QUALITY = { high: { far: 700, near: 130, shadow: 60 }, medium: { far: 450, near: 100, shadow: 35 }, low: { far: 240, near: 60, shadow: 0 }, min: { far: 120, near: 30, shadow: 0 } };
 const THICK = 0.09, STEP = 8;
 
 export function startFences({ url, root, params = new URLSearchParams(globalThis.location?.search ?? '') }) {

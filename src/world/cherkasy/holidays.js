@@ -31,7 +31,7 @@ export function isHoliday(now = new Date(), params = null) {
 
 const TREE = RECIPES.xmas, SKIRT = TREE.W / 2 * 1.1, STAR = TREE.H + 0.2;
 const CLOUDS = 0.4;                                          // snow does not fall from a clear blue sky
-const QUALITY = { high: [180, 900, 1], medium: [120, 600, 0.65], low: [80, 350, 0.35] }; // decorations, lights (m), share of the flakes
+const QUALITY = { high: [180, 900, 1], medium: [120, 600, 0.65], low: [80, 350, 0.35], min: [50, 200, 0.2] }; // decorations, lights (m), share of the flakes
 const ROOM = 4.6, APART = 40;                                // m: from a fir to the trunks beside it, from one fir to the next along the street
 const GREEN = [[[0.014, 0.046, 0.024], [0.034, 0.092, 0.042]]];
 

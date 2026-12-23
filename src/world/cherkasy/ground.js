@@ -5,7 +5,10 @@
 // per-vertex surface id, in world-space texture coordinates.
 // Level of detail (the "units" section below): the city is 1 km units, each four 512 m tiles of full geometry and,
 // beyond ground.setDetail's `far` distance, one far sheet (groundfar.js: a few thousand triangles and a map of surface
-// ids instead of 20-170 thousand; the units on the fringe, draped in 64 m cells, keep their tiles). Kerb faces and
+// ids instead of 20-170 thousand; the units on the fringe, draped in 64 m cells, keep their tiles). The lower levels
+// give `near` instead: every unit is its sheet, and only the full tiles' PIECE m pieces within `near` lie on top (a
+// sheet never rises above the full ground, so nothing has to match at their edge), each a small copy of its own that
+// goes to the card as the camera comes and leaves it behind: no unit of 2-8 MB is uploaded in one frame. Kerb faces and
 // road paint are 512 m chunks with their own draw distances (drawdist.js). Only what is drawn changes: heightAt,
 // terrainHeight, onAsphalt and isWater read the height field and the rasters, never a mesh.
 //
@@ -24,7 +27,8 @@
 //       update(dt, camera)   picks full tile or far sheet per unit and the chunks in reach, for that camera (it only
 //         works after the camera moved ~10 m, a setDetail, or while units are still switching: two new sheets and
 //         one unit back to full tiles a frame),
-//       setDetail({ far, kerbs, paint, ...classes })   distances in m, a missing one = always drawn / never far,
+//       setDetail({ far, near, kerbs, paint, ...classes })   distances in m, a missing one = always drawn / never far
+//         (near given: `far` does not matter),
 //       drawDist   the drawdist.js registry: other modules add their own chunked detail to it (station_rails.js the
 //         sleepers and rails, city.js the shore's wet bands and foam) and name its class in setDetail,
 //       units: Map(key -> { i, j, x0, z0, near: [Mesh], tris, far, isFar }), farUnits(), attachFar(farData), lod(),
@@ -47,7 +51,7 @@ import * as THREE from 'three';
 import { WATER_Y } from '../water.js';
 import { patchMaterial } from '../materials.js';
 import { decalBias } from '../../render/renderer.js';
-import { mergeGeometries } from '../../kit/batch.js';
+import { mergeGeometries, cellRanges, releaseArrays } from '../../kit/batch.js';
 import { ringPts, triangulate, area2, bboxOf, BitRaster, packGeometry, unpackGeometry, inWorker } from './geo.js';
 import { createDrawDistance } from '../drawdist.js';
 import { FAR, farLattice, buildFarData, decodeIds } from './groundfar.js';
@@ -307,6 +311,7 @@ function eachEdge(polys, fn) {
 const UNIT = FAR.UNIT, SUB = UNIT / 2, FIELD = UNIT * 8;
 // a unit under FAR_MIN triangles stays as it is (its sheet would not be cheaper); under FAR_FINE its id map is 2 m
 const FAR_MIN = 3000, FAR_FINE = 12000;
+const PIECE = 128; // m, a piece of the full ground over the sheets (detail.near)
 // Within FINE m of the region a triangle is draped on the 16 m lattice, farther out on every fourth line of it. A far
 // sheet stands on the 16 m lattice, so only a unit wholly inside that margin gets one: on the fringe a sheet would
 // lie metres off the coarsely draped tiles it replaces (those units are light anyway: 5-25 thousand triangles).
@@ -629,7 +634,7 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
 
   // ---- level of detail: a unit farther than detail.far is drawn as its far sheet (groundfar.js), once that is in
   const farGroup = Object.assign(new THREE.Group(), still, { name: 'ground far' });
-  const detail = { far: Infinity }, last = new THREE.Vector3(Infinity, 0, 0), lod = { ready: false, far: 0, made: 0, build: null, maps: null };
+  const detail = { far: Infinity, near: Infinity }, last = new THREE.Vector3(Infinity, 0, 0), lod = { ready: false, far: 0, made: 0, pieces: 0, build: null, maps: null };
   const known = new Set(), all = [], farAll = [];
   let dirty = true, pending = false, kids = -1;
   // the id maps: one layer per far unit in two array textures (1 m and 2 m maps), allocated when the far data arrives
@@ -663,9 +668,52 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
     const c = root.children, fc = farGroup.children;
     c.length = 0; fc.length = 0;
     for (const m of all) if (m.visible) c.push(m);
+    for (const q of pieces) if (q.on) c.push(q.mesh);
     for (const m of farAll) if (m.visible) fc.push(m);
     kids = c.length;
   };
+  // ---- the pieces of the full ground round the camera (detail.near), over the sheets
+  const pieces = new Set(); // the ones with a mesh: { mesh, on, box, m (their tile), start, count }
+  const boxDist = (b, p) => Math.hypot(Math.max(b[0] - p.x, 0, p.x - b[3]), Math.max(b[1] - p.y, 0, p.y - b[4]), Math.max(b[2] - p.z, 0, p.z - b[5]));
+  const makePiece = (q) => { // its triangles with their own few vertices, copied out of the tile's arrays (which stay)
+    const src = q.m.geometry, I = src.index.array, remap = new Map(), idx = new Uint32Array(q.count);
+    for (let k = 0; k < q.count; k++) { const v = I[q.start + k]; let r = remap.get(v); if (r === undefined) remap.set(v, r = remap.size); idx[k] = r; }
+    const geo = new THREE.BufferGeometry(), order = [...remap.keys()];
+    for (const [name, a] of Object.entries(src.attributes)) {
+      const n = a.itemSize, A = a.array, d = new A.constructor(order.length * n);
+      for (let k = 0; k < order.length; k++) for (let c = 0; c < n; c++) d[k * n + c] = A[order[k] * n + c];
+      geo.setAttribute(name, new THREE.BufferAttribute(d, n, a.normalized));
+    }
+    geo.setIndex(new THREE.BufferAttribute(order.length > 65535 ? idx : Uint16Array.from(idx), 1));
+    geo.boundingBox = new THREE.Box3(new THREE.Vector3(...q.box), new THREE.Vector3(...q.box.slice(3)));
+    geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
+    releaseArrays(geo);
+    q.mesh = Object.assign(new THREE.Mesh(geo, mat), still, { name: `${q.m.name} piece`, parent: root });
+    pieces.add(q); known.add(q.mesh); lod.pieces++;
+  };
+  const dropPiece = (q) => { q.mesh.geometry.dispose(); known.delete(q.mesh); pieces.delete(q); q.mesh = null; q.on = false; };
+  // -> did the drawn ones change; a few new ones a frame (`pending` until they are all in), 0.1-0.3 ms each
+  function pick(p) {
+    const R = detail.near; let changed = false, budget = 4;
+    for (const q of [...pieces]) {
+      const d = R < Infinity ? boxDist(q.box, p) : Infinity, on = q.unit.isFar && d <= R * 1.08 + 8;
+      if (d > R * 1.3 + 60 || !q.unit.isFar) { changed ||= q.on; dropPiece(q); } else if (q.on !== on) { q.on = on; changed = true; }
+    }
+    if (R === Infinity) return changed;
+    for (const u of units.values()) {
+      if (!u.isFar || Math.hypot(Math.max(u.x0 - p.x, 0, p.x - u.x0 - UNIT), Math.max(u.y0 - p.y, 0, p.y - u.y1), Math.max(u.z0 - p.z, 0, p.z - u.z0 - UNIT)) > R) continue;
+      for (const m of u.near) {
+        const L = cuts.get(m) ?? cuts.set(m, cellRanges(m.geometry, PIECE).map((r) => ({ ...r, m, unit: u, mesh: null, on: false }))).get(m);
+        for (const q of L) {
+          if (q.on || boxDist(q.box, p) > R) continue;
+          if (!q.mesh) { if (budget-- <= 0) { pending = true; return changed; } makePiece(q); }
+          q.on = changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+  const cuts = new Map(); // tile -> its pieces, from the first time the camera is near it
   // a mesh a site added to the root in the ground material (railcut.js re-lays triangles into one) is cut by unit, so
   // each part goes with its unit's full tile when that turns far
   const adopt = () => {
@@ -730,12 +778,13 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
       let budget = 2; // id maps a frame: each is decoded and uploaded (up to 1 MB)
       // full units back a frame: three uploads a returning unit's buffers (2-8 MB) on its first draw, and two heavy
       // units in one frame showed as a ~10 ms spike. With the LOD switched off they all come back at once.
-      let back = detail.far < Infinity ? 1 : Infinity;
+      const D = detail.near < Infinity ? -1 : detail.far; // (a near distance: every unit is its sheet, whatever its distance)
+      let back = D < Infinity ? 1 : Infinity;
       for (const u of units.values()) {
         if (!u.far) continue;
         const dx = Math.max(u.x0 - p.x, 0, p.x - u.x0 - UNIT), dy = Math.max(u.y0 - p.y, 0, p.y - u.y1), dz = Math.max(u.z0 - p.z, 0, p.z - u.z0 - UNIT);
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        const far = detail.far < Infinity && (u.isFar ? d > detail.far : d > detail.far * 1.06 + 16);
+        const far = D < Infinity && (u.isFar ? d > D : d > D * 1.06 + (D < 0 ? 0 : 16));
         if (far && !u.far.up) {
           if (budget-- <= 0) { pending = true; continue; }
           if (!u.far.mesh) makeFar(u);
@@ -748,6 +797,7 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
         for (const m of u.near) { m.visible = !far; if (far) m.geometry.dispose(); }
         lod.far += far ? 1 : -1;
       }
+      if (pick(p)) changed = true;
     }
     if (changed) sync();
   }
@@ -763,8 +813,8 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
     meshes: () => [...all.filter((m) => m !== farGroup), ...farAll.filter((m) => m !== warm)],
     // the units that get a far version: [[i, j, coarse map?]] (heavy enough, and wholly on the finely draped ground)
     farUnits: () => [...units.values()].filter((u) => u.tris >= FAR_MIN && G.fine(u.key)).map((u) => [u.i, u.j, u.tris < FAR_FINE]),
-    setDetail({ far = Infinity, ...dist } = {}) { detail.far = far ?? Infinity; dd.set({ kerbs: Infinity, paint: Infinity, ...dist }); dirty = true; },
-    lod: () => ({ units: units.size, capable: [...units.values()].filter((u) => u.far).length, far: lod.far, made: lod.made, build: lod.build, maps: lod.maps, detail: { ...detail }, chunks: dd.stats(),
+    setDetail({ far = Infinity, near = Infinity, ...dist } = {}) { detail.far = far ?? Infinity; detail.near = near ?? Infinity; dd.set({ kerbs: Infinity, paint: Infinity, ...dist }); dirty = true; },
+    lod: () => ({ units: units.size, capable: [...units.values()].filter((u) => u.far).length, far: lod.far, made: lod.made, pieces: { made: lod.pieces, held: pieces.size, drawn: [...pieces].filter((q) => q.on).length }, build: lod.build, maps: lod.maps, detail: { ...detail }, chunks: dd.stats(),
       drawn: root.children.length - 1 + farGroup.children.length - (farGroup.children.includes(warm) ? 1 : 0), meshes: all.length - 1 + farAll.length - 1 }) };
 }
 

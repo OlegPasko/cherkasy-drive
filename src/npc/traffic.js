@@ -25,7 +25,8 @@
 //   sim.makeMesh(type, colour, seed) (added to the traffic scene), sim.setSolid(s), sim.setDebris(d)
 //   sim.stats() -> numeric counters; sim.ms { sim, draw } last frame timings
 //   urbanDress(car, type, color) -> color   the paid URBAN buses / trucks (adSeed, colour); dress hooks call it last
-//   createSignalProps(scene, signals, phaseAt(axis)) -> { update() } posts with 3-lamp heads that follow the phase
+//   createSignalProps(scene, signals, phaseAt(axis)) -> { update(camera?), setReach(m), dispose() } posts with 3-lamp heads
+//     that follow the phase; only those within `reach` of the camera are drawn (all of them without a camera)
 import * as THREE from 'three';
 import { pathAt } from './lanes.js';
 import { VTYPES, createFleet, AD_URBAN, LIVERY_URBAN, URBAN_BLUE, adSeedFor } from './vehicles.js';
@@ -689,6 +690,7 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
 // follows phaseOf(axis); lens colours are rewritten only when a head changes state.
 const LENS_ON = [0xff2a14, 0xffb01a, 0x22ff9a].map(c => new THREE.Color(c).multiplyScalar(2.2));
 const LENS_OFF = [0x1a0404, 0x1a1103, 0x03140c].map(c => new THREE.Color(c));
+const SIGNAL_STEP = 25;
 export function createSignalProps(scene, signals, phaseOf) {
   const count = signals?.length || 0;
   if (!count) return { update() {}, dispose() {} };
@@ -703,33 +705,50 @@ export function createSignalProps(scene, signals, phaseOf) {
   const posts = new THREE.InstancedMesh(geoPost, metal, count), heads = new THREE.InstancedMesh(geoHead, metal, count);
   const lenses = new THREE.InstancedMesh(geoLens, glow, count * 3);
   const xf = new THREE.Matrix4(), rot = new THREE.Quaternion(), at = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1);
+  const poseM = new Float32Array(16 * count), lensM = new Float32Array(48 * count);
   for (let i = 0; i < count; i++) {
     const sg = signals[i];
     rot.setFromAxisAngle(UP, sg.ry);
-    xf.compose(at.set(sg.x, sg.y + 0.15, sg.z), rot, ONE);
-    posts.setMatrixAt(i, xf); heads.setMatrixAt(i, xf);
+    xf.compose(at.set(sg.x, sg.y + 0.15, sg.z), rot, ONE).toArray(poseM, 16 * i);
     for (let k = 0; k < 3; k++) { // red on top, then amber, green; the lens sits just proud of the housing
       at.set(0.19, 3.27 - 0.27 * k, 0).applyQuaternion(rot);
       at.x += sg.x; at.y += sg.y + 0.15; at.z += sg.z;
-      xf.compose(at, rot, ONE);
-      lenses.setMatrixAt(3 * i + k, xf);
-      lenses.setColorAt(3 * i + k, LENS_OFF[k]);
+      xf.compose(at, rot, ONE).toArray(lensM, 48 * i + 16 * k);
     }
   }
+  lenses.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(9 * count), 3);
   posts.name = 'signal-posts'; heads.name = 'signal-heads'; lenses.name = 'signal-lamps';
   posts.castShadow = heads.castShadow = true;
   const parts = [posts, heads, lenses];
-  for (const m of parts) { m.computeBoundingSphere(); scene.add(m); }
-  const shown = new Int8Array(count).fill(-1);
+  for (const m of parts) scene.add(m);
+  const near = new Int32Array(count), shown = new Int8Array(count); // the signals drawn now and the state each one shows
+  let n = 0, reach = Infinity, px = NaN, pz = NaN;
+  function pick(x, z) { // the ones in reach, chosen again every STEP m of the camera's way
+    px = x; pz = z; n = 0;
+    const r2 = (reach + SIGNAL_STEP) ** 2;
+    for (let i = 0; i < count; i++) {
+      if ((signals[i].x - x) ** 2 + (signals[i].z - z) ** 2 > r2) continue;
+      const P = poseM.subarray(16 * i, 16 * i + 16);
+      posts.instanceMatrix.array.set(P, 16 * n); heads.instanceMatrix.array.set(P, 16 * n);
+      lenses.instanceMatrix.array.set(lensM.subarray(48 * i, 48 * i + 48), 48 * n);
+      near[n++] = i;
+    }
+    posts.count = heads.count = n; lenses.count = 3 * n;
+    shown.fill(-1);
+    for (const m of parts) { m.visible = n > 0; m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); }
+  }
   return {
-    update() {
+    setReach(m = Infinity) { if (m !== reach) { reach = m; px = NaN; } },
+    update(camera = null) {
+      const x = camera?.position.x ?? 0, z = camera?.position.z ?? 0;
+      if (!((x - px) ** 2 + (z - pz) ** 2 <= SIGNAL_STEP ** 2) && !(px === px && reach === Infinity)) pick(x, z);
       let changed = false;
-      for (let i = 0; i < count; i++) {
-        const st = phaseOf(signals[i].ax);
-        if (shown[i] === st) continue;
-        shown[i] = st; changed = true;
+      for (let j = 0; j < n; j++) {
+        const st = phaseOf(signals[near[j]].ax);
+        if (shown[j] === st) continue;
+        shown[j] = st; changed = true;
         const lit = st === 2 ? 2 : st === 1 ? 1 : 0;
-        for (let k = 0; k < 3; k++) lenses.setColorAt(3 * i + k, k === lit ? LENS_ON[k] : LENS_OFF[k]);
+        for (let k = 0; k < 3; k++) lenses.setColorAt(3 * j + k, k === lit ? LENS_ON[k] : LENS_OFF[k]);
       }
       if (changed) lenses.instanceColor.needsUpdate = true;
     },

@@ -5,10 +5,12 @@
 //     'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)' -> 'NVIDIA GeForce RTX 3060'
 //   isSoftware(raw) -> true for a CPU rasteriser (SwiftShader, llvmpipe, Microsoft Basic Render Driver, ...): the
 //     browser's graphics acceleration is off or the driver is blocked, and no graphics level will make the game smooth
-//   suggestQuality({ gpu, software }) -> 'low' | 'medium' | 'high': the graphics level a first start gets before any frame
-//     is measured – 'low' in software, 'medium' on integrated and small mobile cards (Intel HD / UHD / Iris / Xe, a Radeon that
-//     is not an RX / Pro, GeForce MX / GT / ...M, Mali, Adreno), else 'high'. Only a head start: the game then steps the
-//     level down by itself while it stays slow (ui/perfhint.js)
+//   suggestQuality({ gpu, software, cores, mem }) -> 'min' | 'low' | 'medium' | 'high': the graphics level a first start gets
+//     before any frame is measured – 'min' in software; 'low' on the small chips (Intel HD / UHD / GMA, GeForce GT,
+//     Radeon HD / R2-R7, Mali, Adreno); 'medium' on the better integrated ones (Iris, Xe, a Radeon without RX / Pro),
+//     GeForce MX / ...M and the older gaming cards (GTX up to the 1060 and 1660, RX 4xx / 5xx); else 'high'. Two cores or
+//     4 GB of memory (Chrome says; 0 = unknown) take a step off. Only a head start: the game then steps the level down
+//     by itself while it stays slow (ui/perfhint.js)
 //   deviceInfo(gl, win = globalThis) -> { gpu, software, screen: '2560x1440' (device pixels), view: '1280x720' (the
 //     window, CSS pixels), dpr (devicePixelRatio), cores, mem (GB, Chrome only; 0 when unknown) }
 // The name comes from WEBGL_debug_renderer_info where the browser still has it, else from gl.RENDERER (Firefox gives a
@@ -31,11 +33,14 @@ export function gpuName(raw) {
 
 export const isSoftware = (raw) => SOFT.test(String(raw || ''));
 
-const MODEST = [/intel(?!.*\barc\b).*\b(u?hd|iris|xe|gma)\b/i, /radeon(?!.*\b(rx|pro)\b)/i, /geforce.*\b(mx ?\d+|gt ?\d+m?|[1-9]\d{2}mx?)\b/i,
-  /\b(mali|adreno|powervr|videocore)\b/i];
-export function suggestQuality({ gpu = '', software = false } = {}) {
-  if (software || isSoftware(gpu)) return 'low';
-  return MODEST.some((re) => re.test(gpu)) ? 'medium' : 'high';
+const SMALL = [/intel(?!.*\b(arc|iris|xe)\b).*\b(u?hd|gma)\b/i, /geforce.*\bgt ?\d+m?\b/i, /radeon.*\b(hd ?\d{4}\w*|r[2-7])\b/i, /\b(mali|adreno|powervr|videocore)\b/i];
+const MODEST = [/intel(?!.*\barc\b).*\b(iris|xe|graphics)\b/i, /radeon(?!.*\b(rx|pro)\b)/i, /radeon.*\brx ?[45]\d{2}\b/i,
+  /geforce.*\b(mx ?\d+|[1-9]\d{2}mx?)\b/i, /geforce gtx ?([4-9]\d{2}|10[56]0|16[56]0)\b/i];
+export function suggestQuality({ gpu = '', software = false, cores = 0, mem = 0 } = {}) {
+  if (software || isSoftware(gpu)) return 'min';
+  const of = (L) => L.some((re) => re.test(gpu)), at = of(SMALL) ? 1 : of(MODEST) ? 2 : 3;
+  const tight = (cores > 0 && cores <= 2) || (mem > 0 && mem <= 4);
+  return ['min', 'low', 'medium', 'high'][Math.max(1, at - tight)];
 }
 
 export function deviceInfo(gl, win = globalThis) {

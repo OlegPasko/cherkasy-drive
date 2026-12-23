@@ -41,8 +41,9 @@
 //     building / tree LOD, the far culls and stand-ins, the cars' and people's draw lists), nothing advances – no clock, no
 //     sway, no traffic, no wall-clock movers. relight (after T): the sites' and landmarks' own updates run once with dt 0,
 //     so their lamps and lit windows follow the new light (the wall-clock movers – balloon, plane, yacht – catch up then)
-//   setQuality('low' | 'medium' | 'high')   what the graphics level draws (DETAIL below: tree / building / site / people /
-//     traffic draw and shadow distances, the river mirror, facade window detail); live, 'high' = the full picture
+//   setQuality(level, of = () => level)   what the graphics level ('min' | 'low' | 'medium' | 'high') draws (DETAIL below:
+//     tree / building / site / people / traffic draw and shadow distances, the river mirror, facade window detail); live,
+//     'high' = the full picture. of(group) -> the level of one group of settings (render/graphics.js GROUPS)
 //     (DETAIL.ground: the ground's far sheets and the draw distances of its small detail, ground.js setDetail; update
 //     and view keep both on the camera)
 //   street   the generated streets' furniture (street.js: lamps, utility poles and wires, bus stops, benches, bins,
@@ -112,32 +113,43 @@ const nextTask = () => new Promise((res) => { const ch = new MessageChannel(); c
 const nextFrame = () => new Promise((res) => (typeof requestAnimationFrame === 'function' && !document.hidden ? requestAnimationFrame(() => res()) : setTimeout(res, 0)));
 
 // What each graphics level draws (world.setQuality; the post chain, shadows and sky have their own tables). 'high' is
-// every module's default; the lower levels shorten draw and shadow distances and simplify far detail, never the
-// simulation, the collision or what missions use. Measured in the centre (M5 Pro, 1280x760): the sites are ~450-690 of
-// ~800-1000 draw calls, the river mirror re-renders the scene (~550 calls a capture), trees 0.4-1 M triangles.
+// every module's default and the full picture; the lower levels shorten draw and shadow distances and simplify far
+// detail, never the simulation, the collision or what missions use. The order of worth on a weak machine: draw calls
+// (25-40 us each on its processor), triangles, then pixels (post.js). A whole frame of the centre is ~800-1000 calls and
+// 2-3 M triangles at 'high', ~250 and 0.7 M at 'low', ~160 and 0.4 M at 'min' (sky.js REACH closes the view there).
 //   trees: LOD bands (trees.js setDetail); bld: roof-detail reach, roof / facade shadow reach (buildings.js);
 //   trees.shrubNear / shrubOut / shrubShadow: the shrub layer's own short bands (the detailed bush, how far any shrub
 //   is drawn, whether the near ones cast shadows);
-//   sites: farcull.js (ratio: hidden under ratio x distance, shadow: no shadow beyond); people / traffic: [draw reach m,
-//   LOD distance factor]; proxy: beyond it (m) a hand-built building is drawn as a plain box (proxies.js); water: the
+//   sites: farcull.js (ratio: hidden under ratio x distance; detail: a mesh of fine triangles goes sooner than one of
+//   big ones; shadow: no shadow beyond); people / traffic: [draw reach m, LOD distance factor] (the traffic lights
+//   follow the cars' reach); proxy: beyond it (m) a hand-built building is drawn as a plain box (proxies.js); water: the
 //   river mirror (on, hz, scale); facade: window-detail distance divisor (facade.js);
 //   ground: draw distances in m (ground.js setDetail) – far: beyond it a 1 km unit of the ground is its far sheet
-//   (groundfar.js); kerbs, paint, sleepers, rails, wet (the shore's stain band), foam: the chunks of that detail are
-//   not drawn beyond it (drawdist.js). At 'high' they are far enough that the picture does not change.
+//   (groundfar.js), or near: every unit is its sheet and only the 128 m pieces of the full ground within this lie on
+//   top; kerbs, paint, sleepers, rails, wet (the shore's stain band), foam: the chunks of that detail are not drawn
+//   beyond it (drawdist.js). At 'high' they are far enough that the picture does not change.
+// setQuality takes each row from the level of its group (render/graphics.js GROUPS): plants, shadows, life, effects
+// (the river), detail (the rest).
 const DETAIL = {
   high: { trees: {}, bld: {}, sites: {}, people: [300, 1], traffic: [700, 1], water: { on: true }, facade: 1,
     ground: { far: 2200, kerbs: 650, paint: 800, sleepers: 500, rails: 1500, wet: 2000, foam: 3000 } },
   medium: {
-    trees: { nearOut: [55, 68], midOut: [220, 250], farOut: [1100, 1250], shadow: 110, shrubNear: [20, 26], shrubOut: [85, 105] },
-    bld: { detailFar: 1800, detailShadow: 250, facadeShadow: 600 },
-    sites: { ratio: 1 / 150, shadow: 450 }, proxy: 500, people: [220, 0.85], traffic: [500, 0.85], water: { on: true, hz: 8, scale: 0.3 }, facade: 1.4,
-    ground: { far: 1100, kerbs: 400, paint: 500, sleepers: 300, rails: 800, wet: 1000, foam: 1500 },
+    trees: { nearOut: [42, 52], midOut: [190, 215], farOut: [1100, 1250], shadow: 100, shrubNear: [18, 23], shrubOut: [80, 98] },
+    bld: { detailFar: 1500, detailShadow: 220, facadeShadow: 550 },
+    sites: { ratio: 1 / 110, detail: 2200, shadow: 400 }, proxy: 450, people: [220, 0.85], traffic: [500, 0.85], water: { on: true, hz: 8, scale: 0.3 }, facade: 1.4,
+    ground: { near: 450, kerbs: 350, paint: 450, sleepers: 250, rails: 700, wet: 1000, foam: 1500 },
   },
   low: {
-    trees: { nearOut: [40, 50], midOut: [150, 175], farOut: [900, 1050], shadow: 60, shrubNear: [13, 17], shrubOut: [48, 62], shrubShadow: false },
-    bld: { detailFar: 1100, detailShadow: 150, facadeShadow: 300 },
-    sites: { ratio: 1 / 60, shadow: 200 }, proxy: 250, people: [150, 0.7], traffic: [350, 0.7], water: { on: false }, facade: 2,
-    ground: { far: 500, kerbs: 250, paint: 320, sleepers: 180, rails: 450, wet: 500, foam: 800 },
+    trees: { nearOut: [18, 24], midOut: [95, 110], farOut: [800, 950], shadow: 45, shrubNear: [9, 12], shrubOut: [42, 55], shrubShadow: false },
+    bld: { detailFar: 700, detailShadow: 120, facadeShadow: 250 },
+    sites: { ratio: 1 / 50, detail: 900, shadow: 180 }, proxy: 220, people: [130, 0.7], traffic: [320, 0.7], water: { on: false }, facade: 2,
+    ground: { near: 200, kerbs: 180, paint: 220, sleepers: 120, rails: 350, wet: 450, foam: 600 },
+  },
+  min: {
+    trees: { nearOut: [1, 2], midOut: [46, 50], farOut: [440, 500], shadow: 0, shrubNear: [1, 2], shrubOut: [28, 32], shrubShadow: false },
+    bld: { detailFar: 320, detailShadow: 40, facadeShadow: 120 },
+    sites: { ratio: 1 / 35, detail: 500, shadow: 70 }, proxy: 140, people: [80, 0.5], traffic: [220, 0.5], water: { on: false }, facade: 3,
+    ground: { near: 110, kerbs: 90, paint: 140, sleepers: 60, rails: 200, wet: 250, foam: 300 },
   },
 };
 
@@ -146,7 +158,8 @@ const DETAIL = {
 // and their glow sprites fade out
 DETAIL.high.street = { near: 120, far: 560, wires: 220, pools: 320, glow: 3500 };
 DETAIL.medium.street = { near: 90, far: 380, wires: 150, pools: 220, glow: 2200 };
-DETAIL.low.street = { near: 60, far: 240, wires: 100, pools: 0, glow: 1200 };
+DETAIL.low.street = { near: 50, far: 220, wires: 90, pools: 0, glow: 1200 };
+DETAIL.min.street = { near: 25, far: 130, wires: 45, pools: 0, glow: 600 };
 
 // spawn: vul. Serzhanta Zhuzhomy, the far kerb across from tower No 4 (zhuzhoma.js), looking at it
 const SPAWN = [886, 506], SPAWN_LOOK = [831, 530], CAR_DIR = [-0.55, -0.83];
@@ -303,7 +316,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   const B = Bld.B;
   const notSite = new Set([...before, ground.root, ...Bld.meshes]);
   const siteRoots = root.children.filter((o) => !notSite.has(o));
-  const farCull = createFarCull(siteRoots);
+  const farCull = createFarCull(siteRoots, { parent: root });
   let proxies = null;
   for (const s of sites) if (s.footprints) B.footprints.push(...s.footprints);
   // replaced OSM buildings keep their footprints (trees avoid them, the minimap draws them)
@@ -498,7 +511,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       geoDebug.update(camera);
       landmarks.update?.(dt, camera); hero.update?.(dt, camera); yalynka.update?.(dt, camera);
       for (const s of sites) s.update?.(dt, camera);
-      farCull.update(camPos); proxies?.update(camPos);
+      farCull.update(camPos); proxies?.update(camPos); farCull.graph();
       street?.update(dt, camera); holidays?.update(dt, camera);
       debris.update(dt); treeBreak.update(dt);
       try { traffic?.update(dt, camera); people?.update(dt, camera); } catch (e) { if (!lifeErr) { lifeErr = true; console.error('[cherkasy] life update failed', e); } }
@@ -506,7 +519,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
     view(camera, relight = false) {
       water.update(0, camera);
       camPos.copy(camera.position);
-      Bld.update(camPos); trees.update(0, camPos, camera); farCull.update(camPos); proxies?.update(camPos);
+      Bld.update(camPos); trees.update(0, camPos, camera); farCull.update(camPos); proxies?.update(camPos); farCull.graph();
       ground.update(0, camera);
       street?.view(camera); holidays?.view(camera);
       fences?.update(camPos);
@@ -515,17 +528,19 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
         for (const s of sites) s.update?.(0, camera);
         traffic?.models?.setNight?.(nightFactor()); // the cars' lamps (traffic.update does it while the game runs)
       }
-      try { traffic?.sim?.redraw?.(camera); people?.redraw?.(camera); } catch (e) { if (!lifeErr) { lifeErr = true; console.error('[cherkasy] life redraw failed', e); } }
+      try { traffic?.redraw(camera); people?.redraw?.(camera); } catch (e) { if (!lifeErr) { lifeErr = true; console.error('[cherkasy] life redraw failed', e); } }
     },
-    // the graphics level ('low' | 'medium' | 'high'), live: see DETAIL
-    setQuality(q) {
-      const D = DETAIL[q] || DETAIL.high;
-      trees.setDetail(D.trees); Bld.setDetail(D.bld); farCull.set(D.sites); proxies?.set(D.proxy); facadeMat.setDetail(D.facade);
-      people?.setDrawDistance(...D.people); traffic?.sim?.setDrawDistance(...D.traffic);
-      water.setReflection(D.water.on, D.water);
+    // the graphics level, live: see DETAIL; a group of settings may stand at a level of its own
+    setQuality(q, of = () => q) {
+      const row = (g) => DETAIL[of(g)] || DETAIL.high, D = row('detail'), P = row('plants'), S = row('shadows'), L = row('life'), W = row('effects').water;
+      trees.setDetail({ ...P.trees, shadow: S.trees.shadow, shrubShadow: S.trees.shrubShadow });
+      Bld.setDetail({ ...D.bld, detailShadow: S.bld.detailShadow, facadeShadow: S.bld.facadeShadow });
+      farCull.set({ ...D.sites, shadow: S.sites.shadow }); proxies?.set(D.proxy); facadeMat.setDetail(D.facade);
+      people?.setDrawDistance(...L.people); traffic?.setDrawDistance(...L.traffic);
+      water.setReflection(W.on, W);
       ground.setDetail(D.ground);
       streetDetail = D.street; street?.setDetail(streetDetail);
-      fences?.setQuality(q); holidays?.setQuality(q); // their own tables (QUALITY in both)
+      fences?.setQuality(of('detail')); holidays?.setQuality(of('detail')); // their own tables (QUALITY in both)
     },
     stats: () => ({ loadMs: world.loadMs, stages, solids: collision.count, buildings: Bld.stats(), ground: ground.stats, trees: trees.stats(),
       spots: spots.stats, shrubSpots: shrubStats, carParks: carParks?.stats() ?? null, farCull: farCull.stats(), proxies: proxies?.stats() ?? null, traffic: traffic?.stats() ?? null, people: people?.stats?.() ?? null, treeBreak: treeBreak.stats(), holidays: holidays?.stats() ?? null, sites: sites.length, modules: Object.keys(S) }),

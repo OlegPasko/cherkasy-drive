@@ -1,15 +1,22 @@
 // Procedural sky dome, clouds, sun / moon / stars, height haze and the PBR environment, all driven by daylight.js.
 //
 //   createSky({ scene, renderer, daylight, quality = 'high', cloudCover = 0.35 }) -> sky
-//     sky.update(dt, camera)      follow the camera, push daylight into the shader and fog, refresh the env map lazily
-//                                 (at once after a sun jump of 6+ deg, a weather change or refreshEnvironment(); the
-//                                 running clock's drift and the clouds' motion only every 2 min)
+//     sky.update(dt, camera, groundY = 0)   follow the camera, push daylight into the shader and fog, refresh the env map
+//                                 lazily (at once after a sun jump of 6+ deg, a weather change or refreshEnvironment(); the
+//                                 running clock's drift and the clouds' motion only every 2 min); sets camera.far to the
+//                                 view distance while there is one
 //     sky.refreshEnvironment()    force a new environment map on the next update
-//     sky.setQuality('low' | 'medium' | 'high'), sky.setCloudCover(0..1), sky.setHaze({ start, density })
+//     sky.setQuality('min' | 'low' | 'medium' | 'high'), sky.setCloudCover(0..1), sky.setHaze({ start, density })
+//     sky.setReach(m)             the view distance at street level (REACH has one per level; 0 or Infinity: all the way).
+//                                 The haze closes before it, the dome takes the haze's colour below the horizon and just
+//                                 over it, and the camera's far plane stands there, so three draws nothing beyond: on a
+//                                 weak machine the far city is thousands of sub-pixel triangles nobody can see. It grows
+//                                 by REACH_ALT m per metre over the ground: a flying car sees more
 //     sky.mesh, sky.material, sky.fog (Haze), sky.envMap (current PMREM texture), sky.stats { envRefreshes, envMs }
 //     sky.dispose()
 //   Haze (extends THREE.Fog) – scene.fog replacement. near = clear radius around the eye (m), far = extinction per metre
-//     at ground level. installHazeChunks() (runs on import) swaps three's fog chunks for an exponential-height haze with
+//     at ground level; reach = where it closes altogether (0: nowhere). three hands a shader two numbers per fog, so
+//     near carries both: whole metres of reach, start as a fraction of START. installHazeChunks() (runs on import) swaps three's fog chunks for an exponential-height haze with
 //     a sun-side glow; every built-in and chunk-based material with fog: true gets it without per-material patching.
 //
 // The dome is drawn after the opaque pass at the far plane (depth test on, no depth write), so only visible sky pixels
@@ -20,14 +27,18 @@ import { ATMO } from './daylight.js';
 
 // ---------------------------------------------------------------------------------------------- height haze
 const HAZE_BASE = -2.0, HAZE_FALLOFF = 320.0, HAZE_SUN = 0.05;
+const START = 4096; // m, the largest start the packed number can hold
+export const REACH = Object.freeze({ min: 900, low: 1700, medium: 4200, high: 0 }), REACH_ALT = 2.5; // m per level; per metre of height
 
 export class Haze extends THREE.Fog {
   constructor(color = 0xbfd0e0, start = 40, density = 0.00018) {
-    super(color, start, density);
+    super(color, 0, density);
     this.isHaze = true;
     this.name = 'Haze';
+    this.start = start;
   }
-  get start() { return this.near; } set start(v) { this.near = v; }
+  get start() { return (this.near - Math.floor(this.near)) * START; } set start(v) { this.near = Math.floor(this.near) + Math.min(START - 1, Math.max(0, v)) / START; }
+  get reach() { return Math.floor(this.near); } set reach(v) { this.near = (Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0) + this.near - Math.floor(this.near); }
   get density() { return this.far; } set density(v) { this.far = v; }
 }
 
@@ -64,15 +75,17 @@ export function installHazeChunks() {
 		float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
 		vec3 fogTint = fogColor;
 	#else
-		// optical depth of an exponential-height haze along the eye ray, skipping the first fogNear metres
+		// optical depth of an exponential-height haze along the eye ray, skipping the first metres (Haze: near packs both)
 		vec3 hzRay = vFogWorld - cameraPosition;
 		float hzLen = max( length( hzRay ), 1e-4 );
-		float hzRun = max( hzLen - fogNear, 0.0 );
+		float hzReach = floor( fogNear );
+		float hzRun = max( hzLen - ( fogNear - hzReach ) * ${START.toFixed(1)}, 0.0 );
 		float hzY0 = cameraPosition.y + hzRay.y * ( 1.0 - hzRun / hzLen );
 		float hzA = clamp( hzRay.y * hzRun / hzLen / ${HAZE_FALLOFF.toFixed(1)}, -40.0, 40.0 );
 		float hzInt = abs( hzA ) > 1e-3 ? ( 1.0 - exp( - hzA ) ) / hzA : 1.0 - 0.5 * hzA;
 		float hzTau = fogFar * exp( - clamp( ( hzY0 - ${HAZE_BASE.toFixed(1)} ) / ${HAZE_FALLOFF.toFixed(1)}, -4.0, 60.0 ) ) * hzRun * hzInt;
 		float fogFactor = 1.0 - exp( - hzTau );
+		if ( hzReach > 0.0 ) { float hzEnd = smoothstep( 0.45, 0.97, hzLen / hzReach ); fogFactor = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - hzEnd * hzEnd ); }
 		vec3 fogTint = fogColor;
 		#if defined( RE_Direct ) && NUM_SUN_LIGHTS > 0
 			vec3 hzView = normalize( ( viewMatrix * vec4( hzRay, 0.0 ) ).xyz );
@@ -103,6 +116,8 @@ void main() {
 
 const FRAG = /* glsl */`
 uniform vec3 uSunDir, uMoonDir, uSunRad, uTauR, uTauO, uNightSky, uBlueHour, uGround, uOvercastCol, uCloudSun, uCloudAmb, uCamPos;
+uniform vec3 uHazeCol, uHazeSun, uLightDir;
+uniform float uReach;
 uniform float uTauM, uMieG, uSunGain, uSunMass, uHaze, uTwilight, uOvercast, uStarVis, uMoonVis, uTime, uCloudCover, uSunDisk;
 uniform vec2 uWind;
 uniform mat3 uStarRot;
@@ -206,12 +221,15 @@ void main() {
 	float below = 1.0 - smoothstep( -0.3, 0.0, d.y );
 	sky = mix( sky, uGround, below * 0.55 );
 	sky = mix( sky, uOvercastCol * ( 0.8 + 0.35 * max( d.y, 0.0 ) ), uOvercast * 0.85 );
+	// with a view distance the city ends in plain haze: the dome goes on in the same colour where the ground stops
+	if ( uReach > 0.0 ) sky = mix( sky, uHazeCol + uHazeSun * pow( max( dot( d, uLightDir ), 0.0 ), 8.0 ), 1.0 - smoothstep( 0.0, 0.07, d.y ) );
 
 	gl_FragColor = vec4( sky, 1.0 );
 	#include <colorspace_fragment>
 }`;
 
 const Q = {
+  min: { octaves: 2, selfShadow: false, envSize: 64 },
   low: { octaves: 3, selfShadow: false, envSize: 64 },
   medium: { octaves: 4, selfShadow: true, envSize: 128 },
   high: { octaves: 5, selfShadow: true, envSize: 128 },
@@ -229,6 +247,7 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
     uOvercast: { value: 0 }, uStarVis: { value: 0 }, uMoonVis: { value: 0 }, uTime: { value: 0 },
     uCloudCover: { value: cloudCover }, uSunDisk: { value: 1.2 },
     uWind: { value: new THREE.Vector2(0.0041, 0.0017) }, uStarRot: { value: new THREE.Matrix3() },
+    uHazeCol: { value: new THREE.Vector3() }, uHazeSun: { value: new THREE.Vector3() }, uLightDir: { value: new THREE.Vector3() }, uReach: { value: 0 },
   };
   const material = new THREE.ShaderMaterial({
     name: 'SkyDome', uniforms: u, vertexShader: VERT, fragmentShader: FRAG,
@@ -245,7 +264,7 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
   scene.add(mesh);
 
   const fog = new Haze(0xbfd0e0, 120, 0.0001);
-  let baseDensity = 0.0001;
+  let baseDensity = 0.0001, reach = 0, openFar = 0; // openFar: the camera's own far plane, given back when the view distance goes
   scene.fog = fog;
 
   // env capture: the same material on a dome at the origin of a private scene
@@ -290,8 +309,10 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
   }
 
   function refreshEnv() {
-    const t0 = performance.now();
+    const t0 = performance.now(), cut = u.uReach.value;
+    u.uReach.value = 0; // the ambient light from below stays the ground's, not the haze's
     const next = pmrem.fromScene(envScene, 0, 0.1, 100, { size: envSize });
+    u.uReach.value = cut;
     scene.environment = next.texture;
     envTarget?.dispose();
     envTarget = next;
@@ -300,12 +321,25 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
     envDirty = false; envAge = 0;
   }
 
-  function update(dt, camera) {
+  // the far plane moves in steps of 2 %: a new projection matrix every frame would keep the shadow cascades re-fitting
+  function pickReach(camera, groundY) {
+    const want = reach ? reach + REACH_ALT * Math.max(0, camera.position.y - groundY - 10) : 0;
+    openFar ||= camera.far;
+    if (!want) { if (fog.reach) { fog.reach = 0; camera.far = openFar; camera.updateProjectionMatrix(); } return; }
+    const r = Math.min(want, openFar);
+    if (Math.abs(r - fog.reach) < 0.02 * r) return;
+    fog.reach = r; camera.far = r; camera.updateProjectionMatrix();
+  }
+
+  function update(dt, camera, groundY = 0) {
     dt = Math.min(Math.max(dt || 0, 0), 0.25);
     u.uTime.value += dt;
-    if (camera) mesh.position.copy(camera.position);
+    if (camera) { mesh.position.copy(camera.position); pickReach(camera, groundY); }
     pushUniforms(camera);
     fog.color.copy(S.fogColor);
+    u.uReach.value = fog.reach > 0 ? 1 : 0;
+    u.uHazeCol.value.set(S.fogColor.r, S.fogColor.g, S.fogColor.b); u.uLightDir.value.copy(S.lightDir);
+    u.uHazeSun.value.set(S.lightColor.r, S.lightColor.g, S.lightColor.b).multiplyScalar(HAZE_SUN * S.lightIntensity);
     fog.far = baseDensity * (1 + 1.8 * S.overcast);
     scene.environmentIntensity = S.envIntensity;
 
@@ -324,10 +358,12 @@ export function createSky({ scene, renderer, daylight, quality = 'high', cloudCo
     get envMap() { return envTarget?.texture ?? null; },
     update,
     setQuality,
+    setReach(m) { reach = m > 0 && Number.isFinite(m) ? m : 0; if (fog.reach) fog.reach = 1; }, // (picked anew on the next update)
+    get reach() { return reach; },
     refreshEnvironment() { envDirty = true; },
     setCloudCover(v) { u.uCloudCover.value = Math.min(1, Math.max(0, v)); },
     setHaze({ start, density } = {}) {
-      if (start !== undefined) fog.near = Math.min(400, Math.max(0, start));
+      if (start !== undefined) fog.start = Math.min(400, Math.max(0, start));
       if (density !== undefined) baseDensity = Math.min(0.002, Math.max(0, density));
     },
     dispose() {

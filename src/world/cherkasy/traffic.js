@@ -9,7 +9,9 @@
 //   api = { net (alias roads), sim, models, phase(axis) -> 2 go / 1 amber / 0 stop now,
 //     collideDynamic(pos, r, h), setPlayer(pos, vel?, groundY?), setPeds(people), carNear(x, z, r) -> bool,
 //     attachSolids(collision, groundHeight)  wrecks bounce off buildings and land on roofs / the ground,
-//     signalPosts [{ x, z, ... }], update(dt, camera), stats() }
+//     signalPosts [{ x, z, ... }], update(dt, camera), stats(),
+//     setDrawDistance(far, k)  the graphics level's reach: the cars' (traffic.js) and, 2.6 times that, the signals',
+//     redraw(camera)  the frozen street from another camera (the photo mode) }
 //   settlePosts(signals, free, heightAt) -> signals   the posts that would stand on a road or in something moved off it
 //   The player is also polled from window.__game.player (position / object.position) when nobody calls setPlayer.
 //   Local mix (dressCar): Ukrainian paint (lots of silver / grey / white / black, some cherry and dark blue), yellow /
@@ -120,6 +122,8 @@ export async function buildCherkasyTraffic({ scene, map, ground, density = 0.55,
       });
     },
     stats: () => ({ ...sim.stats(), net: net.stats, ms }),
+    setDrawDistance(far, k) { sim.setDrawDistance(far, k); signals.setReach(far * 2.6); },
+    redraw(camera) { sim.redraw?.(camera); signals.update(camera); },
     update(dt, camera) {
       if (!camera) return;
       dt = Math.min(dt, 0.1); clock += dt;
@@ -129,7 +133,7 @@ export async function buildCherkasyTraffic({ scene, map, ground, density = 0.55,
       }
       models?.setNight?.(nightFactor());
       sim.update(dt, camera, clock);
-      signals.update();
+      signals.update(camera);
       // flying wrecks run people over too
       if (people?.hitBox) for (const w of sim.wrecks) {
         if (w.sleep || w.v.lengthSq() < 16) continue;

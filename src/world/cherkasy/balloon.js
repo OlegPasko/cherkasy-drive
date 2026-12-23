@@ -136,6 +136,7 @@ export function buildBalloon({ root, heightAt }) {
   flame.visible = false;
 
   const group = Object.assign(new THREE.Group(), { name: 'balloon' });
+  group.userData.moves = true; // farcull.js never parks it
   group.add(envMesh, rigMesh, flame);
   group.position.set(x, y0, z);
   root.add(group);

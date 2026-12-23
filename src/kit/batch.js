@@ -14,6 +14,9 @@
 //   dropArrays(geometry)   empties its arrays now (a merged copy took over); releaseArrays(geometry)   ... once each is on
 //                          the graphics card. Its counts, bounds and draw range stay: it draws as before, but nothing
 //                          can read or re-upload it (a lost WebGL context reloads the page: render/renderer.js)
+//   cellRanges(geometry, size) -> [{ start, count, box: [x0, y0, z0, x1, y1, z1] }]   sorts an indexed geometry's triangles by
+//                          size x size m cells of the ground plane (in place, the vertices stay where they are): each cell is
+//                          a run of the index, to draw on its own through a draw range or to copy out
 //   splitTiles(geometry, tileSize = 256) -> [{ geometry, cx, cz }]  cut one big geometry into tiles (triangle centroid)
 import * as THREE from 'three';
 
@@ -91,6 +94,25 @@ function dropArray() { this.array = new this.array.constructor(0); }
 const arraysOf = (g) => [...Object.values(g.attributes), g.index].filter(Boolean);
 export function dropArrays(g) { for (const a of arraysOf(g)) dropArray.call(a); }
 export function releaseArrays(g) { for (const a of arraysOf(g)) a.onUpload(dropArray); }
+
+export function cellRanges(g, size) {
+  const P = g.attributes.position.array, I = g.index.array, n = Math.floor(I.length / 3), key = new Int32Array(n), cells = new Map();
+  for (let t = 0; t < n; t++) {
+    const a = I[3 * t] * 3, b = I[3 * t + 1] * 3, c = I[3 * t + 2] * 3;
+    const k = Math.floor((P[a] + P[b] + P[c]) / 3 / size) * 65536 + Math.floor((P[a + 2] + P[b + 2] + P[c + 2]) / 3 / size);
+    let q = cells.get(k); if (!q) cells.set(k, (q = { start: 0, count: 0, at: 0, box: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] }));
+    q.count += 3; key[t] = k;
+    for (const v of [a, b, c]) for (let e = 0; e < 3; e++) { const x = P[v + e]; if (x < q.box[e]) q.box[e] = x; if (x > q.box[e + 3]) q.box[e + 3] = x; }
+  }
+  const out = [...cells.values()];
+  if (out.length > 1) {
+    let o = 0; for (const q of out) { q.start = q.at = o; o += q.count; }
+    const S = new I.constructor(I.length);
+    for (let t = 0; t < n; t++) { const q = cells.get(key[t]); S[q.at] = I[3 * t]; S[q.at + 1] = I[3 * t + 1]; S[q.at + 2] = I[3 * t + 2]; q.at += 3; }
+    I.set(S); g.index.needsUpdate = true;
+  }
+  return out.map(({ start, count, box }) => ({ start, count, box }));
+}
 
 export function splitTiles(geometry, tileSize = 256) {
   const pos = geometry.attributes.position, I = geometry.index ? geometry.index.array : null;

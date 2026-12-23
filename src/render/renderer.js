@@ -14,6 +14,7 @@
 // small depth-relative bias in the vertex shader, which suits the float buffer's precision curve.
 import * as THREE from 'three';
 import { deviceInfo } from './gpuinfo.js';
+import './stillmatrix.js';
 
 export function createRenderer({ canvas = null, container = null, reversedDepth = true, maxPixelRatio = 2 } = {}) {
   const renderer = new THREE.WebGLRenderer({

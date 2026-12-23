@@ -24,15 +24,18 @@ for (const [raw, name, soft] of NAMES) {
 assert.ok(gpuName('x'.repeat(300)).length <= 100, 'GA4 cuts a value at 100 characters');
 
 // --- the first start's graphics level from the card's name
-for (const [g, q] of [['Intel UHD Graphics 620', 'medium'], ['Intel HD Graphics 4000', 'medium'], ['Intel Iris Xe Graphics', 'medium'],
-  ['Mesa Intel Xe Graphics (TGL GT2)', 'medium'], ['Intel Arc A750 Graphics', 'high'], ['AMD Radeon Graphics', 'medium'],
-  ['AMD Radeon Vega 8 Graphics', 'medium'], ['AMD Radeon RX 6600 XT', 'high'], ['AMD Radeon Pro 5500M', 'high'],
-  ['NVIDIA GeForce RTX 3060', 'high'], ['NVIDIA GeForce GTX 1050 Ti', 'high'], ['NVIDIA GeForce MX150', 'medium'],
-  ['NVIDIA GeForce GT 730', 'medium'], ['NVIDIA GeForce 940MX', 'medium'], ['Apple M5 Pro', 'high'], ['Apple GPU', 'high'],
-  ['Mali-G78', 'medium'], ['unknown', 'high'], ['Microsoft Basic Render Driver', 'low'], ['Vulkan 1.3.0 (SwiftShader Device (Subzero))', 'low']]) {
+for (const [g, q] of [['Intel UHD Graphics 620', 'low'], ['Intel HD Graphics 4000', 'low'], ['Intel HD Graphics', 'low'], ['Intel Iris Xe Graphics', 'medium'],
+  ['Mesa Intel Xe Graphics (TGL GT2)', 'medium'], ['Intel Graphics', 'medium'], ['Intel Arc A750 Graphics', 'high'], ['AMD Radeon Graphics', 'medium'],
+  ['AMD Radeon Vega 8 Graphics', 'medium'], ['AMD Radeon R5 Graphics', 'low'], ['AMD Radeon HD 8570M', 'low'], ['Radeon RX 580 Series', 'medium'],
+  ['AMD Radeon RX 6600 XT', 'high'], ['AMD Radeon Pro 5500M', 'high'],
+  ['NVIDIA GeForce RTX 3060', 'high'], ['NVIDIA GeForce GTX 1050 Ti', 'medium'], ['NVIDIA GeForce GTX 1650', 'medium'], ['NVIDIA GeForce GTX 1080', 'high'],
+  ['NVIDIA GeForce MX150', 'medium'], ['NVIDIA GeForce GT 730', 'low'], ['NVIDIA GeForce 940MX', 'medium'], ['Apple M5 Pro', 'high'], ['Apple GPU', 'high'],
+  ['Mali-G78', 'low'], ['unknown', 'high'], ['Microsoft Basic Render Driver', 'min'], ['Vulkan 1.3.0 (SwiftShader Device (Subzero))', 'min']]) {
   assert.equal(suggestQuality({ gpu: g }), q, g);
 }
-assert.equal(suggestQuality({ gpu: 'NVIDIA GeForce RTX 3060', software: true }), 'low');
+assert.equal(suggestQuality({ gpu: 'NVIDIA GeForce RTX 3060', software: true }), 'min');
+assert.equal(suggestQuality({ gpu: 'Intel Iris Xe Graphics', mem: 4 }), 'low', 'little memory takes a step off');
+assert.equal(suggestQuality({ gpu: 'Intel UHD Graphics 620', cores: 2 }), 'low', 'never under low by a guess');
 assert.equal(suggestQuality(), 'high');
 
 // --- deviceInfo: the unmasked name where there is one, the screen in device pixels

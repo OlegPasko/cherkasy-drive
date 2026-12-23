@@ -1,11 +1,11 @@
 // Slow-frame watch and the "simpler graphics" pill at the bottom of the screen. It samples real frame intervals, and once
 // the frame rate has stayed low for several seconds (and the quality is not already the lowest) it drops one quality step
-// (the post chain and what the world draws: main.js QUALITY_LEVELS, city.js DETAIL): by itself while the level is still
+// (render/graphics.js LEVELS: the post chain and what the world draws, city.js DETAIL): by itself while the level is still
 // the game's own pick (auto), saying so in the pill; once the player has chosen a level by hand it only offers G – or a
 // click. G works any time and goes round: one step down, and from the lowest back to the highest; the pill then confirms
 // the new level. The automatic steps only go down: a level is never raised behind the player's back.
 //
-//   createPerfHint({ container, getQuality, setQuality, levels = ['low', 'medium', 'high'], canAdapt?, auto? }) -> perf
+//   createPerfHint({ container, getQuality, setQuality, levels = LEVELS (render/graphics.js), canAdapt?, auto? }) -> perf
 //     container: where the pill goes (the HUD root, so F2 hides it too); getQuality() / setQuality(q, by): the core's,
 //     by = 'user' (G, the pill's click) | 'auto' (the watch's own step)
 //     auto() -> true while the level is the game's pick, not the player's (main.js ctx.qualityBy): slow frames step it down
@@ -20,10 +20,11 @@
 // under BAD_FPS (unplayable: no point in waiting). Nothing counts for GRACE s after start or a quality change (shader
 // compiles, tile uploads). An ignored pill hides after SHOW_S and comes back no sooner than the cooldown, which doubles
 // each time.
-const WINDOW = 2, SLOW_FPS = 40, BAD_FPS = 25, SLOW_RUN = 3, AUTO_RUN = 5, GRACE = 10, SHOW_S = 12, AUTO_S = 7, COOLDOWN = 90, GAP = 0.5;
-const NAMES = { low: 'низька', medium: 'середня', high: 'висока' };
+import { LEVELS, LEVEL_NAMES as NAMES } from '../render/graphics.js';
 
-export function createPerfHint({ container, getQuality, setQuality, levels = ['low', 'medium', 'high'], canAdapt = () => false, auto = () => false }) {
+const WINDOW = 2, SLOW_FPS = 40, BAD_FPS = 25, SLOW_RUN = 3, AUTO_RUN = 5, GRACE = 10, SHOW_S = 12, AUTO_S = 7, COOLDOWN = 90, GAP = 0.5;
+
+export function createPerfHint({ container, getQuality, setQuality, levels = LEVELS, canAdapt = () => false, auto = () => false }) {
   const doc = container.ownerDocument;
   const pill = doc.createElement('button');
   pill.type = 'button';

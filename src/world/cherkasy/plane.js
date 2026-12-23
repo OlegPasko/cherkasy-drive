@@ -356,6 +356,7 @@ export function buildPlane({ root, heightAt }) {
     blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   const lights = new THREE.Points(lightGeo, lightMat);
   const plane = Object.assign(new THREE.Group(), { name: 'plane', matrixAutoUpdate: false });
+  plane.userData.moves = true; // farcull.js never parks it
   plane.add(body, prop, lights);
   for (const o of [body, prop, lights]) o.updateMatrix();
   // small meshes meant to be spotted from afar: off the far cull of the lower levels (world/farcull.js); the group
