@@ -165,12 +165,13 @@ export function packGeometry(g, transfer = []) {
   if (index) transfer.push(index.buffer);
   return { attrs, index };
 }
-export function unpackGeometry(p) {
+// bounds = false: the caller merges it and has the bounds of the merged one computed
+export function unpackGeometry(p, bounds = true) {
   if (!p) return null;
   const g = new THREE.BufferGeometry();
   for (const a of p.attrs) g.setAttribute(a.name, new THREE.BufferAttribute(a.array, a.size, a.norm));
   if (p.index) g.setIndex(new THREE.BufferAttribute(p.index, 1));
-  g.computeBoundingBox(); g.computeBoundingSphere();
+  if (bounds) { g.computeBoundingBox(); g.computeBoundingSphere(); }
   return g;
 }
 // true inside a dedicated worker (module workers included)

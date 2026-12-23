@@ -19,7 +19,7 @@
 //     (treebreak.js), breaks fences (fencebreak.js) and runs people over (people.hitBox) when |v| > 3 m/s
 //   spawn, spawnYaw (on foot: the kerb across from the "pixel" tower on vul. Serzhanta Zhuzhomy), carSpawn, carSpawnYaw
 //     (the right-hand lane next to it), viewpoints { street: { pos, target, subject } }
-//   streetsAt(x, z) -> { type: 'street' | 'sidewalk' };  getZipPoints(center, radius, kinds?) -> [{x,y,z,nx,ny,nz,kind}]
+//   streetsAt(x, z) -> { type: 'street' | 'sidewalk' }
 //   setPlayer(pos, vel?)  feeds the traffic (else it polls window.__game.player);  alarm(pos, r)  people flee;
 //   honk({ x, y, z, fx, fz })  the player's horn: people ahead dash off the car's line
 //   life { traffic: sim, crowd: people }  (missions: sim.links / cars() / knock / makeMesh, people.spawnActor ...)
@@ -212,7 +212,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   const url = (f) => `${import.meta.env?.BASE_URL ?? '/'}assets/cherkasy/${f}`;
   const fenceJob = guard('fences', () => startFences({ url: url('map_fences.json'), root, params })); // a worker fetches the fences while the city builds (?nofences: none)
   const collision = createCollisionWorld({ cell: 24 });
-  const zips = createZipStore();
+  const zips = { add() {}, edge() {} }; // the sites' roof anchors, from a climbing game: nothing reads them, so nothing keeps them
   const skip = new Set();
   for (const [mod, key] of [['landmarks', 'LANDMARK_SKIP'], ['restinn', 'HERO_SKIP'], ['yalynka', 'TREE_SKIP'], ['restaurants', 'RESTAURANT_SKIP'],
     ['beaches', 'BEACH_SKIP'], ['yachtclub', 'YACHT_SKIP'], ['zhuzhoma', 'ZHU_SKIP'], ['khimikiv', 'KHIM_SKIP'], ['druzhba', 'DRUZHBA_SKIP'], ['kobzar', 'KOBZAR_SKIP'], ['museum', 'MUSEUM_SKIP'], ['market', 'MARKET_SKIP'], ['wedding', 'WEDDING_SKIP'], ['bohdan', 'BOHDAN_SKIP'], ['philharmonic', 'PHIL_SKIP'], ['bilyidim', 'BILYIDIM_SKIP'], ['lotus', 'LOTUS_SKIP'], ['station', 'STATION_SKIP'],
@@ -229,7 +229,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   let groundDone = false, bldF = 0;
   const report = () => onProgress?.(0.15 + 0.55 * (0.3 * (groundDone ? 1 : 0) + 0.7 * bldF), `Рельєф, вулиці, будинки… ${Math.round(100 * (0.3 * (groundDone ? 1 : 0) + 0.7 * bldF))}%`);
   const groundP = buildGroundAsync({ scene: root, T, map, hf, strip, renderer, mapUrl: url('map.json') }).then((g) => { groundDone = true; report(); return g; });
-  const bldP = buildCityBuildings({ root, map, hf, solids: collision, zips, skip, facadeMat, detailMat, useWorkers: !params.has('noworkers'),
+  const bldP = buildCityBuildings({ root, map, hf, solids: collision, skip, facadeMat, detailMat, useWorkers: !params.has('noworkers'),
     onProgress: (f) => { bldF = f; report(); } });
   // the raised line east of the centre (railbridge.js): the bed level the railways lay their tracks at there
   const railLevel = guard('raised railway', () => S.railbridge?.railLevelFn?.(geo, hf.heightAt));
@@ -452,7 +452,6 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       return r;
     },
     streetsAt: (x, z) => ({ type: ground.onAsphalt(x, z) ? 'street' : 'sidewalk' }),
-    getZipPoints: zips.query,
     setPlayer: (pos, vel) => traffic?.setPlayer(pos, vel),
     alarm: (pos, r) => people?.alarm?.(pos, r),
     honk: (q) => people?.honk?.(q),
@@ -518,7 +517,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       streetDetail = D.street; street?.setDetail(streetDetail);
       fences?.setQuality(q); holidays?.setQuality(q); // their own tables (QUALITY in both)
     },
-    stats: () => ({ loadMs: world.loadMs, stages, solids: collision.count, zips: zips.count, buildings: Bld.stats(), ground: ground.stats, trees: trees.stats(),
+    stats: () => ({ loadMs: world.loadMs, stages, solids: collision.count, buildings: Bld.stats(), ground: ground.stats, trees: trees.stats(),
       spots: spots.stats, shrubSpots: shrubStats, carParks: carParks?.stats() ?? null, farCull: farCull.stats(), proxies: proxies?.stats() ?? null, traffic: traffic?.stats() ?? null, people: people?.stats?.() ?? null, treeBreak: treeBreak.stats(), holidays: holidays?.stats() ?? null, sites: sites.length, modules: Object.keys(S) }),
   };
   world.cherkasy.proxies = proxies = guard('proxies', () => createSiteProxies({ parent: root, roots: siteRoots, places: world.places, map, skip, heightAt, facadeMat, detailMat }));
@@ -569,38 +568,6 @@ function spiralFind(cx, cz, step, rings, count, test) {
     }
   }
   return null;
-}
-
-// anchor points for the legacy zip / grab mechanics: points and sampled edges in 32 m buckets
-function createZipStore() {
-  const C = 32, cells = new Map(), key = (i, j) => i * 65536 + j;
-  let count = 0;
-  const add = (x, y, z, nx = 0, ny = 1, nz = 0, kind = 'point') => {
-    if (![x, y, z].every(Number.isFinite)) return;
-    const k = key(Math.floor(x / C), Math.floor(z / C));
-    (cells.get(k) ?? cells.set(k, []).get(k)).push({ x, y, z, nx, ny, nz, kind });
-    count++;
-  };
-  return {
-    add,
-    edge(ax, az, bx, bz, y, nx, nz, kind = 'roofEdge', step = 4) {
-      // evenly spaced samples, both ends included, about `step` apart
-      const pieces = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / step)), dx = (bx - ax) / pieces, dz = (bz - az) / pieces;
-      for (let x = ax, z = az, left = pieces; left >= 0; left--, x += dx, z += dz) add(x, y, z, nx, 0, nz, kind);
-    },
-    query(c, r, kinds = null) {
-      const out = [];
-      for (let i = Math.floor((c.x - r) / C); i <= Math.floor((c.x + r) / C); i++) {
-        for (let j = Math.floor((c.z - r) / C); j <= Math.floor((c.z + r) / C); j++) {
-          for (const p of cells.get(key(i, j)) ?? []) {
-            if ((p.x - c.x) ** 2 + (p.y - c.y) ** 2 + (p.z - c.z) ** 2 <= r * r && (!kinds || kinds.includes(p.kind))) out.push(p);
-          }
-        }
-      }
-      return out;
-    },
-    get count() { return count; },
-  };
 }
 
 // minimap / map-menu features

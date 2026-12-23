@@ -5,7 +5,7 @@
 //
 //   buildBuildings({ map, solids, zips, heightAt, skip, dress? }) -> { tiles, footprints, boxes: [{ min: [x,y,z], max, id }], landmarks, stats }
 //     the legacy call shape (sync); solids: collision world (box / prism / cyl), zips: anchor store (edge / add)
-//   buildCityBuildings({ root, map, hf, solids, zips, skip, facadeMat, detailMat, useWorkers?, workers?, onProgress?(f), plus? })
+//   buildCityBuildings({ root, map, hf, solids, skip, facadeMat, detailMat, useWorkers?, workers?, onProgress?(f), plus? })
 //     -> Promise<{ B: { footprints, boxes, landmarks, doors, stats }, facade, detail (kit/batch.js batches), meshes, update(camPos),
 //        setDetail({ detailFar?, detailShadow?, facadeShadow? }) (the graphics quality's distances below), stats() }>
 //     plus (default: on unless the page has ?nofacadeplus, the A/B flag): the generator's type detail and entrances
@@ -18,8 +18,9 @@
 //     With useWorkers and Worker support the footprints are split into 256 m stripes over `workers` module workers
 //     (each is posted only its share of the already parsed map.buildings – one JSON parse in all, no worker holds the
 //     whole list –, builds it with the facade kit, and sends back packed tile geometry plus
-//     recorded solids / anchors, replayed here into `solids` / `zips` in share order as the replies come in; a failed
-//     worker's share is built here instead); without workers one time-sliced pass on this thread.
+//     recorded solids, replayed here into `solids` in share order as the replies come in; a failed
+//     worker's share is built here instead); without workers one time-sliced pass on this thread. The generator's roof
+//     anchors (`zips`, a climbing game's) are not asked for: nothing in the game reads them.
 //     hf: ground.js height field (hf.heightAt, hf.data for the workers).
 //   Distances ('high', the defaults): roof detail drawn to 2.6 km and casts within 350 m; facades cast shadows within
 //   900 m. The lower graphics levels shorten them through setDetail (city.js DETAIL).
@@ -27,7 +28,7 @@
 //   at the end of its 512 m detail mesh's index buffer and is drawn only within NEAR (220 m at high, scaled with
 //   detailShadow on the lower levels) by the mesh's draw range: no extra mesh, no extra draw call.
 import { buildBuildings as generate, buildBuildingsAsync } from '../buildings.js';
-import { batchTiles, mergeGeometries } from '../../kit/batch.js';
+import { batchTiles, mergeGeometries, dropArrays } from '../../kit/batch.js';
 import { heightFieldFrom } from './ground.js';
 import { packGeometry, unpackGeometry, inWorker, roadIndex } from './geo.js';
 export { roadIndex };
@@ -59,8 +60,8 @@ export function buildBuildings({ map, solids, zips, heightAt, skip = null, dress
   return { ...res, boxes: plainBoxes(res.boxes) };
 }
 
-// ------------------------------------------------------------------------------------------------ recording sinks
-// solids / anchors as flat numbers so a worker can hand them over; replay() feeds a real collision world / zip store
+// ------------------------------------------------------------------------------------------------ recording sink
+// solids as flat numbers so a worker can hand them over; replay() feeds a real collision world
 function recorder() {
   const num = [], kinds = [], kix = new Map();
   const k = (kind) => { const s = kind == null ? 'wall' : String(kind); let i = kix.get(s); if (i === undefined) { i = kinds.length; kinds.push(s); kix.set(s, i); } return i; };
@@ -77,25 +78,20 @@ function recorder() {
       return S.prism(P, y0, y1, 0, 0, kind, flags);
     },
   };
-  const Z = {
-    edge(ax, az, bx, bz, y, nx, nz, kind = 'roofEdge', step = 4) { num.push(3, k(kind), 0, ax, az, bx, bz, y, nx, nz, step); },
-    add(x, y, z, nx = 0, ny = 1, nz = 0, kind = 'point') { num.push(4, k(kind), 0, x, y, z, nx, ny, nz); },
-  };
-  return { S, Z, take: () => ({ num: Float64Array.from(num), kinds }) };
+  return { S, take: () => ({ num: Float64Array.from(num), kinds }) };
 }
-function replay({ num, kinds }, solids, zips) {
+function replay({ num, kinds }, solids) {
   for (let i = 0; i < num.length;) {
     const op = num[i], kind = kinds[num[i + 1]], fl = num[i + 2], a = i + 3;
     if (op === 0) { solids.box(num[a], num[a + 1], num[a + 2], num[a + 3], num[a + 4], num[a + 5], kind, fl); i = a + 6; }
     else if (op === 1) { solids.cyl(num[a], num[a + 1], num[a + 2], num[a + 3], num[a + 4], num[a + 5], kind, fl); i = a + 6; }
-    else if (op === 2) { const n = num[a + 4]; solids.prism(num.subarray(a + 5, a + 5 + n), num[a], num[a + 1], num[a + 2], num[a + 3], kind, fl); i = a + 5 + n; }
-    else if (op === 3) { zips?.edge(num[a], num[a + 1], num[a + 2], num[a + 3], num[a + 4], num[a + 5], num[a + 6], kind, num[a + 7]); i = a + 8; }
-    else { zips?.add(num[a], num[a + 1], num[a + 2], num[a + 3], num[a + 4], num[a + 5], kind); i = a + 6; }
+    else { const n = num[a + 4]; solids.prism(num.subarray(a + 5, a + 5 + n), num[a], num[a + 1], num[a + 2], num[a + 3], kind, fl); i = a + 5 + n; }
   }
 }
 
 // a generator tile's two detail geometries: det (always drawn) and near (drawn close by only)
-const detOf = (t, f = (g) => g) => ({ det: t.det.v ? f(t.det.build({ part: true })) : null, near: t.near?.v ? f(t.near.build({ part: true })) : null });
+// (no uv: the detail material works in world coordinates)
+const detOf = (t, f = (g) => g) => ({ det: t.det.v ? f(t.det.build({ part: true, uv: false })) : null, near: t.near?.v ? f(t.near.build({ part: true, uv: false })) : null });
 
 // one worker's share: buildings whose first vertex falls in stripes part, part + parts, ... (256 m wide)
 const shareOf = (b, parts) => (((Math.floor((b.p?.[0] ?? 0) / 256) % parts) + parts) % parts);
@@ -108,7 +104,7 @@ if (inWorker()) {
       const tf = performance.now();
       const dress = await loadDress(); // fetchMs is now just this import: the share arrives with the message
       const R = recorder(), H = heightFieldFrom(hf), tb = performance.now();
-      const res = generate({ map: { buildings }, solids: R.S, zips: R.Z, heightAt: H.heightAt, skip: new Set(skip), dress, plus, roadAt: roadIndex(roads) });
+      const res = generate({ map: { buildings }, solids: R.S, heightAt: H.heightAt, skip: new Set(skip), dress, plus, roadAt: roadIndex(roads) });
       const transfer = [], tiles = [];
       for (const t of res.tiles.values()) tiles.push({ key: t.key, cx: t.cx, cz: t.cz, fac: packGeometry(t.fac.build(), transfer), ...detOf(t, (g) => packGeometry(g, transfer)) });
       const rec = R.take();
@@ -139,7 +135,7 @@ function inWorkers({ list, hf, skip, workers, take, plus, roads }) {
   }))).then((r) => r.filter((p) => p >= 0));
 }
 
-export async function buildCityBuildings({ root, map, hf, solids, zips, skip = null, facadeMat, detailMat, useWorkers = false,
+export async function buildCityBuildings({ root, map, hf, solids, skip = null, facadeMat, detailMat, useWorkers = false,
   workers = Math.max(2, Math.min(6, (globalThis.navigator?.hardwareConcurrency ?? 4) - 2)), onProgress = null, plus = PLUS_ON }) {
   const t0 = performance.now(), roads = plus ? roadSegs(map) : null;
   let B = null, parts = null;
@@ -158,25 +154,26 @@ export async function buildCityBuildings({ root, map, hf, solids, zips, skip = n
     let next = 0, done = 0;
     B = { footprints: [], boxes: [], landmarks: [], doors: [], stats };
     const absorb = (o) => {
-      if (o.rec) replay(o.rec, solids, zips);
+      if (o.rec) replay(o.rec, solids);
       if (o.doors?.length) B.doors.push(o.doors);
       for (const t of o.tiles) addTile(t.key, t.cx, t.cz, t.fac, t.det, t.near);
       for (const f of o.footprints) B.footprints.push(f);
       for (const b of o.boxes) B.boxes.push(b);
       for (const l of o.landmarks) B.landmarks.push(l);
+      o.tiles = o.rec = null;
       for (const key of ['buildings', 'skipped', 'invalid', 'solids']) stats[key] += o.stats[key] || 0;
       for (const [k, n] of Object.entries(o.stats.kinds ?? {})) stats.kinds[k] = (stats.kinds[k] || 0) + n;
     };
     const failed = await inWorkers({ list: map.buildings, hf, skip, workers, plus, roads, take: (part, o) => {
-      for (const t of o.tiles) { t.fac &&= unpackGeometry(t.fac); t.det &&= unpackGeometry(t.det); t.near &&= unpackGeometry(t.near); }
+      for (const t of o.tiles) { t.fac &&= unpackGeometry(t.fac, false); t.det &&= unpackGeometry(t.det, false); t.near &&= unpackGeometry(t.near, false); }
       stats.perWorker[part] = { start: o.stats.startMs, fetch: o.stats.fetchMs, build: o.stats.buildMs, n: o.stats.buildings };
       ready[part] = o;
-      while (ready[next]) absorb(ready[next++]);
+      for (; ready[next]; next++) { absorb(ready[next]); ready[next] = null; }
       onProgress?.(++done / workers);
     } });
     if (failed.length === workers) B = null; // no workers at all: the time-sliced pass below
     else if (failed.length) { // the lost shares, here, then the shares after them (same generator, same numbers)
-      const res = generate({ map: { buildings: map.buildings.filter((b) => failed.some((p) => inShare(b, p, workers))) }, solids, zips, heightAt: hf.heightAt, skip, dress: await loadDress(), plus, roadAt: roadIndex(roads) });
+      const res = generate({ map: { buildings: map.buildings.filter((b) => failed.some((p) => inShare(b, p, workers))) }, solids, heightAt: hf.heightAt, skip, dress: await loadDress(), plus, roadAt: roadIndex(roads) });
       absorb({ tiles: [...res.tiles.values()].map((t) => ({ ...t, fac: t.fac.build(), ...detOf(t) })),
         footprints: res.footprints, boxes: plainBoxes(res.boxes), landmarks: res.landmarks, doors: res.doors, stats: res.stats });
       for (; next < workers; next++) if (ready[next]) absorb(ready[next]);
@@ -188,10 +185,12 @@ export async function buildCityBuildings({ root, map, hf, solids, zips, skip = n
       B.doors = all;
     }
   }
-  const all = (list) => (list.length ? mergeGeometries(list) : null);
-  if (B) parts = [...tiles.values()].map((q) => ({ cx: q.cx, cz: q.cz, fac: all(q.fac), det: all(q.det), near: all(q.near) }));
+  // Every merge below empties what it merged: the passes between the workers' pieces and the 512 m meshes would
+  // otherwise hold two or three copies of the city's buildings (350 MB), and `update` keeps this whole scope alive
+  const merge = (list, bounds = false) => { if (!list.length) return null; const g = mergeGeometries(list, bounds); if (list.length > 1) list.forEach(dropArrays); return g; };
+  if (B) parts = [...tiles.values()].map((q) => ({ cx: q.cx, cz: q.cz, fac: merge(q.fac), det: merge(q.det), near: merge(q.near) }));
   else {
-    const res = await buildBuildingsAsync({ map, solids, zips, heightAt: hf.heightAt, skip, dress: await loadDress(), sliceMs: 30, onProgress, plus, roadAt: roadIndex(roads) });
+    const res = await buildBuildingsAsync({ map, solids, heightAt: hf.heightAt, skip, dress: await loadDress(), sliceMs: 30, onProgress, plus, roadAt: roadIndex(roads) });
     parts = [...res.tiles.values()].map((t) => ({ cx: t.cx, cz: t.cz, fac: t.fac.build(), ...detOf(t) }));
     B = { footprints: res.footprints, boxes: plainBoxes(res.boxes), landmarks: res.landmarks, doors: Float32Array.from(res.doors), stats: res.stats };
   }
@@ -211,13 +210,14 @@ export async function buildCityBuildings({ root, map, hf, solids, zips, skip = n
   const dInfo = [], dGeo = [];
   for (const ids of groups.values()) {
     const dets = ids.map((i) => parts[i].det).filter(Boolean), nears = ids.map((i) => parts[i].near).filter(Boolean);
-    const cut = dets.reduce((n, g) => n + g.index.count, 0), geo = mergeGeometries([...dets, ...nears]);
+    const cut = dets.reduce((n, g) => n + g.index.count, 0), geo = merge([...dets, ...nears]);
     dInfo.push({ i: dGeo.length, tiles: ids.map((i) => ({ cx: parts[i].cx, cz: parts[i].cz })), cut, nearTris: (geo.index.count - cut) / 3, near: true });
     dGeo.push(geo);
   }
   const detail = batchTiles(dGeo, detailMat, 'roofs', { ...opts, group: 1 }, dInfo.map((g) => [g.tiles[0].cx, g.tiles[0].cz]));
   const meshes = [...facade.meshes, ...detail.meshes];
   for (const m of meshes) root.add(m);
+  tiles.clear(); parts = null;
   const ms = { build: Math.round(t1 - t0), meshes: Math.round(performance.now() - t1) };
 
   // per-tile LOD (the merged 512 m mesh follows its nearest tile), re-evaluated after the camera moved 20 m
