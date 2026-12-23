@@ -198,7 +198,7 @@ const fmt = (log) => log.map((s) => `${s.t.toFixed(0)}s:${s.dpr}/${s.reason}`).j
   run(p3, 2.5, 15);
   ok(aq === 'low' && by.length === 2, `under 25 fps: the next step after 6 s (${aq})`);
   run(p3, 60, 15);
-  ok(aq === 'low' && by.length === 2, 'the lowest level: nothing further');
+  ok(aq === 'min' && by.length === 3, `one more, and at the lowest level nothing further (${aq}, ${by.length} steps)`);
   // the player's own level: only the offer
   aq = 'high'; mine = true;
   p3.restart();

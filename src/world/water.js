@@ -262,7 +262,7 @@ export function buildWater({ scene, renderer = null, shoreDist = null, skirtWate
       tick(this, dt);
       if (!camera?.position) return;
       mesh.position.set(camera.position.x, y, camera.position.z);
-      mesh.scale.setScalar(Math.max(4000, Math.min(60000, (camera.far || 40000) * 0.98)));
+      mesh.scale.setScalar(Math.max(23520, Math.min(60000, (camera.far || 40000) * 0.98))); // (a short view, sky.js REACH, only clips it: the same mesh near the camera at every level)
       if (!planar) return;
       // the mirror only matters with the river in view: fade it out deep inland at street level
       let target = R.on ? 1 : 0;
