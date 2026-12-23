@@ -51,7 +51,7 @@ export function createRenderer({ canvas = null, container = null, reversedDepth 
   el.tabIndex = 0;
   if (container) container.appendChild(el);
 
-  // a lost context should not leave a frozen black canvas without a word
+  // a lost context should not leave a frozen black canvas without a word (the game itself reloads the page: ui/contextlost.js)
   el.addEventListener('webglcontextlost', (e) => { e.preventDefault(); console.warn('[renderer] WebGL context lost'); });
   el.addEventListener('webglcontextrestored', () => console.warn('[renderer] WebGL context restored'));
   return renderer;

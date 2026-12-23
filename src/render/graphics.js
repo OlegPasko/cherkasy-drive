@@ -13,7 +13,8 @@
 //     G.level, G.by ('user' | 'auto'), G.of(group) -> level, G.custom -> { group: level } the groups set apart, G.isCustom
 //     G.setLevel(level, by = 'user') -> bool   everything to that level (the groups set apart go)
 //     G.setGroup(group, level) -> bool         one group apart; the level its others share stays. The player's own doing
-//     G.next(-1 | +1) -> level                 one step down or up, going round (G, F9)
+//     G.setAuto()                              back to the game's own pick; the player's choice is forgotten
+//     G.next(-1 | +1) -> level                 one step down or up, going round (F9)
 // The player's own choice is saved as cd.quality (+ cd.graphics for the groups) and always wins. Without one the game
 // picks: the level it lowered itself to on this machine before (cd.quality.auto { q, t }, forgotten after AUTO_TTL so a
 // fixed machine gets its picture back), else a guess from the hardware (gpuinfo.js suggestQuality).
@@ -24,12 +25,12 @@ export const LEVEL_NAMES = Object.freeze({ min: 'мінімальна', low: 'н
 export const GROUPS = Object.freeze({
   view: { name: 'Дальність огляду', hint: 'як далеко видно місто' },
   resolution: { name: 'Чіткість', hint: 'роздільність картинки' },
-  detail: { name: 'Деталі міста', hint: 'будинки, паркани, ліхтарі, бордюри' },
+  detail: { name: 'Деталі міста', hint: 'будинки, паркани, ліхтарі' },
   plants: { name: 'Дерева й кущі', hint: '' },
   shadows: { name: 'Тіні', hint: '' },
   life: { name: 'Машини й люди', hint: 'як далеко їх видно' },
-  effects: { name: 'Ефекти', hint: 'сяйво, згладжування, відбиття в річці' },
-  textures: { name: 'Текстури', hint: 'після перезавантаження', reload: true },
+  effects: { name: 'Ефекти', hint: 'сяйво, згладжування, річка' },
+  textures: { name: 'Текстури', hint: 'зміняться після оновлення сторінки', reload: true },
 });
 const KEY = 'cd.quality', AUTO_KEY = 'cd.quality.auto', GROUP_KEY = 'cd.graphics', AUTO_TTL = 30 * 864e5;
 
@@ -39,9 +40,10 @@ export function createGraphicsSettings({ device = null, level: fixed = null, sto
   const json = (k) => { try { return JSON.parse(read(k)); } catch { return null; } };
   const isLevel = (q) => LEVELS.includes(q);
 
-  const saved = fixed ?? read(KEY), auto = json(AUTO_KEY);
+  const pick = () => { const a = json(AUTO_KEY); return isLevel(a?.q) && now() - a.t < AUTO_TTL ? a.q : suggestQuality(device); };
+  const saved = fixed ?? read(KEY);
   let by = isLevel(saved) ? 'user' : 'auto';
-  let level = by === 'user' ? saved : isLevel(auto?.q) && now() - auto.t < AUTO_TTL ? auto.q : suggestQuality(device);
+  let level = by === 'user' ? saved : pick();
   const custom = {};
   if (by === 'user' && !fixed) for (const [g, q] of Object.entries(json(GROUP_KEY) ?? {})) if (g in GROUPS && isLevel(q) && q !== level) custom[g] = q;
 
@@ -64,6 +66,11 @@ export function createGraphicsSettings({ device = null, level: fixed = null, sto
       by = 'user';
       write(KEY, level); write(GROUP_KEY, Object.keys(custom).length ? JSON.stringify(custom) : null);
       return true;
+    },
+    setAuto() {
+      by = 'auto'; level = pick();
+      for (const g in custom) delete custom[g];
+      write(KEY, null); write(GROUP_KEY, null);
     },
     next(step = -1) { const n = LEVELS.length; return LEVELS[(LEVELS.indexOf(level) + step + n) % n]; },
   };

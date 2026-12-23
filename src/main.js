@@ -12,7 +12,9 @@
 //             cycleTime(blendSec = 3): T's step morning -> midday -> evening (the photo mode jumps at once)
 //             graphics (render/graphics.js: the level, the groups of settings a player set apart), quality, qualityBy,
 //             setQuality('min' | 'low' | 'medium' | 'high', by = 'user' | 'auto') – everything to that level,
-//             setGraphics(group, level) – one group (view, resolution, plants, shadows, ...) apart; both emit 'quality',
+//             setGraphics(group, level) – one group (view, resolution, plants, shadows, ...) apart, autoGraphics() – back
+//             to the game's own pick; all three emit 'quality',
+//             drawn { calls, triangles, work }: the last frame's, every pass of it (work: its JS, ms; the graphics panel)
 //             step(dt), start(), stop(), resize() }
 //     The player's own choice of a level (G, F9, the graphics panel) always wins; without one the game picks, and while the
 //     pick is the game's (qualityBy 'auto') ui/perfhint.js steps it down by itself when the game stays slow.
@@ -61,10 +63,13 @@ import { showSoftwareWarning } from './ui/softwarewarn.js';
 import './ui/softwarewarn.css'; // here, not in softwarewarn.js: node tests import the module without a css loader
 import { createQuests } from './game/quests.js';
 import { roadSpotNear } from './game/placeat.js';
-import { worldXZ } from './ui/botlink.js';
+import { botLink, worldXZ } from './ui/botlink.js';
 import { createTestWorld } from './game/testworld.js';
 import { createHud } from './ui/hud.js';
 import { createPerfHint } from './ui/perfhint.js';
+import { watchContext } from './ui/contextlost.js';
+import { createGraphicsPanel } from './ui/graphicspanel.js';
+import './ui/graphicspanel.css'; // here, not in graphicspanel.js: node tests import the module without a css loader
 import { createPhotoMode } from './ui/photomode.js';
 import './ui/photomode.css'; // here, not in photomode.js: node tests import the module without a css loader
 import { createGameAudio } from './audio/game.js';
@@ -114,6 +119,13 @@ export function createCore({ container = document.body, quality = null, preset =
       track('graphics', { group, quality: q, level: graphics.level });
       events.emit('quality', graphics.level);
     },
+    autoGraphics() {
+      graphics.setAuto();
+      applyGraphics();
+      track('quality', { quality: graphics.level, by: 'auto' });
+      events.emit('quality', graphics.level);
+    },
+    drawn: { calls: 0, triangles: 0, work: 0 },
     step(dt) {
       dt = Math.min(Math.max(dt || 0, 0), 0.1);   // tab suspension / breakpoints never produce huge steps
       ctx.frame++;
@@ -160,6 +172,7 @@ export function createCore({ container = document.body, quality = null, preset =
         const t0 = performance.now();
         ctx.step(dt);
         work = (performance.now() - t0) / 1000;
+        ctx.drawn.work += (1000 * work - ctx.drawn.work) * 0.05;
       });
     },
     stop() { renderer.setAnimationLoop(null); },
@@ -181,6 +194,7 @@ export function createCore({ container = document.body, quality = null, preset =
     sky.update(dt, camera, groundY);
     shadows.update(dt, camera, groundY);
     post.render(dt);
+    ctx.drawn.calls = renderer.info.render.calls; ctx.drawn.triangles = renderer.info.render.triangles;
   }
 
   // weak machines: a softer image before stutter (full resolution again on every quality change, never saved)
@@ -238,6 +252,7 @@ export async function startGame({ container = document.getElementById('app') || 
   const params = new URLSearchParams(globalThis.location?.search || '');
   const ctx = createCore({ container, adaptive: !params.has('noadapt') });
   const { scene, camera, input, renderer } = ctx;
+  watchContext({ canvas: renderer.domElement, graphics: ctx.graphics, onLost: ({ again }) => { ctx.stop(); track('context_lost', { gpu: ctx.device.gpu, quality: ctx.quality, again, s: Math.round(ctx.time) }); } });
   ctx.sky.update(0, camera); ctx.post.render(0); // one frame of the bare sky under the loading screen: the post chain's programs are built while the map downloads
 
   // world: the city, or (?testworld, or no city in the build) the flat test world
@@ -334,14 +349,24 @@ export async function startGame({ container = document.getElementById('app') || 
   hud.onMissions = () => missions.toggle();
   hud.onRadio = () => audio.radio.toggle();
   hud.onRadioNext = () => audio.radio.next();
-  // a sustained low frame rate offers G (simpler graphics) at the bottom; G steps the quality down any time, the lowest wraps to the highest
+  // a sustained low frame rate offers G (simpler graphics) at the bottom; while it does, G takes that step, otherwise it opens the graphics panel
   // while the adaptive resolution still has a lower step it corrects first, so the pill never doubles it
   const perf = createPerfHint({
     container: hud.root, getQuality: () => ctx.quality, setQuality: (q, by) => ctx.setQuality(q, by), levels: LEVELS,
     canAdapt: () => !!ctx.adaptive && !ctx.adaptive.atFloor, auto: () => ctx.qualityBy === 'auto',
   });
   ctx.perf = perf;
-  ctx.events.on('quality', () => perf.restart()); // F9 too, not only G
+  // the «Графіка» panel (G, its chip): the levels and the groups of settings, live, with the frame rate
+  const gfx = createGraphicsPanel({
+    container: hud.root, graphics: ctx.graphics, device: ctx.device, feedbackUrl: botLink('fb'),
+    setLevel: (q) => ctx.setQuality(q), setGroup: (g, q) => ctx.setGraphics(g, q), setAuto: () => ctx.autoGraphics(),
+    getStats: () => ({ ...ctx.drawn, cpuBound: !!ctx.adaptive?.cpuBound, dpr: ctx.post.pixelRatio }),
+    onOpen: () => { hud.showHelp(false); input.unlock(); }, // it wants the mouse, and the help card's place
+  });
+  ctx.gfx = gfx;
+  hud.onGraphics = () => gfx.toggle();
+  hud.onHelp = (on) => { if (on) gfx.close(); };
+  ctx.events.on('quality', () => { perf.restart(); gfx.refresh(); }); // F9 too, not only G
   // the photo mode (P): the world freezes, the HUD hides, a free camera; Esc / P back to the car's camera
   const photo = createPhotoMode({ ctx, world, camera, input, renderer, post: ctx.post,
     canOpen: () => !hud.map.isOpen && !quests.isOpen && !news?.isOpen && !warn?.isOpen });
@@ -362,7 +387,7 @@ export async function startGame({ container = document.getElementById('app') || 
   ctx.addSystem((dt) => explore.update(dt), 'explore');
   ctx.addSystem((dt) => quests.update(dt), 'quests');
   ctx.addSystem((dt) => audio.update(dt), 'audio');
-  ctx.addSystem(() => { if (input.pressed('simpler')) perf.cycle(); perf.update(); }, 'perf');
+  ctx.addSystem(() => { if (input.pressed('simpler')) { if (perf.shown === 'offer') perf.cycle(); else gfx.toggle(); } perf.update(); gfx.update(); }, 'perf');
   let quiet = false;
   ctx.addSystem((dt) => {
     const shooting = photo.isOpen; // the photo mode has its own keys (photo.update, the next system)

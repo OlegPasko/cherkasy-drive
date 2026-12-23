@@ -17,7 +17,7 @@
 // (the ground: sites cut into its meshes, and it uploads a far unit's again when the camera is back), a geometry with an
 // attribute whose usage is not StaticDrawUsage (cloth, rigging: it is written every frame) or with an onUpload of its own
 // (kit/batch.js, cherkasy/fences.js: they let go of their arrays themselves). Whatever goes cannot be uploaded again,
-// so a lost WebGL context reloads the page (render/renderer.js).
+// so a lost WebGL context reloads the page (ui/contextlost.js).
 import { BufferAttribute, DataUtils, Float16BufferAttribute, StaticDrawUsage } from 'three';
 
 const BIG = 256 * 256;
