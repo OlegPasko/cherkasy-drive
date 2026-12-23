@@ -469,6 +469,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   const camPos = new THREE.Vector3();
 
   // the lamps' light round the camera, with the headlights of the player's car and the nearest of the traffic
+  const BEAM = 3.75, BEAMS = 2.4; // the player's headlights and the traffic's, by eye in the evening: the darkest hour the game shows (it skips the night)
   const nearCars = [], own = { x: 0, y: 0, z: 0, fx: 0, fz: 1, power: 0 };
   function shine(camera) {
     if (!lampLight) return;
@@ -476,7 +477,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
     if (k > 0.004) {
       const add = (x, y, z, fx, fz, w) => { if (B.count < B.max) { B.data.set([x, y, z, fx, fz, w], B.count * 6); B.count += 1; } };
       if (own.power > 0) add(own.x, own.y, own.z, own.fx, own.fz, own.power);
-      for (const c of traffic?.sim?.queryCars(camPos.x, camPos.z, 170, nearCars) ?? []) if (!c.parked) add(c.x + c.fx * c.len * 0.5, c.y, c.z + c.fz * c.len * 0.5, c.fx, c.fz, 0.8);
+      for (const c of traffic?.sim?.queryCars(camPos.x, camPos.z, 170, nearCars) ?? []) if (!c.parked) add(c.x + c.fx * c.len * 0.5, c.y, c.z + c.fz * c.len * 0.5, c.fx, c.fz, BEAMS);
     }
     lampLight.update(camera, k);
   }
@@ -484,7 +485,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   const world = {
     lampLight,
     // the player's headlights: where the car stands, its heading (rad) and how high it flies (their light is lost up there)
-    setHeadlights(p, yaw, alt = 0) { const s = Math.sin(yaw), c = Math.cos(yaw); Object.assign(own, { x: p.x + s * 2.6, y: p.y, z: p.z + c * 2.6, fx: s, fz: c, power: 1.25 * Math.max(0, 1 - alt / 18) }); },
+    setHeadlights(p, yaw, alt = 0) { const s = Math.sin(yaw), c = Math.cos(yaw); Object.assign(own, { x: p.x + s * 2.6, y: p.y, z: p.z + c * 2.6, fx: s, fz: c, power: BEAM * Math.max(0, 1 - alt / 18) }); },
     raycast: (o, d, max) => collision.raycast(o, d, max),
     groundHeight: (x, z, yHint) => collision.groundHeight(x, z, yHint),
     surfaceAt: (x, z, yHint) => collision.surfaceAt(x, z, yHint),
