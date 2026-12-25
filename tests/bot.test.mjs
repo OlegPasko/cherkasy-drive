@@ -419,6 +419,7 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
     up = false; r = await askReaders(chain(env), parts); assert.deepEqual([r.meta.reader, r.meta.tried, asked[2][0], asked[2][1], asked[2][2].temperature], ['deepseek', ['openai: HTTP 400'], 'https://api.deepseek.com/chat/completions', 'Bearer d', 0]);
     r = await askReaders(chain({ ...env, OPENAI_API_KEY: '' }), parts); assert.deepEqual([r.meta.reader, r.meta.tried, asked.length], ['deepseek', [], 4]); // no key: not even tried
     const news = buildNews({ ...env, SPACES_KEY: 'none' }); assert.equal((await news.write([{ message: 'x' }])).writer, 'deepseek'); up = true; assert.equal((await news.write([{ message: 'x' }])).writer, 'openai');
+    assert.match(asked.at(-1)[2].messages[0].content, /Lunacharka – Луначарка[^]*Коміти:\n- x$/); // the commits name places in Latin letters: a guess once made it «міст Луначарського»
     assert.deepEqual([asked.at(-1)[2].model, asked.at(-1)[2].reasoning_effort, 'temperature' in asked.at(-1)[2]], ['gpt-6-luna', 'high', false]);
   } finally { globalThis.fetch = realFetch; console.warn = warn; }
 }

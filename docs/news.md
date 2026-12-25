@@ -17,6 +17,8 @@ sent. It runs in the cloud, so no Mac has to be awake.
 - A post is one story, not a list of the day's commits: a headline with the main thing of the day, a paragraph on what is in
   the game now and how to try it, «Головне» with 2–4 concrete details, and one sentence («А ще») for the smaller changes.
   Several commits about one thing are one change, told as it stands in the evening. The shape is asked for in `PROMPT`.
+  Commit messages name places in Latin letters, so `PROMPT` also says what the people of Cherkasy call them (a new district
+  or sight that is easy to guess wrong goes there).
 - A post must start with 🗞 and use only `<b>`, `<i>` and `<a href>`. Em-dashes become en-dashes, and `'` inside a word
   becomes `’`. A post that breaks these goes to the next writer.
 - It sends to every `subs/<chat>.json` with "🚗 Грати" and "🔕 Відписатись". Chats that blocked the bot are
