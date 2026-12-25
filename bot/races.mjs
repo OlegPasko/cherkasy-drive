@@ -21,7 +21,7 @@ export function memoryStore(now = Date.now, files = new Map()) { // Spaces, as f
 }
 
 if (cmd === 'serve') {
-  const port = Number(arg) || 8788, api = createApi({ store: memoryStore(), circuits: async () => list, judge: async () => ({ fields: { ok: true, why: null }, meta: { reader: 'nobody' } }) });
+  const port = Number(arg) || 8788, api = createApi({ store: memoryStore(), circuits: async () => list, decide: async () => ({ answers: { ad: 0 }, meta: { reader: 'nobody' } }) });
   if (more === 'demo') {
     const { drive } = await import('../tests/lib/racedrive.mjs'), NAMES = ['Марічка', 'Тарас', 'Оксана з Митниці', 'Racer_2000', 'Дядько Богдан', 'Соломія', 'Швидкий Їжак', 'Ч.К. Гонщик', 'Леся', 'Максим', 'Олександр з Казбету', 'Ivanka', 'Гнат', 'Кіт Мурчик'];
     for (const [i, name] of NAMES.entries()) for (const [j, T] of list.entries()) for (const car of ['cybertruck', 'roadster']) if ((i * 7 + j * 3 + (car === 'roadster')) % 5 < 5 - j / 3) await api.run({ player: { id: `demo${String(i).padStart(8, '0')}`, token: 'd'.repeat(32) }, name, run: drive(T, car, { pace: 1.05 + ((i * 5 + j) % 14) * 0.021 + (i % 3) * 0.004 }) }, '');

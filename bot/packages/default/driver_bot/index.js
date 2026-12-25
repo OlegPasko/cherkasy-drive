@@ -10,7 +10,8 @@ const { createBot } = require('./bot');
 const { createTelegram } = require('./tg');
 const { createGitHub } = require('./gh');
 const { createSpaces } = require('./spaces');
-const { createJev } = require('./jev');
+const { createDecide } = require('./decide');
+const { createReplies } = require('./replies');
 const { createProof } = require('./proof');
 const { createModeration } = require('./moderate');
 const { createNews } = require('./news');
@@ -36,13 +37,12 @@ function buildNews(raw) { // the post: GPT-6 Luna, then DeepSeek when OpenAI fai
 }
 function build(raw) {
   const env = clean(raw);
-  const jev = createJev(env.TYPESAFE_API_KEY);
-  const readers = chain(env); // vision for proofs and ad artwork
+  const decide = createDecide(env);
   return createBot({
     ...services(env),
-    jev,
-    proof: createProof({ jev, jar: JAR, readers }),
-    moderate: createModeration({ jev, readers }),
+    replies: createReplies({ decide }),
+    proof: createProof({ readers: chain(env), decide, jar: JAR }),
+    moderate: createModeration({ decide }),
   });
 }
 

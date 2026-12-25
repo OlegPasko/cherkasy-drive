@@ -1,4 +1,4 @@
-// Telegram bot (bot/packages/default/driver_bot) against in-memory fakes of Telegram, GitHub, Spaces and Jev:
+// Telegram bot (bot/packages/default/driver_bot) against in-memory fakes of Telegram, GitHub, Spaces and the models:
 // the request flows, the issue marker, GitHub events back to the chat, the two-fix limit, place parsing and the
 // webhook auth in index.js. Run: node tests/bot.test.mjs
 import { createRequire } from 'node:module';
@@ -10,7 +10,7 @@ const { createBot, markOf, markKey } = require(dir + 'bot.js');
 const { parsePlace, fromStart, inCherkasy } = require(dir + 'place.js');
 const { createProof, kyivNow } = require(dir + 'proof.js');
 
-function fakes({ verdict = 'accept', commercial = 0, kind = 'feature', proofs = [], arts = [] } = {}) {
+function fakes({ verdict = 'accept', commercial = false, kind = 'feature', proofs = [], arts = [] } = {}) {
   const sent = [], files = new Map(), issues = new Map();
   let msgId = 100, issueNo = 0;
   const tg = {
@@ -36,12 +36,12 @@ function fakes({ verdict = 'accept', commercial = 0, kind = 'feature', proofs = 
     del: async (p) => files.delete(p),
     url: (p) => `https://cdn/${p}`,
   };
-  const jev = { check: async () => ({ verdict, commercial, kind }), landmark: async ({ request, osm }) => (/wikidata/.test(osm || '') ? 0.95 : 0.1) };
-  const proof = { read: async () => ({ fields: {}, meta: { reader: 'fake', model: 'm', ms: 1200, tokens: { in: 300, out: 50, reasoning: 20 }, tried: ['openai: timeout'] } }), judge: async () => proofs.shift() }; // each proof sent takes the next verdict
+  const replies = { check: async () => ({ verdict, commercial, kind }), landmark: async ({ osm }) => (/wikidata/.test(osm || '') ? { p: 0.95, is: true, maybe: false } : { p: 0.1, is: false, maybe: false }) };
+  const proof = { read: async () => ({ fields: {}, meta: { reader: 'fake', model: 'm', ms: 1200, tokens: { in: 300, out: 50, reasoning: 20 }, tried: ['openai: timeout'], judged: 'judge' } }), judge: () => proofs.shift() }; // each proof sent takes the next verdict
   const geo = { ...require(dir + 'geo.js'), geocode: async (t) => (/Хіміків/.test(t) ? { lat: 49.40684, lon: 32.04566, road: 'проспект Хіміків' } : null), reverse: async () => 'бульвар Шевченка',
     feature: async (w) => (/Дружба/.test(w?.text || '') ? { name: 'Палац культури Дружба Народів', kind: 'amenity/community_centre', osm: 'way/104299448', lat: 49.4378, lon: 32.0725, tags: { wikidata: 'Q12137549', wikipedia: 'uk:Палац культури «Дружба народів»' } } : null) };
-  const moderate = { check: async () => arts.shift() || { verdict: 'ok', why: 'acceptable 0.97', p: 0.97, desc: 'A bakery logo', meta: { reader: 'fake', model: 'm', ms: 900 } } };
-  return { sent, files, issues, bot: createBot({ tg, gh, store, jev, proof, moderate, geo, adminChat: 1 }) };
+  const moderate = { check: async () => arts.shift() || { verdict: 'ok', why: 'acceptable 0.97', p: 0.97, meta: { reader: 'fake', model: 'm', ms: 900 } } };
+  return { sent, files, issues, bot: createBot({ tg, gh, store, replies, proof, moderate, geo, adminChat: 1 }) };
 }
 const CHAT = 42, from = { id: CHAT, username: 'tester', first_name: 'T' };
 const msg = (text, extra = {}) => ({ message: { message_id: 1, chat: { id: CHAT, type: 'private' }, from, text, ...extra } });
@@ -65,7 +65,7 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
 // proof judging: time window (Kyiv wall clock, 3 h slack), the 90% bar, the jar's IBAN from another bank
 {
   const jar = { title: 'На матеріали', owner: 'Олександр З.', iban: 'UA743220010000026209329368928' };
-  const judgeWith = (g, j) => createProof({ jev: { ask: async () => ({ genuine: { noul: g }, to_jar: { noul: j } }) }, jar }).judge;
+  const { judge } = createProof({ jar }), judgeWith = (g, j, same = 0.95) => (fields, when) => judge({ ...fields, genuine: g, to_jar: j, same }, when);
   const created = new Date(Date.now() - 3600e3).toISOString(), now = kyivNow();
   const f = (o) => ({ is_payment: true, amount: 50, datetime: now, text: 'Банку поповнено', ...o });
   assert.equal((await judgeWith(0.97, 0.95)(f(), { min: 50, createdAt: created })).verdict, 'ok');
@@ -73,7 +73,11 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
   assert.equal((await judgeWith(0.97, 0.95)(f({ datetime: kyivNow(new Date(Date.now() - 86400e3)) }), { min: 50, createdAt: created })).verdict, 'old');
   assert.equal((await judgeWith(0.6, 0.95)(f(), { min: 50, createdAt: created })).verdict, 'unsure');
   assert.equal((await judgeWith(0.95, 0.4)(f(), { min: 50, createdAt: created })).verdict, 'unsure');
-  assert.equal((await judgeWith(0.95, 0.4)(f({ text: 'ПриватБанк. Отримувач UA74 3220 0100 0002 6209 3293 6892 8' }), { min: 50, createdAt: created })).verdict, 'ok');
+  assert.equal((await judgeWith(0.95, 0.4)(f({ text: 'ПриватБанк. Платіж успішний', recipient: 'Олександр З., UA74 3220 0100 0002 6209 3293 6892 8' }), { min: 50, createdAt: created })).verdict, 'ok');
+  // somebody else was paid and our jar stands in the comment: anybody can write it there
+  for (const [j, verdict] of [[0.1, 'wrong_jar'], [0.5, 'unsure']]) assert.equal(judgeWith(0.95, j)(f({ recipient: 'Марія К.', comment: 'Банка «На матеріали» UA743220010000026209329368928', text: 'Переказ на картку\nМарія К.\n-50.00 ₴\nБанка «На матеріали» UA743220010000026209329368928' }), { min: 50, createdAt: created }).verdict, verdict);
+  // a list of operations: the sum of one with the recipient of another; a month that does not exist
+  assert.equal(judgeWith(0.97, 0.97, 0.3)(f({ amount: 500, recipient: 'Банка «На матеріали»' }), { min: 50, createdAt: created }).verdict, 'unsure'); assert.equal(judgeWith(0.97, 0.97)(f({ datetime: '2026-13-25 11:00' }), { min: 50, createdAt: created }).verdict, 'unreadable');
   // monobank's own operation screen: only the jar title in «quotes» next to "Банка"; the settled jar lowers the bar to 80%
   const mono = { text: 'Поповнення «На матеріали»\nБанка\n-50.00 ₴\nПовторити платіж', recipient: 'Банка «На матеріали»' };
   assert.equal((await judgeWith(0.87, 0.56)(f(mono), { min: 50, createdAt: created })).verdict, 'ok');
@@ -81,7 +85,7 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
   assert.equal((await judgeWith(0.87, 0.95)(f(), { min: 50, createdAt: created })).verdict, 'unsure');
   assert.equal((await judgeWith(0.1, 0.9)(f(), { min: 50, createdAt: created })).verdict, 'unreadable');
   assert.equal((await judgeWith(0.95, 0.95)({ is_payment: false }, { min: 50, createdAt: created })).verdict, 'unreadable');
-  assert.equal((await createProof({ jev: {}, jar }).judge(null, { min: 50, createdAt: created })).verdict, 'unsure');
+  assert.equal(judge(null, { min: 50, createdAt: created }).verdict, 'unsure'); assert.equal(judge({ ...f(mono), genuine: null, same: null, to_jar: null }, { min: 50, createdAt: created }).verdict, 'unsure'); // nobody read it, nobody judged it
 }
 
 // improve: where -> what -> photo -> confirm -> issue with marker, awaiting payment
@@ -145,7 +149,7 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
   await f.bot.onUpdate(msg(null, { photo: [{ file_id: 'p', file_unique_id: 'u2' }] }));
   const i = f.issues.get(1);
   assert.ok(i.labels.some((l) => l.name === 'donation-ok') && !i.labels.some((l) => l.name === 'awaiting-donation'));
-  assert.match(i.comments.at(-1), /разом 50 грн/); assert.match(i.comments.at(-1), /fake \(m\) за 1\.2 с.*20 на роздуми.*openai: timeout/);
+  assert.match(i.comments.at(-1), /разом 50 грн/); assert.match(i.comments.at(-1), /fake \(m\) за 1\.2 с.*20 на роздуми, оцінив judge.*openai: timeout/);
   assert.ok(f.sent.some((s) => s.chat === 1 && /copyMessage/.test(s.text)), 'proof copied to Oleg');
   await f.bot.onGitHub('issues', { action: 'labeled', label: { name: 'donation-ok' }, issue: i });
   assert.match(last(f).text, /Дякуємо за донат/);
@@ -169,7 +173,7 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
 
 // a business typed into the improvement flow is steered to ads
 {
-  const f = fakes({ commercial: 0.9 });
+  const f = fakes({ commercial: true });
   await f.bot.onUpdate(tap('imp'));
   await f.bot.onUpdate(msg('Кав\'ярня Зерно на Смілянській'));
   assert.ok(buttons(last(f)).includes('ad') && buttons(last(f)).includes('go!'));
@@ -186,7 +190,7 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
   assert.equal(f.issues.size, 0);
 }
 
-// feedback: Jev sorts it, free, sent at once; GitHub comments come back, the user's reply goes in
+// feedback: sorted, free, sent at once; GitHub comments come back, the user's reply goes in
 {
   const f = fakes({ kind: 'bug' });
   await f.bot.onUpdate(tap('fb'));
@@ -257,7 +261,7 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
 
 // ad artwork: a clear no is turned away (not counted), an unsure one goes on the issue with `art-review`
 {
-  const f = fakes({ arts: [{ verdict: 'reject', reason: 'politics', why: 'acceptable 0.08' }, { verdict: 'review', why: 'acceptable 0.6', desc: 'A poster' }] });
+  const f = fakes({ arts: [{ verdict: 'reject', reason: 'politics', why: 'acceptable 0.08' }, { verdict: 'review', why: 'acceptable 0.6' }] });
   const pic = (id) => msg(undefined, { document: { file_id: id, file_unique_id: id, mime_type: 'image/png', file_name: 'art.png' } });
   await f.bot.onUpdate(tap('ad'));
   await f.bot.onUpdate(tap('t:bb'));
@@ -404,21 +408,62 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
   } finally { globalThis.fetch = realFetch; }
 }
 
-// who reads the pictures and writes the news: GPT-6 Luna, then DeepSeek
+// the models: GPT-6 Luna reads, writes the news and judges (the Decisions API), DeepSeek stands in for each
 {
-  const { chain, askReaders } = require(dir + 'readers.js'), { buildNews } = require(dir + 'index.js');
-  const realFetch = globalThis.fetch, warn = console.warn, asked = []; let up = true; console.warn = () => {};
-  globalThis.fetch = async (url, { headers, body }) => {
-    const q = JSON.parse(body), luna = url === 'https://api.openai.com/v1/chat/completions'; asked.push([luna ? 'openai' : url, headers.authorization, q]);
-    return luna && !up ? { ok: false, status: 400 } : { ok: true, json: async () => ({ model: q.model, choices: [{ message: { content: typeof q.messages[0].content === 'string' ? '🗞 <b>Що нового</b>' : '{"amount": 50}' } }] }) };
+  const { chain, askReaders } = require(dir + 'readers.js'), { createDecide, top } = require(dir + 'decide.js'), { createReplies } = require(dir + 'replies.js'), { createModeration } = require(dir + 'moderate.js'), { buildNews } = require(dir + 'index.js');
+  const realFetch = globalThis.fetch, warn = console.warn, AI = 'https://api.openai.com/v1/', DS = 'https://api.deepseek.com/chat/completions'; let asked = [], up = true, says = {}, decline = [], words = '{"amount": 50}'; console.warn = () => {};
+  globalThis.fetch = async (url, { headers, body, signal }) => { // says: { [question]: p | { [value]: p } }, what the Decisions API answers; decline: the questions it does not; words: what a chat answers
+    assert.ok(signal instanceof AbortSignal, 'nobody waits for ever'); const q = JSON.parse(body); asked.push([url, headers.authorization, q]); if (url.startsWith(AI) && !up) return { ok: false, status: 429, json: async () => ({ error: { code: 'rate_limit_exceeded' } }) };
+    if (url === `${AI}decisions`) return { ok: true, json: async () => ({ model: q.model, usage: { input_tokens: 77 }, answers: odd ?? q.questions.map(({ type, name, choices }) => (decline.includes(name) ? { type: 'refusal', name } : type === 'predicate' ? { type, name, probability: says[name] ?? 0.02 }
+      : { type, name, choice: top(says[name])[0], confidence: 0.9, probabilities: choices.map(({ value }) => ({ value, probability: says[name][value] ?? 0 })) })) }) };
+    return { ok: true, json: async () => ({ model: q.model, usage: { prompt_tokens: 9, completion_tokens: 3 }, choices: [{ message: { content: typeof q.messages[0].content === 'string' ? '🗞 <b>Що нового</b>' : words } }] }) };
   };
+  let odd = null; // the answers themselves, when they are not what the API promises
+  const env = { OPENAI_API_KEY: 'o', DEEPSEEK_API_KEY: 'd' }, png = { image: Buffer.from([0]), mime: 'image/png' }, reset = (o = {}) => { asked = []; ({ up = true, says = {}, decline = [], words = '{"amount": 50}', odd = null } = o); };
   try {
-    const env = { OPENAI_API_KEY: 'o', DEEPSEEK_API_KEY: 'd' }, parts = [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } }, { type: 'text', text: 'read' }];
-    let r = await askReaders(chain(env), parts); assert.deepEqual([r.fields.amount, r.meta.reader, r.meta.model, r.meta.tried, asked.length], [50, 'openai', 'gpt-6-luna', [], 1]);
-    assert.equal(asked[0][1], 'Bearer o'); assert.deepEqual(asked[0][2], { model: 'gpt-6-luna', messages: [{ role: 'user', content: parts }], reasoning_effort: 'low' }); // no temperature: it sets its own
-    up = false; r = await askReaders(chain(env), parts); assert.deepEqual([r.meta.reader, r.meta.tried, asked[2][0], asked[2][1], asked[2][2].temperature], ['deepseek', ['openai: HTTP 400'], 'https://api.deepseek.com/chat/completions', 'Bearer d', 0]);
-    r = await askReaders(chain({ ...env, OPENAI_API_KEY: '' }), parts); assert.deepEqual([r.meta.reader, r.meta.tried, asked.length], ['deepseek', [], 4]); // no key: not even tried
-    const news = buildNews({ ...env, SPACES_KEY: 'none' }); assert.equal((await news.write([{ message: 'x' }])).writer, 'deepseek'); up = true; assert.equal((await news.write([{ message: 'x' }])).writer, 'openai');
+    { // reading
+      const seen = [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } }, { type: 'text', text: '{"a":1}' }, { type: 'text', text: 'read' }], parts = [png, { a: 1 }, 'read'];
+      let r = await askReaders(chain(env), parts); assert.deepEqual([r.fields.amount, r.meta.reader, r.meta.model, r.meta.tried, asked.length], [50, 'openai', 'gpt-6-luna', [], 1]);
+      assert.equal(asked[0][1], 'Bearer o'); assert.deepEqual(asked[0][2], { model: 'gpt-6-luna', messages: [{ role: 'user', content: seen }], reasoning_effort: 'low' }); // no temperature: it sets its own
+      reset({ up: false }); r = await askReaders(chain(env), parts); assert.deepEqual([r.meta.reader, r.meta.tried, asked[1][0], asked[1][1], asked[1][2].temperature, 'thinking' in asked[1][2]], ['deepseek', ['openai: HTTP 429'], DS, 'Bearer d', 0, false]);
+      reset(); r = await askReaders(chain({ ...env, OPENAI_API_KEY: '' }), parts); assert.deepEqual([r.meta.reader, r.meta.tried, asked.length], ['deepseek', [], 1]); // no key: not even tried
+    }
+    { // judging: a yes or a no as a probability, a list as one for each value
+      const decide = createDecide(env), Q = { rude: 'Is it rude?', kind: { ask: 'Which one?', of: { a: 'the first', b: 'the second' } } }, parts = ['A reply.', { reply: 'х' }, png];
+      reset({ says: { rude: 0.3, kind: { a: 0.2, b: 0.8 } } }); let r = await decide(parts, Q); assert.deepEqual(r.answers, { rude: 0.3, kind: { a: 0.2, b: 0.8 } }); assert.deepEqual([r.meta.reader, r.meta.model, r.meta.tokens, r.meta.tried, asked.length], ['openai', 'gpt-6-luna', { in: 77 }, [], 1]); assert.deepEqual(top(r.answers.kind), ['b', 0.8]);
+      assert.deepEqual(asked[0], [`${AI}decisions`, 'Bearer o', { model: 'gpt-6-luna', input: [{ role: 'user', content: [{ type: 'input_text', text: 'A reply.' }, { type: 'input_json', data: { reply: 'х' } }, { type: 'input_image', image_url: 'data:image/png;base64,AA==' }] }],
+        questions: [{ type: 'predicate', name: 'rude', instructions: 'Is it rude?' }, { type: 'choice', name: 'kind', instructions: 'Which one?', choices: [{ value: 'a', description: 'the first' }, { value: 'b', description: 'the second' }] }] }]);
+      // it fails, or declines one of them: DeepSeek gets all of them, in words; a list comes back as numbers that make 1, or as the value itself
+      for (const o of [{ up: false }, { says: { rude: 0.3, kind: { a: 1 } }, decline: ['rude'] }]) { reset({ ...o, words: '{"rude": 0.9, "kind": {"a": 0.3, "b": 0.1}}' }); r = await decide(parts, Q); assert.deepEqual(r.answers, { rude: 0.9, kind: { a: 0.3 / 0.4, b: 0.1 / 0.4 } }); assert.deepEqual([r.meta.reader, r.meta.tried, asked.length], ['deepseek', [o.up === false ? 'openai: HTTP 429 rate_limit_exceeded' : 'openai: declined rude'], 2]); }
+      const text = asked[1][2].messages[0].content.at(-1).text; for (const w of ['Is it rude?', 'Which one?', '"a": the first', '"b": the second', 'JSON only']) assert.ok(text.includes(w), w); assert.deepEqual(asked[1][2].messages[0].content.slice(0, 3).map((p) => p.type), ['text', 'text', 'image_url']); assert.deepEqual(asked[1][2].thinking, { type: 'disabled' }); // (somebody waits)
+      // an answer that is none: a list without numbers, a word for a number, a question left out
+      const fine = { type: 'predicate', name: 'rude', probability: 0.1 }; for (const bad of [[fine, { type: 'choice', name: 'kind', choice: 'a', probabilities: [] }], [{ ...fine, probability: 'unknown' }, { type: 'choice', name: 'kind', choice: 'a', probabilities: [{ value: 'a', probability: 1 }] }], [fine], []]) { reset({ odd: bad, words: '{"rude": 0.2, "kind": "b"}' }); r = await decide(parts, Q); assert.deepEqual([r.answers.rude, top(r.answers.kind)[0], r.meta.reader, r.meta.tried], [0.2, 'b', 'deepseek', ['openai: no numbers']], JSON.stringify(bad)); }
+      reset({ up: false, words: '{"rude": 0, "kind": "b"}' }); assert.deepEqual((await decide(parts, Q)).answers, { rude: 0, kind: { a: 0, b: 1 } });
+      for (const bad of ['{"rude": 0.9}', '{"rude": "yes", "kind": "a"}', '{"rude": 7, "kind": "a"}', '{"rude": 0.1, "kind": {"c": 1}}', '{"rude": 0.1, "kind": {"a": "much"}}', 'no idea']) { reset({ up: false, words: bad }); r = await decide(parts, Q); assert.equal(r.answers, null, bad); assert.match(r.meta.tried.at(-1), /^deepseek: no (numbers|JSON)$/, bad); }
+      reset(); r = await createDecide({})(parts, Q); assert.deepEqual([r.answers, r.meta.tried, asked.length], [null, [], 0]); // no keys at all: it says so and does not throw
+    }
+    { // typed replies: turned away only when it is sure, let through when nobody can judge; a landmark
+      const { check, landmark } = createReplies({ decide: createDecide(env) }), ask = { question: 'Which building?', message: 'школа 17' };
+      reset(); assert.deepEqual(await check(ask), { verdict: 'accept', commercial: false, kind: undefined }); assert.deepEqual(asked[0][2].questions.map((q) => q.name), ['junk', 'off_topic']); assert.deepEqual(asked[0][2].input[0].content[1].data, { bot_question: 'Which building?', reply: 'школа 17' });
+      for (const [p, verdict] of [[{ junk: 0.65, off_topic: 0.75 }, 'accept'], [{ junk: 0.9 }, 'junk'], [{ off_topic: 0.9 }, 'off_topic'], [{ junk: 0.9, off_topic: 0.95 }, 'junk']]) { reset({ says: p }); assert.equal((await check(ask)).verdict, verdict, JSON.stringify(p)); }
+      reset({ says: { commercial: 0.8, kind: { feature: 0.1, bug: 0.7, feedback: 0.2 } } }); assert.deepEqual(await check({ ...ask, commercial: true, kind: true }), { verdict: 'accept', commercial: true, kind: 'bug' }); reset({ says: { commercial: 0.6 } }); assert.equal((await check({ ...ask, commercial: true })).commercial, false);
+      reset({ up: false, words: 'hm' }); assert.deepEqual(await check(ask), { verdict: 'accept' }); assert.equal(await landmark({ request: 'театр', osm: null }), null);
+      for (const [p, is, maybe] of [[0.88, true, false], [0.5, false, true], [0.2, false, false]]) { reset({ says: { landmark: p } }); assert.deepEqual(await landmark({ request: 'театр', osm: null }), { p, is, maybe }); } assert.deepEqual(asked[0][2].input[0].content[1].data, { request: 'театр', osm_object: 'not found' }); reset(); await check({ question: 'x', message: '' }); assert.equal(asked.length, 0);
+    }
+    { // artwork: the picture as a whole and each rule, the worst answer decides
+      const { check } = createModeration({ decide: createDecide(env) });
+      for (const [p, verdict, reason] of [[{ fit: 0.95 }, 'ok', null], [{ fit: 0.9, scam: 0.5 }, 'review', 'scam'], [{ fit: 0.6, scam: 0.22, politics: 0.22 }, 'review', null], [{ fit: 0.9, drugs: 0.93, scam: 0.4 }, 'reject', 'drugs'], [{ fit: 0.1 }, 'reject', null]]) { reset({ says: p }); const r = await check(png.image, 'image/png', { what: 'Кав’ярня' }); assert.deepEqual([r.verdict, r.reason], [verdict, reason]); assert.match(r.why, /^acceptable [01]\.\d\d$/); assert.equal(r.meta.reader, 'openai'); }
+      assert.deepEqual(asked[0][2].input[0].content.map((c) => c.type), ['input_text', 'input_image', 'input_json']); reset({ up: false, words: '{}' }); assert.deepEqual([(await check(png.image, 'image/png')).verdict, (await check(png.image, 'image/png')).p], ['review', null]);
+    }
+    { // a donation: one look reads it, another judges what was read; what the reader itself says of "genuine" counts for nothing
+      const jar = { title: 'На матеріали', owner: 'Олександр З.', iban: 'UA743220010000026209329368928' }, { read, judge } = createProof({ readers: chain(env), decide: createDecide(env), jar }), words = JSON.stringify({ is_payment: true, amount: 50, datetime: kyivNow(), recipient: null, text: 'Банку поповнено', genuine: 1, same: 1, to_jar: 1 }), when = { min: 50, createdAt: new Date(Date.now() - 3600e3).toISOString() };
+      reset({ words, says: { genuine: 0.95, same: 0.9, to_jar: 0.93 } }); let r = await read(png.image, 'image/png'); assert.deepEqual([r.fields.genuine, r.fields.same, r.fields.to_jar, r.meta.reader, r.meta.judged, r.meta.pdf, judge(r.fields, when).verdict], [0.95, 0.9, 0.93, 'openai', 'openai', false, 'ok']); assert.deepEqual(asked.map((q) => q[0]), [`${AI}chat/completions`, `${AI}decisions`]);
+      assert.deepEqual(asked[1][2].input[0].content[2].data, { payment: { amount: 50, time: JSON.parse(words).datetime, recipient: null }, expected_jar: jar });
+      reset({ words, says: { genuine: 0.1 } }); r = await read(png.image, 'image/png'); assert.equal(judge(r.fields, when).verdict, 'unreadable');
+      const mute = createProof({ readers: chain(env), decide: createDecide({}), jar }); reset({ words }); r = await mute.read(png.image, 'image/png'); assert.deepEqual([r.fields.genuine, r.fields.to_jar, r.meta.judged, mute.judge(r.fields, when).verdict], [null, null, null, 'unsure']); // nobody to judge: a person does
+      reset({ up: false, words: JSON.stringify({ ...JSON.parse(words), genuine: 0.92, same: 0.9, to_jar: 0.91 }) }); r = await read(png.image, 'image/png'); assert.deepEqual([r.meta.reader, r.meta.judged, r.meta.tried, judge(r.fields, when).verdict], ['deepseek', 'deepseek', ['openai: HTTP 429', 'judge openai: HTTP 429 rate_limit_exceeded'], 'ok']); // DeepSeek does both
+    }
+    reset({ up: false }); const news = buildNews({ ...env, SPACES_KEY: 'none' }); assert.equal((await news.write([{ message: 'x' }])).writer, 'deepseek'); up = true; assert.equal((await news.write([{ message: 'x' }])).writer, 'openai');
     assert.match(asked.at(-1)[2].messages[0].content, /Lunacharka – Луначарка[^]*Коміти:\n- x$/); // the commits name places in Latin letters: a guess once made it «міст Луначарського»
     assert.deepEqual([asked.at(-1)[2].model, asked.at(-1)[2].reasoning_effort, 'temperature' in asked.at(-1)[2]], ['gpt-6-luna', 'high', false]);
   } finally { globalThis.fetch = realFetch; console.warn = warn; }

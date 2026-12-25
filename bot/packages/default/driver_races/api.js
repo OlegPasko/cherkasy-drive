@@ -1,8 +1,8 @@
 // Everybody's table of the city races: names, the best time of each player per circuit and car, and the way it was driven. No database: small files in
 // Spaces, and the name of a file is the index – a listing of a board comes sorted by the time, so two finishes at once never lose each other.
-//   createApi({ store, circuits, judge, salt?, now?, rnd? }) -> api
+//   createApi({ store, circuits, decide, salt?, now?, rnd? }) -> api
 //     store: spaces.js with a prefix of its own; circuits(fresh?) -> Promise<[track]> (joinTracks() of the game, from the site; fresh: ask it again, a race
-//     came from a circuit laid anew); judge(question) -> Promise<{ fields: { ok, why } | null, meta }> (readers.js askReaders); salt: for the hash that stands for an address
+//     came from a circuit laid anew); decide(parts, questions) -> Promise<{ answers | null, meta }> (driver_bot/decide.js); salt: for the hash that stands for an address
 //     api.boards(me?) -> { ok, boards: { '<track>.<car>': { n (players), top: [[name, ms, at (s), id], … TOP], me: [place, ms] | null } }, name? (his, as it is now | null) }
 //     api.run({ player: { id, token }, name?, run }, ip ('': not known, then only the day has a limit)) -> { ok, name, better (than his own best until now), board } | { ok: false, why, free? }
 //       run: { track, rev, car, time (s), laps, late, trace }; a player the table does not know yet needs a name with his first race
@@ -22,13 +22,13 @@
 // once for ever (the verdict is kept), and at most PER_HOUR times from an address and PER_DAY in all.
 import crypto from 'node:crypto';
 import { checkRun } from './check.js';
-import { tidy, fold, ruleOut, variants, ask } from './names.js';
+import { tidy, fold, ruleOut, variants, about, said, RULES } from './names.js';
 
-export const TOP = 10, PER_HOUR = 30, PER_DAY = 1500; // (a school class behind one address; a name costs some 500 tokens)
+export const TOP = 10, PER_HOUR = 30, PER_DAY = 1500; // (a school class behind one address)
 const FRESH = 20e3, KNOWN = 60e3, ENDED = 60e3; // ms a listing, a name is good for; a request that began so long ago has ended (30 s is its limit)
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex'), CARS = ['cybertruck', 'roadster'], ms = (t) => Math.round(t * 1000), no = (why, more) => ({ ok: false, why, ...more });
 
-export function createApi({ store, circuits, judge, salt = '', now = Date.now, rnd = Math.random }) {
+export function createApi({ store, circuits, decide, salt = '', now = Date.now, rnd = Math.random }) {
   const lists = new Map(), names = new Map(), dir = (T, car) => `runs/${T.id}.${T.rev}.${car}/`, json = { type: 'application/json' }; let marks = null;
 
   async function rows(T, car, fresh = false) { // the board as it is: a row a player, the fastest first
@@ -84,11 +84,9 @@ export function createApi({ store, circuits, judge, salt = '', now = Date.now, r
     };
     let stop = await over(0); if (stop) return stop;
     await store.put(`${mine}${Math.floor(rnd() * 36 ** 8).toString(36)}`, ''); stop = await over(1); if (stop) return stop; // (many at once: each has left its mark before it counts)
-    const { fields, meta } = await judge(ask(name));
-    console.log('[name]', JSON.stringify({ ok: fields?.ok, why: fields?.why, by: meta.reader, ms: meta.ms, tokens: meta.tokens, tried: meta.tried })); // (never the name)
-    if (typeof fields?.ok !== 'boolean') return 'busy';
-    const why = fields.ok ? null : fields.why === 'ad' ? 'ad' : 'rude';
-    await store.put(file, JSON.stringify({ ok: fields.ok, why, by: meta.reader, at: now() }), json); return why;
+    const { answers, meta } = await decide(about(name), RULES), why = answers ? said(answers) : 'busy';
+    console.log('[name]', JSON.stringify({ why, p: answers, by: meta.reader, ms: meta.ms, tokens: meta.tokens, tried: meta.tried })); // (never the name)
+    if (answers) await store.put(file, JSON.stringify({ ok: !why, why, by: meta.reader, at: now() }), json); return why;
   }
   async function setName({ id, hash, rec }, raw, ip) { // -> { name } | { why, free? }
     const name = tidy(raw), bad = ruleOut(name), f = fold(name); if (bad) return { why: bad };

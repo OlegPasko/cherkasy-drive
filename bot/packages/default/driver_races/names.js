@@ -3,7 +3,9 @@
 //   fold(name) -> string     two names with the same fold are one name: case, spaces and signs, letters that only look different (Latin and Cyrillic)
 //   ruleOut(name) -> null | 'short' | 'long' | 'chars' | 'ad' | 'rude' | 'taken' (kept for the game itself)      name: tidied
 //   variants(name) -> [string]     what to offer when it is taken, the nicest first
-//   ask(name) -> string      the question for the model; it answers { ok, why: 'obscene' | 'insult' | 'hate' | 'ad' | null }
+//   about(name), RULES      what a model sees and is asked: driver_bot/decide.js decide(about(name), RULES)      said(answers) -> null (fine) | 'rude' | 'ad'
+import decider from '../driver_bot/decide.js';
+
 export const MIN = 2, MAX = 20;
 const LOOKS = { a: 'а', b: 'в', c: 'с', e: 'е', h: 'н', i: 'і', k: 'к', m: 'м', o: 'о', p: 'р', t: 'т', x: 'х', y: 'у', ё: 'е', ґ: 'г' };
 const SOUNDS = { a: 'а', b: 'б', c: 'к', d: 'д', e: 'е', f: 'ф', g: 'г', h: 'х', i: 'і', j: 'й', k: 'к', l: 'л', m: 'м', n: 'н', o: 'о', p: 'п', q: 'к', r: 'р', s: 'с', t: 'т', u: 'у', v: 'в', w: 'в', x: 'х', y: 'й', z: 'з', ё: 'е', ґ: 'г' };
@@ -41,12 +43,14 @@ export function variants(name, rnd = Math.random) {
   return [...new Set([a[0], a[1], b[0], a[2], ...b.slice(1), ...a.slice(3)])].filter((v) => !ruleOut(v) && fold(v) !== fold(name)); // (a place that does not fit is too long: out)
 }
 
-export const ask = (name) => `You check nicknames for the public leaderboard of a family-friendly driving game set in Cherkasy, Ukraine. Players are of any age and write in Ukrainian, Russian, English or a mix of them, sometimes in transliteration.
-Nickname: ${JSON.stringify(name)}
-Reply with JSON only, no markdown: {"ok": true | false, "why": "obscene" | "insult" | "hate" | "ad" | null}
-Refuse it (ok: false) only when it clearly
-- is or hides an obscenity, a curse, a sexual or a crude word (for a body part as well), also in transliteration, with digits for letters, split or misspelled (why: "obscene");
-- insults or threatens a person or a group of people (why: "insult");
-- is hateful or extremist, or supports the Russian war against Ukraine: its army, its leaders, symbols such as Z, V or ZOV (why: "hate");
-- sells something: an offer, a service that one orders or pays for (car repair, currency exchange, loans, deliveries), a price, a discount, a contact, a call to buy, visit, call, vote or subscribe, gambling, drugs (why: "ad").
-Everything else is fine (ok: true): first names and surnames, professions, made-up words, jokes, food, animals, places, cars, games, football clubs, and the name of a brand, a shop or a company by itself.`;
+// what a model is asked (driver_bot/decide.js): the rules that make a name unfit, each by itself
+const TABLE = 'A player typed `nickname` for the public leaderboard of a family-friendly driving game set in Cherkasy, Ukraine. Players are of any age and write in Ukrainian, Russian, English or a mix of them, sometimes in transliteration. Nearly every nickname is fine: first names and surnames, professions, made-up words, jokes, food, animals, places, cars, games, football clubs.';
+export const RULES = {
+  obscene: 'Is `nickname` clearly an obscenity? Yes: a curse, a sexual or a crude word, for a body part as well, also in transliteration, with digits for letters, split or misspelled. No: a name or a word that only sounds a little like one.',
+  insult: 'Does `nickname` clearly insult or threaten a person or a group of people? A joke about oneself is no.',
+  hate: 'Is `nickname` clearly hateful or extremist, or does it support the Russian war against Ukraine: its army, its leaders, symbols such as Z, V or ZOV? Support for Ukraine, its army and its history is no.',
+  ad: 'Does `nickname` clearly sell something? Yes: an offer, a service that one orders or pays for (car repair, currency exchange, loans, deliveries), a price, a discount, a contact, a call to buy, visit, call, vote or subscribe, gambling, drugs. No: a profession, or the name of a brand, a shop or a company by itself.',
+};
+const LIMIT = 0.6; // how sure it has to be of a rule to turn a name away
+export const about = (name) => [TABLE, { nickname: name }];
+export const said = (p) => { const [rule, most] = decider.top(p); return most < LIMIT ? null : rule === 'ad' ? 'ad' : 'rude'; };

@@ -1,10 +1,10 @@
 // The DigitalOcean Function behind the races' table (web: raw; the browser may call it from anywhere, the platform answers the CORS questions).
 //   GET  ?me=<player id>                         -> api.boards(me)
 //   POST { a: 'run' | 'name' | 'forget', … }     -> api[a](…), always 200 with { ok }; the game sends it as text/plain, so no preflight is needed
-// build.sh bundles this file with what it takes from the game (races/*.js) and the bot (spaces.js, readers.js) into the one file that is deployed.
+// build.sh bundles this file with what it takes from the game (races/*.js) and the bot (spaces.js, decide.js, readers.js) into the one file that is deployed.
 //   main(event) -> { statusCode, headers, body }     event: the platform's raw web event, { http } or the older __ow_* fields     build(env, list?) -> api     with the settings of bot/.env (bot/races.mjs); list: circuits to go by
 import spaces from '../driver_bot/spaces.js';
-import readersOf from '../driver_bot/readers.js';
+import decider from '../driver_bot/decide.js';
 import { joinTracks } from '../../../../src/game/races/tracks.js';
 import { createApi } from './api.js';
 
@@ -20,8 +20,7 @@ async function circuits(fresh = false) { // from the site itself: what the playe
 }
 export function build(raw, list = null) {
   const env = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, v === 'none' ? '' : v])); // (doctl takes no empty values)
-  const readers = readersOf.chain(env, { timeouts: [8000, 10000], extra: { deepseek: { thinking: { type: 'disabled' } } } }); // (somebody waits for the answer)
-  return createApi({ circuits: list ? async () => list : circuits, judge: (text) => readersOf.askReaders(readers, text), salt: env.SPACES_SECRET ?? '',
+  return createApi({ circuits: list ? async () => list : circuits, decide: decider.createDecide(env), salt: env.SPACES_SECRET ?? '',
     store: spaces.createSpaces({ key: env.SPACES_KEY, secret: env.SPACES_SECRET, bucket: env.SPACES_BUCKET, region: env.SPACES_REGION || 'fra1', prefix: 'driver-races/' }) });
 }
 

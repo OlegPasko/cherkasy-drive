@@ -14,7 +14,7 @@ from Telegram, and the answer lands in the same issue.
 | 📣 Білборд (alone) | 1000 грн | `ad-billboard` | the same |
 | 📣 Бус (the traffic vans' livery) | 2000 грн | `ad-van` | the same |
 | 📣 Повітряна куля | 10 000 грн | `ad-balloon` | the same |
-| 💡 Ідея або відгук | free | `feature` / `bug` / `feedback` (Jev sorts it) | a message only |
+| 💡 Ідея або відгук | free | `feature` / `bug` / `feedback` (the bot sorts it) | a message only |
 | 📋 Мої заявки | – | – | the list, status, "write into the request", ✅/✏️ |
 
 Every request also gets `telegram`.
@@ -32,22 +32,24 @@ There is no payment processing.
    - the comment to write: `Драйвер #N`.
 2. The player sends a screenshot or a receipt (a PDF or an image).
    - The player first sees "🔎 Аналізуємо платіж…".
-   - A model **only reads it** (`proof.js`): sum, date and time, recipient, comment, receipt id, transcription.
+   - A model **reads it** (`proof.js`): sum, date and time, recipient, comment, receipt id, transcription.
      - **OpenAI `gpt-6-luna`** runs first, with little reasoning. **DeepSeek `deepseek-flash`** is the fallback on a
        timeout, an HTTP error or broken JSON.
      - Images go in as images. For a PDF, its text layer is pulled out in the function (`unpdf`) and sent as text.
-     - The issue comment records which model read it, the time, the tokens, the reasoning tokens and the failed
-       attempts.
-   - Jev **judges it**: is it a completed payment (not a form, a jar page or a shop order), and is it to our jar? Our jar
-     is recognised by title, owner, or the IBAN `UA74 3220 0100 0002 6209 3293 6892 8`, which also works for PrivatBank
-     and other banks. The IBAN, or the exact title in «quotes» beside the word "банка" (all that monobank's own operation
-     screen shows), settles the jar in code; Jev alone rates a bare title at only ~0.55.
+     - The issue comment records which model read it, the time, the tokens, the reasoning tokens, who judged it and the
+       failed attempts.
+   - Then **a second look at the same picture judges what was read** (`decide.js`): is it a completed payment (not a form,
+     a jar page or a shop order), is it one payment (not the sum of one operation of a list with the recipient of
+     another), and is it to our jar? Our jar is recognised by title, owner, or the IBAN
+     `UA74 3220 0100 0002 6209 3293 6892 8`, which also works for PrivatBank and other banks. The IBAN, or the exact title
+     in «quotes» beside the word "банка" (all that monobank's own operation screen shows), settles the jar in code when it
+     stands as the recipient; in a comment it proves nothing.
    - Code checks the plain facts:
      - the sum ≥ the minimum; partial donations add up;
      - the time is not before the request, compared as Kyiv wall clock with 3 h of slack (a phone shows its own zone);
      - the same receipt is never counted twice (`proofs/<key>.json`).
 3. The outcome:
-   - **Sure (≥ 0.9 on both; ≥ 0.8 "genuine" once the jar is settled by IBAN or title)**: `donation-ok`, a comment with the facts, and the player is thanked.
+   - **Sure (genuine and to our jar ≥ 0.9, ≥ 0.8 "genuine" once the jar is settled by IBAN or title; one payment ≥ 0.7)**: `donation-ok`, a comment with the facts, and the player is thanked.
    - **Unsure** (e.g. only the "Банку поповнено" screen, where the title is generic): the bot asks for the bank
      **receipt** (квитанція).
    - **Still unsure, unreadable twice, or no model could read it**: `donation-review`, a comment, the proof is copied
@@ -64,18 +66,17 @@ Flows:
   - The place can be an address, a Google Maps link, coordinates or a Telegram location.
   - The first screen shows the Zhuzhoma shot as the example.
   - On submit the bot looks the object up in OSM (Nominatim: name, type, `wikidata` / `wikipedia` / `heritage` tags)
-    and asks Jev whether it is a city landmark. At 0.6 or above the issue gets `landmark` and a note with the OSM and
+    and asks the model whether it is a city landmark. At 0.6 or above the issue gets `landmark` and a note with the OSM and
     Wikipedia links; between 0.4 and 0.6 it gets a "Можливо, лендмарк – перевірте" note. A landmark also gets a badge on
     the game's maps (`src/world/cherkasy/places.js`). The whole job is in `docs/improve-object.md`.
 - **Ad.** A format, then an exact point (with a how-to for copying a Google Maps point), then what is advertised and
   the website, then optional photos and logo, then the customer's own artwork (optional), then confirm.
   - The van and the balloon skip the point (vans drive all over the city).
-  - **Artwork moderation** (`moderate.js`). A vision model (the proof readers: GPT-6 Luna, then DeepSeek) only
-    describes the picture: the scene, every piece of text, symbols and people. Jev then judges whether it is fit for a
-    family-friendly game:
+  - **Artwork moderation** (`moderate.js`). Of the picture itself it is asked whether it is fit for a family-friendly
+    game, and whether it breaks each of the rules: sexual, violence, hate, drugs or betting, politics or calls to action,
+    scam. The worst answer decides how likely the picture is fit:
     - at 0.75 or above it is accepted;
-    - at 0.25 or below it is turned away with the reason (sexual, violence, hate, drugs or betting, politics or calls to
-      action, scam);
+    - at 0.25 or below it is turned away with the reason;
     - anything in between, a non-raster file or a checker outage is accepted, and the issue gets `art-review`.
     Each image is kept in `art/<chat>/<draft>/` with a `.json` verdict beside it, and the issue shows all of them,
     rejected ones marked ⛔.
@@ -120,7 +121,7 @@ Telegram ──webhook──┐                                   ┌── GitH
                     ├─> DO Function default/driver_bot ─┤
 GitHub  ──webhook───┘   (nodejs:24, web: raw)           └── Spaces: sessions/<chat>.json, issues/<n>.json, media/…, static/…
                                  │
-                                 └─> TypeSafe Jev: guardrail on every typed reply
+                                 └─> OpenAI gpt-6-luna, then DeepSeek: judges every typed reply, proof and artwork
 ```
 
 Code in `packages/default/driver_bot/`:
@@ -133,18 +134,23 @@ Code in `packages/default/driver_bot/`:
 - `bot.js` – the step machine, the drafts, issue creation, "my requests" and the GitHub events.
 - `texts.js` – all copy, the prices and the labels.
   - `JAR` and `DONATE` hold the jar link, IBAN and the wording.
-- `proof.js` – donation proofs: the read (GPT-6 Luna → DeepSeek, PDFs via `unpdf`), the Jev judgement, the amount and
+- `proof.js` – donation proofs: the read (GPT-6 Luna → DeepSeek, PDFs via `unpdf`), the judgement, the amount and
   time checks. This is the one npm dependency (`unpdf`); DO installs it on deploy.
-- `jev.js` – the guardrail on typed replies:
-  - one Choice decides accept / off_topic / junk;
-  - a Noul asks "is this a business?" in the free-improvement flow;
-  - a Choice sorts feature / bug / feedback.
+- `decide.js` – every judgement, for both functions: typed questions about a text, data or a picture, answered with
+  probabilities by OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions) (`POST /v1/decisions`,
+  `gpt-6-luna`). When it fails or declines a question, DeepSeek answers the same questions in JSON.
+- `replies.js` – what a typed reply is:
+  - junk, or nothing to do with the question (a yes or a no each);
+  - "is this a business?" in the free-improvement flow;
+  - feature / bug / feedback;
+  - and whether the object of a request is a landmark.
 
-  If Jev fails, the reply is accepted.
+  If nobody can judge, the reply is accepted.
+- `moderate.js` – the rules for ad artwork.
 - `place.js` – Google Maps links (including short links), coordinates, the Cherkasy box, and the deep links from the
   game.
 - `spaces.js` – S3 SigV4 without dependencies.
-- `readers.js` – the models that read (GPT-6 Luna, then DeepSeek), shared with `driver_races`.
+- `readers.js` – the models that read and answer in JSON (GPT-6 Luna, then DeepSeek).
 - `tg.js`, `gh.js` – thin API wrappers.
 
 State:
@@ -172,7 +178,7 @@ game ──GET ?me=<id>──────────────────┐
   up, by the recording that comes with the race. An honest race must never fail it: it follows every count the game may have
   had, and allows for an arch that stands a little along the road (`ASIDE` in the game's `run.js`: the server knows only the map's place).
 - `names.js` – 2 to 20 letters; one name for all its spellings (`Олег` = `ОЛEГ` with a Latin E); obscenities, addresses and
-  phone numbers are refused by plain rules, the rest is judged by a model once and the verdict is kept (under a hash: a name
+  phone numbers are refused by plain rules, the rest is judged by a model (`decide.js`) once and the verdict is kept (under a hash: a name
   is only in its player's own files, not in the logs either). A name forbidden by hand is a file of its own, `banned/<hash>`. A brand's name alone is fine, an offer is not.
 - Leaving is one small file, `gone/<id>` (a random id, nothing else): from then on he is in no table and his name is free. His
   files go right after it, and once more with the looks at the tables until nothing of him is left a minute later: what could
@@ -217,6 +223,7 @@ doctl serverless deploy bot --include default/driver_races   # only the races' t
 node bot/setup.mjs                            # Telegram webhook/commands, labels, GitHub webhook, example shot
 node tests/bot.test.mjs                       # flows against fakes
 node tests/raceapi.test.mjs                   # the races' table against fakes
+node bot/examples.mjs                         # how the real models judge the labelled examples: after a change to a question, a limit or a model
 node bot/broadcast.mjs --status               # news subscribers and the last post (see docs/news.md)
 doctl serverless activations logs --function driver_bot --follow   # live logs
 ```

@@ -80,7 +80,7 @@ Make one module per object: `src/world/cherkasy/<name>.js`, modelled on `khimiki
 ## 5. Put it on the maps: a landmark gets a badge, anything else a grey outline
 
 On an improvement request the bot looks the object up in OpenStreetMap (name, type, `wikidata` / `wikipedia` /
-`heritage` / `historic` tags) and asks Jev whether it is a landmark:
+`heritage` / `historic` tags) and asks the model whether it is a landmark:
 
 - at 0.6 or above, the issue gets the `landmark` label and a note with the OSM and Wikipedia links;
 - between 0.4 and 0.6, it gets only a "Можливо, лендмарк – перевірте" note.

@@ -1,7 +1,7 @@
 // The bot's brain: a small step machine per chat. A request is drafted in the session (Spaces), becomes a GitHub
 // issue on submit, and a marker in Spaces ('issues/<n>.json': the chat id) lets GitHub events find their way back. The
 // issues are public: they carry no names and no chat ids (Oleg gets the player's @username in his "🆕 #N" message).
-//   createBot({ tg, gh, store, jev, proof, moderate?, adminChat?, gameUrl?, geo? (geo.js; tests pass a fake) }) -> { onUpdate(update), onGitHub(event, payload) }
+//   createBot({ tg, gh, store, replies, proof, moderate?, adminChat?, gameUrl?, geo? (geo.js; tests pass a fake) }) -> { onUpdate(update), onGitHub(event, payload) }
 //   the issue marker { chat, kind, at?: [lat, lon, road] } also feeds the "look in the game" button (gameUrl?at=…&road=…)
 //   session (store 'sessions/<chat>.json'): { step, draft: { kind, id, where, desc, what, text, note, back }, ctx, issues: [n],
 //     paid: { [n]: UAH counted so far }, mid: a random id for this chat's public files (their URLs go into the issues) }
@@ -49,7 +49,7 @@ const STEPS = {
 const MENU_KB = [[{ text: T.PLAY_BTN, url: 'https://driver.ck.ua/' }], [btn('🏠 Покращити об\'єкт', 'imp')], [btn('📣 Реклама в грі', 'ad')], [btn('💡 Ідея або відгук', 'fb')], [btn('📋 Мої заявки', 'my')]];
 const menuKb = (s) => [...MENU_KB, [s?.sub ? btn(T.NEWS_OFF, 'nw:0') : btn(T.NEWS_ON, 'nw:1')]];
 
-function createBot({ tg, gh, store, jev, proof, moderate = null, adminChat = null, gameUrl = 'https://driver.ck.ua/', geo = GEO }) {
+function createBot({ tg, gh, store, replies, proof, moderate = null, adminChat = null, gameUrl = 'https://driver.ck.ua/', geo = GEO }) {
   const { geocode, reverse, gameLink, feature } = geo;
   // ---- where a request is, for the game link: a pin gets its street, a typed address gets a point
   async function locate(where) {
@@ -84,7 +84,7 @@ function createBot({ tg, gh, store, jev, proof, moderate = null, adminChat = nul
   const mediaDir = (c) => `media/${mid(c)}/${c.s.ctx?.media || c.s.draft?.id || 'loose'}/`;
   const photosOf = async (c) => (await store.list(mediaDir(c))).map((k) => store.url(k));
   const artDir = (c) => `art/${mid(c)}/${c.s.draft?.id || 'loose'}/`;
-  const artOf = async (c) => { // [{ url, verdict, reason, p, desc, meta }] in upload order
+  const artOf = async (c) => { // [{ url, verdict, reason, p, why, meta }] in upload order
     const keys = (await store.list(artDir(c))).filter((k) => k.endsWith('.json')).sort();
     return (await Promise.all(keys.map((k) => store.getJSON(k)))).filter(Boolean);
   };
@@ -122,13 +122,12 @@ function createBot({ tg, gh, store, jev, proof, moderate = null, adminChat = nul
     return go(c, 'imp_desc');
   }
 
-  // ---- a landmark? the OSM object at the place (name, type, wikidata / heritage tags) and Jev's judgement over it
-  const LANDMARK = 0.6, MAYBE = 0.4; // above: `landmark` label; in between: only a note on the issue to check
-  async function landmarkOf(d) {
+  // ---- a landmark? the OSM object at the place (name, type, wikidata / heritage tags) and a judgement over it (replies.js)
+  async function landmarkOf(d) { // `is`: the `landmark` label; `maybe`: only a note on the issue to check
     const f = feature ? await feature(d.where) : null;
     const osm = f && [f.name, f.kind, Object.entries(f.tags).map(([k, v]) => `${k}=${v}`).join(', ')].filter(Boolean).join(' | ');
-    const p = await jev.landmark?.({ request: [d.where?.text, d.desc].filter(Boolean).join(' – '), osm });
-    return p == null ? null : { p, is: p >= LANDMARK, maybe: p >= MAYBE && p < LANDMARK, f };
+    const l = await replies.landmark({ request: [d.where?.text, d.desc].filter(Boolean).join(' – '), osm });
+    return l && { ...l, f };
   }
 
   // ---- confirm & submit
@@ -156,7 +155,7 @@ function createBot({ tg, gh, store, jev, proof, moderate = null, adminChat = nul
     for (const f of Object.keys(labels)) if (d[f]) L.push(`**${labels[f]}:**`, '', d[f], '');
     if (photos.length) L.push('**Фото:**', '', ...photos.map((u) => `<img src="${u}" width="320">`), '');
     if (art.length) L.push('**Макет замовника:**', '', ...art.flatMap((a) => [`<img src="${a.url}" width="480">`, '',
-      `${ART_MARK[a.verdict]} ${a.why || ''}${a.reason ? ` · ${a.reason}` : ''}${a.desc ? ` – _${a.desc.replace(/\s+/g, ' ').slice(0, 300)}_` : ''}`,
+      `${ART_MARK[a.verdict]} ${a.why || ''}${a.reason ? ` · ${a.reason}` : ''}`,
       a.meta?.reader ? `<sub>🤖 ${a.meta.reader} · ${a.meta.model} · ${(a.meta.ms / 1000).toFixed(1)} s</sub>` : '', '']), '');
     if (k.price) L.push(`**Донат:** від ${k.price} грн у банку «${JAR.title}» – чекаємо підтвердження`, '');
     L.push('---', `Від гравця через Telegram-бот · правок: ${k.fixes}`, ...(at ? [`<!-- at:${JSON.stringify(at)} -->`] : [])); // the resolved point, for whoever builds it
@@ -202,9 +201,9 @@ function createBot({ tg, gh, store, jev, proof, moderate = null, adminChat = nul
     const { fields, meta } = await proof.read(buf, mime);
     const tk = meta.tokens || {};
     const tech = (meta.reader
-      ? `розпізнав ${meta.reader} (${meta.model}) за ${(meta.ms / 1000).toFixed(1)} с, токени ${tk.in ?? '?'} / ${tk.out ?? '?'}${tk.reasoning != null ? `, ${tk.reasoning} на роздуми` : ''}${meta.pdf ? ', текст із PDF' : ''}`
+      ? `розпізнав ${meta.reader} (${meta.model}) за ${(meta.ms / 1000).toFixed(1)} с, токени ${tk.in ?? '?'} / ${tk.out ?? '?'}${tk.reasoning != null ? `, ${tk.reasoning} на роздуми` : ''}${meta.pdf ? ', текст із PDF' : ''}, ${meta.judged ? `оцінив ${meta.judged}` : 'оцінити не вдалося'}`
       : 'жодна модель не прочитала') + (meta.tried?.length ? ` · не вдалося: ${meta.tried.join('; ')}` : '');
-    const j = await proof.judge(fields, { min: min - before, createdAt: got.issue.created_at });
+    const j = proof.judge(fields, { min: min - before, createdAt: got.issue.created_at });
     if (j.key && (await store.getJSON(`proofs/${j.key}.json`))) return tg.send(c.chat, T.PROOF_DUP);
     const facts = fields ? `${j.amount ?? '?'} грн, ${j.when || '?'} (Київ), «${fields.recipient || '?'}», коментар «${fields.comment || ''}»` : 'не розпізнано';
     const note = (head) => `${head} ${facts}. ${j.why || ''}`;
@@ -275,7 +274,7 @@ function createBot({ tg, gh, store, jev, proof, moderate = null, adminChat = nul
 
   // ---- typed input for the current step (text / place / photo captions)
   async function guard(c, q, message, extra = {}) {
-    const r = await jev.check({ question: q, message, ...extra });
+    const r = await replies.check({ question: q, message, ...extra });
     if (r.verdict === 'junk') { await tg.send(c.chat, T.JUNK); return null; }
     if (r.verdict === 'off_topic') { await tg.send(c.chat, T.OFF_TOPIC); return null; }
     return r;
@@ -295,7 +294,7 @@ function createBot({ tg, gh, store, jev, proof, moderate = null, adminChat = nul
       if (p.lat != null && !inCherkasy(p)) return tg.send(c.chat, T.OUTSIDE);
       if (p.lat == null) { // an address in words: make sure it is one
         const r = await guard(c, st.q, p.text, { commercial: st.commercial }); if (!r) return;
-        if (st.commercial && r.commercial > 0.7) return askCommercial(c, 'where', p);
+        if (r.commercial) return askCommercial(c, 'where', p);
       }
       d.where = p;
       return go(c, st.next);
@@ -303,7 +302,7 @@ function createBot({ tg, gh, store, jev, proof, moderate = null, adminChat = nul
     if (!text) return;
     if (st.input === 'text') {
       const r = await guard(c, st.q, text, { commercial: st.commercial, kind: st.kind }); if (!r) return;
-      if (st.commercial && r.commercial > 0.7) return askCommercial(c, st.field, text);
+      if (r.commercial) return askCommercial(c, st.field, text);
       d[st.field] = text;
       if (st.kind && r.kind) d.kind = r.kind;
       return go(c, st.next);
@@ -509,4 +508,4 @@ function createBot({ tg, gh, store, jev, proof, moderate = null, adminChat = nul
   return { onUpdate, onGitHub };
 }
 
-module.exports = { createBot, markOf, markKey, BOT_MARK };
+module.exports = { createBot, markOf, markKey, BOT_MARK, STEPS };
