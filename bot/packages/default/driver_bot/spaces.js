@@ -2,7 +2,7 @@
 // Holds the per-chat conversation state (private) and the photos users send (public-read, linked from the issues).
 //   createSpaces({ key, secret, bucket, region, prefix = 'driver-bot/' }) -> {
 //     get(path) -> string | null, getJSON(path) -> object | null, put(path, body, { type?, pub? }),
-//     list(path) -> [key...], del(path), url(path) -> public URL }
+//     list(path) -> [key...], entries(path) -> [{ key, at (ms, when it was written, by the storage's clock), size (bytes) }], del(path) -> bool (it is gone), url(path) -> public URL }
 //   paths are relative to `prefix`; list() returns them relative too
 const crypto = require('node:crypto');
 
@@ -46,18 +46,19 @@ function createSpaces({ key, secret, bucket, region, prefix = 'driver-bot/' }) {
       const r = await req('PUT', full(p), { body, headers });
       if (!r.ok) throw new Error(`spaces put ${p}: ${r.status} ${await r.text()}`);
     },
-    async list(p) { // pages of 1000 keys: the news subscribers ('subs/') can outgrow one
+    async list(p) { return (await this.entries(p)).map((e) => e.key).sort(); },
+    async entries(p) { // pages of 1000 keys: the news subscribers ('subs/') can outgrow one
       const keys = [];
       for (let token = null; ;) {
         const r = await req('GET', '', { query: { 'list-type': '2', prefix: full(p), ...(token && { 'continuation-token': token }) } });
         if (!r.ok) throw new Error(`spaces list ${p}: ${r.status}`);
         const xml = await r.text();
-        keys.push(...[...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1].slice(prefix.length)));
+        for (const [, c] of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) keys.push({ key: /<Key>([^<]+)</.exec(c)[1].slice(prefix.length), at: Date.parse(/<LastModified>([^<]+)</.exec(c)?.[1] ?? '') || 0, size: Number(/<Size>(\d+)</.exec(c)?.[1] ?? 0) });
         token = /<IsTruncated>true<\/IsTruncated>/.test(xml) && /<NextContinuationToken>([^<]+)</.exec(xml)?.[1];
-        if (!token) return keys.sort();
+        if (!token) return keys;
       }
     },
-    async del(p) { await req('DELETE', full(p)); },
+    async del(p) { const r = await req('DELETE', full(p)); return r.ok || r.status === 404; },
     url: (p) => `https://${host}/${full(p).split('/').map(enc).join('/')}`,
   };
 }

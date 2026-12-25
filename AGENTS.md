@@ -683,7 +683,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     `tools/cherkasy/inregion.mjs lat lon` tells whether a point is inside the map and its nearest named road;
   - `races.js` + `races/` – the city races (L, or the «🏁 Гонки» chip over the minimap): ten circuits on real streets, the
     easiest first, five laps against the clock, the player's own ten best times per circuit and per car (localStorage
-    `cherkasy.races`: nothing goes online, no names). The circuits open one after another: a finished race, with either
+    `cherkasy.races`) and everybody's best ones (below). The circuits open one after another: a finished race, with either
     car, opens the next one (`records.open(i)`; `passed` in the storage keeps it when a circuit is laid anew). Somebody
     who has never raced gets a side card (on three starts at most) and begins with one trial lap on the first circuit.
     `window.__races`; `tests/races.test.mjs`.
@@ -724,6 +724,16 @@ See `ARCHITECTURE.md` for the module map. Where things live:
       that order. A changed line needs
       a new `rev`: the old times of that circuit are dropped. Check a new circuit by driving it: `__races.start(id)` and an
       autopilot through `input.poll`, one picture before and in every turn (what the ten went through).
+    - Everybody's times: a race to the finish is recorded (`races/trace.js`: a point every 0.5 s, 3–8 KB; a point a second would cut
+      the bends by metres) and waits in localStorage (`cherkasy.races.out.<track>.<car>`, the best one of each) until the server has it;
+      the name is asked for once, on the finish card, and can be changed or taken out with all results from the table itself
+      (`cherkasy.player`: an id, a secret token, the name). `races/online.js` talks to the function `driver_races` (`bot/README.md`),
+      `ui/raceboard.js` draws the ten best with the player's own place, in the race menu (tabs «Лідери» / «Твої часи», all at
+      once in a tall window) and on the finish card. Only on driver.ck.ua; on a local host with
+      `?raceapi=http://127.0.0.1:8788` and `node bot/races.mjs serve 8788 demo`. The trial lap is not sent. The server checks a
+      race by its trace (`driver_races/check.js`): an honest race must never fail there, so after a change to the check, the run or
+      the cars' numbers let the wandering pilot (`stray` in `tests/lib/racedrive.mjs`, 30 ms a race) drive some thousands against
+      it. The recordings are kept for the next step: a see-through rival driving somebody's race. `tests/raceapi.test.mjs`.
   - `missions.js` – the dispatcher and the five mission types; fines; off until the player switches them on (J, kept as
     `cherkasy.missions`); money is stored in localStorage under `cherkasy.money`;
   - `testworld.js` – a small flat world for car tests.
@@ -774,7 +784,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     A 🏁 marks each race circuit's start line (the «Гонки» layer; hovering shows the circuit, a click opens the race menu), and
     `open({ race, pad })` is that menu's own map: streets and circuits only.
     The game pauses while it is open (`ctx.paused`: only systems added with `{ always: true }` run, nothing renders).
-- `src/ui/racemenu.js`, `racehud.js` and `races.css` – the race menu (the list by difficulty, the circuit's card with the
+- `src/ui/racemenu.js`, `racehud.js`, `raceboard.js` (everybody's table, in both) and `races.css` – the race menu (the list by difficulty, the circuit's card with the
   car switch and the player's times, the big map between them), the race's readouts (lap, clock, gap at a checkpoint, the
   next turn with its street, warnings, countdown), the finish card, the veil and the invitation. The cards own the keys
   while they are up; `.hud.racing` hides the chips a race has no use for.
@@ -817,7 +827,8 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   this repo and relays comments and statuses back to Telegram. It uses Jev as the guardrail on typed input and to judge donation proofs (read by Gemma on Darkbloom, DeepSeek as the fallback), and
   Spaces for sessions and photos. Players can subscribe to the game news: the function itself posts what reached the game each day at 21:00 Kyiv (`news.js`, written by GPT-6 Luna from the day's commits; `docs/news.md`). `docs/improve-object.md` is the step-by-step playbook for building a requested object (and adding a landmark to the maps); `docs/agent-brief.md` is the standing prompt for a subagent that builds anything in the city (research order, budgets, verification, when to ask Codex, the report), so a task only needs a short card. `bot/README.md` covers the flows, how to work the issues (`//` = internal comment,
   `in-progress`, closing), deploy and setup. The secrets live only in `bot/.env` (gitignored). Test with
-  `node tests/bot.test.mjs`.
+  `node tests/bot.test.mjs`. A second function there, `driver_races`, is the races' table of names and best times (files in Spaces, no
+  database; `bot/races.mjs` is its hand tool). A push does not deploy either function: `doctl serverless deploy` does.
 - `public/assets/cherkasy/` – `map.json`, `map_buildings.json` and `dem.bin`, compiled by
   `tools/cherkasy/build_map.mjs`.
   - That script reads the raw data from `tools/cherkasy/raw/`, which is gitignored and fetched with
@@ -880,6 +891,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   - `?nodoorclear` – props, trees and shrubs may stand in front of the generated buildings' doors again (`doorways.js`; A/B);
   - `?nosound` – no sound at all (no AudioContext, nothing fetched, the radio muted); use it for every dev and test run;
   - `?mobile` / `?desktop` – force the phone map page or the game (`src/mapview.js`).
+  - `?raceapi=http://127.0.0.1:8788` – on a local host only: the races' table from `node bot/races.mjs serve` (without it a dev server has none).
   - `?softwarn` – dev builds only: shows the software-rendering card (`ui/softwarewarn.js`).
 - Handles: `window.__game` (ctx with `world`, `car`, `hud` (`hud.map`, `hud.painter`), `missions`, `garage`, `perf`, `photo`), `window.__car`,
   `window.__missions`, `window.__races`, `window.__cherkasyTraffic`, `window.__cherkasyPeds`.

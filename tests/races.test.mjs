@@ -9,6 +9,7 @@ import { at, project, delta, gapTo, footprint, nextTurn, flown, ringAt, CARS_P, 
 import { createRun, createRecords, gateSpot, clock, signed, START_BACK, TOP, RING, PENALTY } from '../src/game/races/run.js';
 import { Shape } from '../src/game/races/props.js';
 import { snake, bend } from '../src/ui/racehud.js';
+import { createTrace, readTrace, STEP } from '../src/game/races/trace.js';
 import { TRACKS as ROUTES } from '../tools/cherkasy/tracks.mjs';
 import { FLIGHTS } from '../tools/cherkasy/flights.mjs';
 import { loadCity } from '../tools/cherkasy/build_tracks.mjs';
@@ -223,6 +224,18 @@ ok([[2, -1], [3, 1]].every(([n, side]) => { const p = snake({ n, side }), x = p.
     const home = s.safe.clone(); car.teleport(new THREE.Vector3(3, 40, 500), 0, 50); ok(!s.grounded && s.p.y === 40 && s.safe.equals(home), '  put back into the air, its last spot on a road stays the one it knows');
     car.setFlight(null); for (let k = 0; k < 60; k++) car.update(1 / 60); ok(Number.isFinite(s.p.y) && s.p.y > -5, '  the race over in the air: the car is its own again');
   }
+}
+
+// ---- the recording of a race
+{
+  const T = list[9], rec = createTrace(), way = []; let s = -START_BACK, t = 0, k = 0; const v = 41; // frames of every length, a car put back once, up and down hill
+  const put = () => { const q = at(T, s), y = 90 + 12 * Math.sin(s / 90), yaw = Math.atan2(q.dx, q.dz); rec.add(t, q.x, y, q.z, yaw); way.push([t, q.x, y, q.z, yaw]); };
+  for (put(); s < T.len * 2; k++) { const dt = [1 / 144, 1 / 60, 1 / 30, 0.1][k % 4]; t += dt; s += v * dt; if (k === 900) s -= 400; put(); }
+  const str = rec.end(), w = readTrace(str), last = way.at(-1); let off = 0, turn = 0;
+  for (let i = 0, j = 0; i < w.n - 1; i++) { const u = i * STEP; while (way[j + 1] && way[j + 1][0] < u) j++; const a = way[j], b = way[j + 1] ?? a, f = b === a || Math.hypot(b[1] - a[1], b[3] - a[3]) > 15 ? 1 : (u - a[0]) / (b[0] - a[0]), m = (q) => a[q] + (b[q] - a[q]) * f; off = Math.max(off, Math.hypot(w.X[i] - m(1), w.Y[i] - m(2), w.Z[i] - m(3))); const wrap = (q) => Math.atan2(Math.sin(q), Math.cos(q)); turn = Math.max(turn, Math.abs(wrap(w.yaw[i] - a[4] - wrap(b[4] - a[4]) * f))); }
+  ok(w.n === Math.floor(t / STEP) + 2 && Math.hypot(w.X[w.n - 1] - last[1], w.Z[w.n - 1] - last[3]) < 0.1, 'a race recorded twice a second, to its last spot', `${w.n} points, ${str.length} letters`);
+  ok(off < 0.1 && turn < 0.03, '  every point where the car was', `${off.toFixed(3)} m, ${turn.toFixed(3)} rad`); ok(str.length < w.n * 7.5 && /^[A-Za-z0-9+/=]+$/.test(str), '  and small');
+  ok([null, '', '!', 'AAAA', str.slice(0, -5), str.slice(4), '//////////8='].every((q) => { const r = readTrace(q); return !r || r.n > 1; }) && readTrace('AAAA') === null && createTrace().end() === null, '  rubbish does not break the reader');
 }
 
 // ---- the game's side

@@ -71,7 +71,8 @@ the Dnipro, +z south-east, origin at Soborna square).
         car/                  the flying Cybertruck
         missions.js           dispatcher + mission types (ported)
         races.js              city races (L): the controller; races/: tracks.js (texts), line.js (geometry), run.js (checkpoints,
-                              laps, records), props.js (arches, barriers, boards, the driving line)
+                              laps, records), props.js (arches, barriers, boards, the driving line), trace.js (the way of a race, two
+                              points a second), online.js (names and everybody's times, with bot/packages/default/driver_races)
         partners.js           partner rings at the door, building light-up, the site card (O opens the site)
         explore.js            standing quest: visit every sight (proximity), visited ids in localStorage, map marks
       audio/
@@ -86,6 +87,7 @@ the Dnipro, +z south-east, origin at Soborna square).
         bigmap.js             full-screen city map (M): zoom / pan, street names, sights, partners, missions;
                               right click -> the Telegram bot at that point
         racemenu.js, racehud.js, races.css   the race menu over the map; lap, clock, next turn, finish card, invitation
+        raceboard.js          the leaders of a circuit and the field for the player's name, in both
         botlink.js            t.me links into @driver_game_bot (game x/z -> lat/lon for the /start payload)
         perfhint.js           slow-frame watch: lowers the graphics level by itself (the game's pick) or offers G (the player's)
         graphicspanel.js, .css the «Графіка» panel (G): levels, groups, frame rate, a line about the machine to copy

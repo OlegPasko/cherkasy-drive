@@ -2,7 +2,7 @@
 // next turn with its distance and street at the top (green while the speed is right for it, red when it is too much), the
 // gap to the best lap at every checkpoint, the countdown, the warnings, the veil between places, the card at the finish and
 // the side card that offers the trial lap to somebody who has never raced. Texts and styles only, no game state.
-//   createRaceHud({ hud, container = document.body }) -> view     hud: src/ui/hud.js (root, mission.banner)
+//   createRaceHud({ hud, board?, container = document.body }) -> view     hud: src/ui/hud.js (root, mission.banner); board: ui/raceboard.js, everybody's times on the finish card
 //     view.show({ name, laps, trial, best (lap s | null), record (race s | null), keys }), view.hide()
 //     view.set({ time, lap, lapTime, best, way })   per frame
 //     view.turn({ dist, ang, to, weave, word } | null, k)   the next turn, or the chicane { n, side }, or in a flight what `word` says (the arrow toward it); k: the car's speed over what the road ahead allows
@@ -10,6 +10,7 @@
 //     view.keys(html)   the keys at the bottom
 //     view.warn(text | null, strong?), view.count(3 | 2 | 1 | 'go' | null), view.cover(null | { title, sub })
 //     view.result(data | null, on)   the card at the finish: data as races.js makes it (see below), on(action) 'again' | 'next' | 'menu' | 'free'
+//     view.board()   the leaders on the card are different now
 //     view.invite({ onGo, onClose } | null)   view.cardOpen
 //   bend(ang) -> svg path data of the turn arrow (up, then round by ang degrees, + right)     snake({ n, side }) -> the same for a
 //     chicane of n barriers, the first on the left (side -1) or on the right     shortStreet(name)
@@ -32,7 +33,7 @@ export function snake({ n = 3, side = -1 }) {
   return { line: `M${P.map((p) => p.map(f).join(' ')).join('L')}L0 -7`, head: 'M0 -20L10 -5L-10 -5Z' };
 }
 
-export function createRaceHud({ hud, container = globalThis.document?.body }) {
+export function createRaceHud({ hud, board = null, container = globalThis.document?.body }) {
   const doc = container.ownerDocument, make = (cls, html, parent) => { const e = doc.createElement('div'); e.className = cls; e.innerHTML = html; parent.appendChild(e); return e; };
   const root = make('race off', `
     <div class="rc-left"><div class="rc-name"></div>
@@ -44,18 +45,19 @@ export function createRaceHud({ hud, container = globalThis.document?.body }) {
   const count = make('rc-count', '', container), cover = make('race-cover', '<div><small></small><b></b></div>', container), card = make('race-card', '', container), side = make('race-invite', '', container);
   const $ = (q) => root.querySelector(q), el = { name: $('.rc-name'), lap: $('.rc-lap b'), of: $('.rc-lap i'), time: $('.rc-time'), now: $('.now'), best: $('.best'), rec: $('.rec'), way: $('.rc-way i'), laps: $('.rc-laps'), turn: $('.rc-turn'), tl: $('.rc-turn .l'), th: $('.rc-turn .h'), td: $('.rc-turn b'), ts: $('.rc-turn span'), split: $('.rc-split'), warn: $('.rc-warn'), keys: $('.rc-keys') };
   const last = new Map(), text = (e, t) => { if (last.get(e) !== t) { last.set(e, t); e.textContent = t; } }, cls = (e, c, on) => { if (e.classList.contains(c) !== on) e.classList.toggle(c, on); };
-  let turnKey = '', splitT = 0, onCard = null, born = 0, bestLap = null;
+  let turnKey = '', splitT = 0, onCard = null, shown = null, born = 0, bestLap = null;
 
   // the finish card owns the keys while it is up
   const KEYS = { Enter: 'again', NumpadEnter: 'again', KeyN: 'next', KeyL: 'menu', Escape: 'free' };
   function act(a) { if (onCard && card.querySelector(`[data-a="${a}"]`)) { const f = onCard; view.result(null); f(a); } }
   function onKey(e) {
+    if (onCard && board?.key(e)) return;
     if (!onCard || hud?.map?.isOpen || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !KEYS[e.code]) return; // (the city map over the card takes its keys first, and may be closed by them)
     e.preventDefault(); e.stopImmediatePropagation();
     if (!e.repeat && performance.now() - born > 500) act(card.dataset.enter && KEYS[e.code] === 'again' ? card.dataset.enter : KEYS[e.code]);
   }
   globalThis.addEventListener?.('keydown', onKey, true);
-  card.addEventListener('click', (e) => { const b = e.target.closest?.('[data-a]'); if (b) { e.preventDefault(); act(b.dataset.a); } });
+  card.addEventListener('click', (e) => { if (board?.click(e)) return; const b = e.target.closest?.('[data-a]'); if (b) { e.preventDefault(); act(b.dataset.a); } });
   for (const e of [card, side]) for (const t of ['mousedown', 'pointerdown', 'wheel']) e.addEventListener(t, (q) => q.stopPropagation());
 
   const view = {
@@ -92,9 +94,10 @@ export function createRaceHud({ hud, container = globalThis.document?.body }) {
       count.textContent = n === 'go' ? 'ГАЗ!' : String(n); void count.offsetWidth; count.classList.add('on'); if (n === 'go') count.classList.add('go');
     },
     cover(v) { if (v) { cover.querySelector('b').textContent = v.title ?? ''; cover.querySelector('small').textContent = v.sub ?? ''; } cover.classList.toggle('on', !!v); },
-    // data: { trial, title, car, time, laps [s], best (index of the best lap), place, record, before, lapRecord, opened (the circuit this finish has opened | null), all (the last of the ten is raced: the hidden ones are open), crown (and those too), bonus (it is one of those), reward, list [{ t, lap }], next (name | null), number (its number) }
+    board() { const e = card.querySelector('.rr-board div'); if (!e || !shown) return; board.save(e); e.innerHTML = board.html(shown.track, shown.car); board.restore(e); },
+    // data: { trial, title, track (id), car, time, laps [s], best (index of the best lap), place, record, before, lapRecord, opened (the circuit this finish has opened | null), all (the last of the ten is raced: the hidden ones are open), crown (and those too), bonus (it is one of those), reward, list [{ t, lap }], next (name | null), number (its number) }
     result(d, on = null) {
-      onCard = d ? on : null; card.classList.toggle('on', !!d); if (!d) return;
+      onCard = d ? on : null; shown = d; card.classList.toggle('on', !!d); if (!d) return;
       view.split(null); born = performance.now(); card.dataset.enter = d.trial ? 'next' : '';
       const btn = (a, key, t, main = false) => `<button type="button" data-a="${a}" class="${main ? 'main' : ''}">${esc(t)} <kbd>${key}</kbd></button>`;
       if (d.trial) card.innerHTML = `<div class="rr-box" role="dialog" aria-label="Пробне коло пройдено"><div class="rr-tag">ПРОБНЕ КОЛО ПРОЙДЕНО · ${esc(CAR_NAMES[d.car])}</div><div class="rr-time">${clock(d.time)}</div>
@@ -103,10 +106,10 @@ export function createRaceHud({ hud, container = globalThis.document?.body }) {
       else {
         const off = d.time - d.list[0].t, sec = (v) => `${Math.abs(v).toFixed(2).replace('.', ',')} с`; // (the list has this race in it)
         const say = d.record ? (d.before === null ? 'Твій перший рекорд на цій трасі' : `Новий рекорд! Швидше на ${sec(d.before - d.time)}`) : clock(d.time) === clock(d.before) ? 'Повтор рекорду. Сота в соту' : d.place ? `${d.place}-й результат · до рекорду ${sec(off)}` : `До рекорду ${sec(off)}`;
-        card.innerHTML = `<div class="rr-box" role="dialog" aria-label="Фініш"><div class="rr-tag">ФІНІШ · ${esc(d.title)} · ${esc(CAR_NAMES[d.car])}</div><div class="rr-time ${d.record ? 'rec' : ''}">${clock(d.time)}</div>
+        card.innerHTML = `<div class="rr-box ${board?.on ? 'wide' : ''}" role="dialog" aria-label="Фініш"><div class="rr-tag">ФІНІШ · ${esc(d.title)} · ${esc(CAR_NAMES[d.car])}</div><div class="rr-time ${d.record ? 'rec' : ''}">${clock(d.time)}</div>
           <p class="rr-say">${esc(say)}${d.lapRecord && !(d.record && d.before === null) ? ' · найшвидше коло!' : ''}${d.reward ? ` · +${d.reward} ₴` : ''}</p>${d.all ? '<p class="rr-open">🏆 Усі 10 трас пройдено!</p><p class="rr-open sky">✈️ Сюрприз! На тебе чекають ще 3 гонки – з польотом над містом</p>' : d.crown ? '<p class="rr-open">🏆 Усі 13 трас позаду. Черкаси твої!</p>' : d.opened ? `<p class="rr-open">🔓 Відкрито трасу № ${d.number} – ${esc(d.next)}</p>` : ''}
           <div class="rr-cols"><div><h4>Кола</h4><ol>${d.laps.map((t, i) => `<li class="${i === d.best ? 'best' : ''}"><span>${i + 1}</span><b>${clock(t)}</b></li>`).join('')}</ol></div>
-            <div><h4>Твій рейтинг · ${esc(CAR_NAMES[d.car])}</h4><ol>${d.list.slice(0, 5).map((r, i) => `<li class="${i + 1 === d.place ? 'me' : ''}"><span>${i + 1}</span><b>${clock(r.t)}</b><em>найшвидше коло ${clock(r.lap)}</em></li>`).join('')}</ol></div></div>
+            <div><h4>Твої часи${board?.on ? '' : ` · ${esc(CAR_NAMES[d.car])}`}</h4><ol>${d.list.slice(0, 5).map((r, i) => `<li class="${i + 1 === d.place ? 'me' : ''}"><span>${i + 1}</span><b>${clock(r.t)}</b><em>${board?.on ? 'коло' : 'найшвидше коло'} ${clock(r.lap)}</em></li>`).join('')}</ol></div>${board?.on ? `<div class="rr-board"><h4>Лідери · ${esc(CAR_NAMES[d.car])}</h4><div>${board.html(d.track, d.car)}</div></div>` : ''}</div>
           <div class="rr-btns">${btn('again', 'Enter', 'Ще раз', true)}${d.next ? btn('next', 'N', `Далі: ${d.next}`) : ''}${btn('menu', 'L', 'Усі траси')}${btn('free', 'Esc', 'Вільна їзда')}</div></div>`;
       }
     },

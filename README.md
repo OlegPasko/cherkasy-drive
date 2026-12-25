@@ -1,7 +1,7 @@
 # Cherkasy Drive
 
 An open-world driving (and flying) game set in Cherkasy, Ukraine: a Cybertruck-style car, the real street map,
-landmarks along the Dnipro, traffic, pedestrians, street races on ten circuits and small missions (couriers, taxi,
+landmarks along the Dnipro, traffic, pedestrians, street races on ten circuits with a table of everybody's best times, and small missions (couriers, taxi,
 chases). Three.js + Vite.
 
     npm install

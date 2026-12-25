@@ -144,6 +144,7 @@ Code in `packages/default/driver_bot/`:
 - `place.js` – Google Maps links (including short links), coordinates, the Cherkasy box, and the deep links from the
   game.
 - `spaces.js` – S3 SigV4 without dependencies.
+- `readers.js` – the models that read (Darkbloom, then DeepSeek), shared with `driver_races`.
 - `tg.js`, `gh.js` – thin API wrappers.
 
 State:
@@ -152,6 +153,38 @@ State:
 - The request itself lives in the issue.
 - The link back from an issue to its chat is `issues/<n>.json` in Spaces (`{ chat, kind, at? }`). The first issues
   (#1–#4) carried it as a hidden `<!-- tg:{…} -->` in the body, which is still read when Spaces has no record.
+
+## The races' table (`driver_races`)
+
+A second function in the same namespace holds everybody's best times in the city races. The game calls it
+(`src/game/races/online.js`); it has none of the bot's own tokens, only Spaces and the two models. No database: small
+files under `driver-races/` in the bot's bucket, where a file's name is the index.
+
+```
+game ──GET ?me=<id>──────────────────┐                        ┌── Spaces: runs/<circuit>.<rev>.<car>/<ms>.<at>.<id>
+     ──POST { a: run|name|forget }───┴─> default/driver_races ─┤            players/<id>.json, names/<name>/<id>.<at>, gone/<id>, verdicts/, banned/, limits/
+                                                               └── a name nobody asked about yet: Darkbloom → DeepSeek
+```
+
+- `packages/default/driver_races/api.js` – the contract: the boards, a finished race, a name, "forget me"; what each
+  refusal means is in its header.
+- `check.js` – could a car have driven this: every checkpoint in order, no leaps but back to the last one, the times adding
+  up, by the recording that comes with the race. An honest race must never fail it: it follows every count the game may have
+  had, and allows for an arch that stands a little along the road (`ASIDE` in the game's `run.js`: the server knows only the map's place).
+- `names.js` – 2 to 20 letters; one name for all its spellings (`Олег` = `ОЛEГ` with a Latin E); obscenities, addresses and
+  phone numbers are refused by plain rules, the rest is judged by a model once and the verdict is kept (under a hash: a name
+  is only in its player's own files, not in the logs either). A name forbidden by hand is a file of its own, `banned/<hash>`. A brand's name alone is fine, an offer is not.
+- Leaving is one small file, `gone/<id>` (a random id, nothing else): from then on he is in no table and his name is free. His
+  files go right after it, and once more with the looks at the tables until nothing of him is left a minute later: what could
+  not be deleted at once, or was still on its way. Then the mark is emptied; it stays, so that nothing brings him back.
+- Light protection of the models' tokens: a model sees a name only with a race that can be true, at most 30 new names an
+  hour from an address (kept as a hash for a day) and 1500 a day in all.
+- The circuits come from the live site, so a circuit laid anew (`rev`) is known within 10 minutes. The number of laps, a new
+  circuit, the cars' numbers and the check itself are inside the bundle: deploy the function again after those.
+- `build.sh` packs it into one file with rolldown from the repo's `node_modules` (`npm install` first); doctl runs it.
+
+By hand: `node bot/races.mjs boards`, `drop <player id>`, `ban <name>`; `serve 8788 demo` is the same function on this
+computer with made-up players.
 
 ## Links into the game
 
@@ -179,9 +212,11 @@ A finished request carries a **🚗 Подивитись у грі** button, on 
 
 ```
 cp bot/.env.example bot/.env                  # fill it in once (gitignored)
-doctl serverless deploy bot                   # from the repo root
+doctl serverless deploy bot                   # from the repo root: both functions
+doctl serverless deploy bot --include default/driver_races   # only the races' table
 node bot/setup.mjs                            # Telegram webhook/commands, labels, GitHub webhook, example shot
 node tests/bot.test.mjs                       # flows against fakes
+node tests/raceapi.test.mjs                   # the races' table against fakes
 node bot/broadcast.mjs --status               # news subscribers and the last post (see docs/news.md)
 doctl serverless activations logs --function driver_bot --follow   # live logs
 ```

@@ -27,7 +27,8 @@ const START_BACK = 14; // m: the grid, behind the line
 const SIDE = 5;        // m past the kerbs a checkpoint still counts
 const NEAR = 170;      // m: a ring passed no farther off than this is a missed one, not one still to come
 export const RING = 10.5, PENALTY = 5; // m: a ring's radius; s: for flying past it
-export { START_BACK };
+export { START_BACK, SIDE, NEAR };
+export const ASIDE = [0, 5, -5, 10, -10, 15, -15, 20, -20, 26, -26, 32]; // m along the road: where a checkpoint may stand instead, the best first (props.js settleGates: a leg of its arch would be in a tree or a pole). The server knows only the first place, and allows for all of them
 
 export const gateAt = (T, i) => (i >= T.gates.length ? 0 : T.gates[i]);
 export function gateSpot(T, i) {

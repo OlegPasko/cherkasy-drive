@@ -1,7 +1,7 @@
 // The race menu (L, src/game/races.js): the ten circuits as a list on the left, the easiest first, the chosen one on the
-// right – how it drives, a line on the place, the player's own times with the car he sits in – and between them the city map
-// with every circuit on it (ui/bigmap.js, open({ race })), where a click picks one too. The game is paused while it is open.
-//   createRaceMenu({ container, map }) -> menu       map: hud.map
+// right – how it drives, a line on the place, everybody's best times and the player's own with the car he sits in – and between
+// them the city map with every circuit on it (ui/bigmap.js, open({ race })), where a click picks one too. The game is paused while it is open.
+//   createRaceMenu({ container, map, board? }) -> menu       map: hud.map; board: ui/raceboard.js (none, or not `on`: only the player's own times)
 //     menu.open(state, on)   state: { tracks (races/tracks.js, decoded), of(id, car) -> records.of, open(i) -> records.open (each circuit
 //       opens once the one before it is raced), car, pick (id), trial (is the trial lap done: until then the start is that lap), running
 //       (the name of the race that waits under the menu | null) }
@@ -14,6 +14,7 @@ import { CARS_P } from '../game/races/line.js';
 import { ringAt } from '../game/races/line.js';
 import { LAPS, TRACKS } from '../game/races/tracks.js';
 import { CAR_NAMES } from './racehud.js';
+import { nth } from './raceboard.js';
 
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const STEPS = [['розминка', '#5fd38a'], ['легка', '#b9da52'], ['середня', '#f2c14e'], ['складна', '#f58f3d'], ['для майстрів', '#f0564a']];
@@ -23,52 +24,58 @@ const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2
 export const lapsOf = (n) => `${n} ${plural(n, 'коло', 'кола', 'кіл')}`;
 const bars = (i) => { const l = LEVEL(i); if (i >= TRACKS.length) return '<span class="rm-fly">✈</span>'; return `<span class="rm-lvl" style="--c:${l.color}" title="${l.name}">${Array.from({ length: 5 }, (_, k) => `<i class="${k < l.n ? 'on' : ''}"></i>`).join('')}</span>`; };
 
-export function createRaceMenu({ container = globalThis.document?.body, map }) {
+export function createRaceMenu({ container = globalThis.document?.body, map, board = null }) {
   const doc = container.ownerDocument, root = doc.createElement('div');
   root.className = 'race-menu'; root.innerHTML = '<aside class="rm-list"></aside><section class="rm-info"></section>'; container.appendChild(root);
   const list = root.querySelector('.rm-list'), info = root.querySelector('.rm-info');
-  let S = null, on = null, isOpen = false;
+  let S = null, on = null, isOpen = false, tab = 'all'; // tab: 'all' everybody's times, 'own' his own, 'way' the streets and the story (only a low window has it: races.css; a tall one shows all at once)
   const pad = () => { const a = list.getBoundingClientRect(), b = info.getBoundingClientRect(), W = globalThis.innerWidth || 1280; return a.right < b.left - 160 ? { l: a.right, r: W - b.left, t: 24, b: 40 } : { l: 0, r: 0, t: 24, b: 40 }; };
-  const open = (i) => S.open(i);
+  const open = (i) => S.open(i), place = (t) => (board?.on ? board.place(t.id, S.car) : null);
 
   function render() {
+    board?.save(info); const down = info.scrollTop;
     const T = S.tracks.find((t) => t.id === S.pick) ?? S.tracks[0], free = open(T.i), lvl = LEVEL(T.i), R = S.of(T.id, S.car), top = Math.round(T.laps * T.par[S.car] * 1.1 / 60), no = (t) => (t.bonus ? '★' : t.i + 1), fly = S.tracks.some((t) => t.bonus);
     const next = S.tracks.find((t) => open(t.i) && !S.of(t.id, S.car).runs); // the easiest open one not raced yet with this car
     const bends = T.turns.filter((t) => Math.abs(t.ang) > 40).length, snakes = T.weave.length, rings = T.gates.filter((_, i) => ringAt(T, i)).length;
     list.innerHTML = `<header><h2>🏁 Гонки містом</h2><button type="button" class="rm-x" data-a="close" title="${S.running ? 'До гонки' : 'Закрити'} (Esc)">✕</button><p>${fly ? 'Усі вулиці твої. Тепер – у небо!' : S.trial ? `${LAPS} кіл на час. Пройдеш трасу – відкриється наступна` : 'Спершу пробне коло на трасі № 1. Пройдеш трасу – відкриється наступна'}</p></header>
       <ol class="${fly ? 'more' : ''}">${S.tracks.map((t) => { const r = S.of(t.id, S.car), ok = open(t.i); return `${t.i === TRACKS.length ? '<li class="rm-sky">Бонус · польоти над містом</li>' : ''}<li><button type="button" data-id="${t.id}" class="${t === T ? 'sel' : ''} ${ok ? '' : 'lock'}" style="--c:${LEVEL(t.i).color}">
-        <em>${no(t)}</em><span><b>${esc(t.name)}</b><small>${esc(t.area)} · ${km(t.len)}</small></span>${bars(t.i)}<strong>${!ok ? '🔒' : r.list[0] ? clock(r.list[0].t, 1) : t === next ? '<u>радимо</u>' : '–'}</strong></button></li>`; }).join('')}</ol>
+        <em>${no(t)}</em><span><b>${esc(t.name)}</b><small>${esc(t.area)} · ${km(t.len)}</small></span>${bars(t.i)}<strong>${!ok ? '🔒' : r.list[0] ? clock(r.list[0].t, 1) : t === next ? '<u>радимо</u>' : '–'}${place(t) ? `<mark>${nth(place(t))} місце</mark>` : ''}</strong></button></li>`; }).join('')}</ol>
       <footer><kbd>↑</kbd><kbd>↓</kbd> траса · <kbd>V</kbd> авто · <kbd>Enter</kbd> старт · <kbd>Esc</kbd> ${S.running ? 'до гонки' : 'назад'}</footer>`;
     const times = R.list.length ? `<ol>${R.list.slice(0, 5).map((q, i) => `<li><span>${i + 1}</span><b>${clock(q.t)}</b><em>${new Date(q.at).toLocaleDateString('uk-UA', { day: 'numeric', month: 'short' })}</em></li>`).join('')}</ol><p>Найшвидше коло – <b>${clock(R.best?.lap)}</b></p>`
       : `<p>${S.trial ? 'Поки порожньо. Перший результат стане твоїм рекордом.' : 'Пробне коло не зараховується: у рейтинг потрапляють лише завершені гонки.'}</p>`;
+    const road = `<p class="rm-way">${T.streets.map(esc).join(' <i>→</i> ')}</p><p class="rm-story">${esc(T.story)}</p>`, tabs = [['all', 'Лідери'], ['own', 'Твої часи'], ['way', 'Маршрут']];
     info.innerHTML = `${S.running ? `<div class="rm-run"><span>⏸ Гонка на паузі: <b>${esc(S.running)}</b></span><button type="button" data-a="close">Продовжити</button><button type="button" data-a="quit">Вийти з гонки</button></div>` : ''}
       <div class="rm-tag" style="--c:${lvl.color}">${T.bonus ? '★ Бонус' : `№ ${T.i + 1}`} · ${esc(T.area)} · ${lvl.name}</div><h3>${esc(T.name)}</h3><p class="rm-about">${esc(T.about)}</p>
       <div class="rm-facts"><div><b>${km(T.len)}</b><span>коло</span></div>${rings ? `<div><b>${rings}</b><span>${plural(rings, 'кільце', 'кільця', 'кілець')} за коло</span></div>` : `<div><b>${bends}</b><span>${plural(bends, 'поворот', 'повороти', 'поворотів')}</span></div>`}${snakes ? `<div><b>${snakes}</b><span>${plural(snakes, 'змійка', 'змійки', 'змійок')}</span></div>` : ''}<div><b>≈ ${top} хв</b><span>${lapsOf(T.laps)}</span></div></div>
-      <p class="rm-way">${T.streets.map(esc).join(' <i>→</i> ')}</p><p class="rm-story">${esc(T.story)}</p>
+      <div class="rm-place">${road}</div>
       <div class="rm-cars">${Object.keys(CARS_P).map((k) => `<button type="button" data-car="${k}" class="${k === S.car ? 'on' : ''}">${CAR_NAMES[k]}</button>`).join('')}</div>
-      <div class="rm-times"><h4>Твій рейтинг · ${CAR_NAMES[S.car]}</h4>${times}</div>
+      <div class="rm-times ${board?.on ? tab : 'own solo'}">${board?.on ? `<div class="rm-tabs">${tabs.map(([k, name]) => `<button type="button" data-tab="${k}" class="${k === tab ? 'on' : ''}">${name}</button>`).join('')}</div><div class="rm-all"><h4>Лідери · ${CAR_NAMES[S.car]}</h4>${board.html(T.id, S.car)}</div>` : ''}
+        <div class="rm-own"><h4>Твої часи · ${CAR_NAMES[S.car]}</h4>${times}</div><div class="rm-road">${road}</div></div>
       <button type="button" class="rm-go" data-a="start" ${free ? '' : 'disabled'}>${!free ? `🔒 Відкриється після траси № ${T.i}` : S.trial ? `Старт · ${lapsOf(T.laps)}` : 'Пробне коло'} ${free ? '<kbd>Enter</kbd>' : ''}</button>`;
+    info.scrollTop = down; board?.restore(info);
   }
-  function pick(id, fly = true) { if (!S.tracks.some((t) => t.id === id)) return; S.pick = id; render(); if (fly) map.showRace(id); list.querySelector('.sel')?.scrollIntoView?.({ block: 'nearest' }); }
+  function show(t) { if (board?.on && t && t !== tab) { tab = t; render(); } }
+  const turn = (d) => { const b = [...info.querySelectorAll('.rm-tabs button')].filter((e) => e.offsetParent); show(b[b.findIndex((e) => e.dataset.tab === tab) + d]?.dataset.tab); };
+  function pick(id, fly = true) { if (!S.tracks.some((t) => t.id === id)) return; S.pick = id; info.scrollTop = 0; render(); if (fly) map.showRace(id); list.querySelector('.sel')?.scrollIntoView?.({ block: 'nearest' }); }
   const step = (d) => { const i = S.tracks.findIndex((t) => t.id === S.pick); pick(S.tracks[(i + d + S.tracks.length) % S.tracks.length].id); };
   function start() { const T = S.tracks.find((t) => t.id === S.pick); if (T && open(T.i)) on.start(T.id); }
   const KEYS = { ArrowDown: () => step(1), ArrowUp: () => step(-1), KeyS: () => step(1), KeyW: () => step(-1), Enter: start, NumpadEnter: start, Escape: () => on.close(), KeyL: () => on.close(), KeyM: () => on.close(),
-    KeyV: () => on.car(S.car === 'roadster' ? 'cybertruck' : 'roadster') };
+    ArrowLeft: () => turn(-1), ArrowRight: () => turn(1), KeyV: () => on.car(S.car === 'roadster' ? 'cybertruck' : 'roadster') };
   function onKey(e) { // the menu's own keys; the rest do nothing under it
-    if (!isOpen || e.metaKey || e.ctrlKey || e.altKey || /^F\d+$/.test(e.code)) return;
+    if (!isOpen || board?.key(e) || e.metaKey || e.ctrlKey || e.altKey || /^F\d+$/.test(e.code)) return;
     e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat || e.code.startsWith('Arrow')) KEYS[e.code]?.();
   }
   globalThis.addEventListener?.('keydown', onKey, true);
   root.addEventListener('click', (e) => {
-    const b = e.target.closest?.('button'); if (!b || b.disabled) return; e.preventDefault(); b.blur();
-    if (b.dataset.id) pick(b.dataset.id); else if (b.dataset.car) on.car(b.dataset.car); else if (b.dataset.a === 'start') start(); else on[b.dataset.a]?.();
+    if (board?.click(e)) return; const b = e.target.closest?.('button'); if (!b || b.disabled) return; e.preventDefault(); b.blur();
+    if (b.dataset.tab) show(b.dataset.tab); else if (b.dataset.id) pick(b.dataset.id); else if (b.dataset.car) on.car(b.dataset.car); else if (b.dataset.a === 'start') start(); else on[b.dataset.a]?.();
   });
   root.addEventListener('dblclick', (e) => { if (e.target.closest?.('[data-id]')) start(); });
 
   const menu = {
     get isOpen() { return isOpen; }, get picked() { return S?.pick ?? null; }, get car() { return S?.car ?? null; }, // the car chosen for the race: the player's own changes at the start only
     open(state, handlers) {
-      S = { ...state }; on = handlers; isOpen = true; render(); root.classList.add('on');
+      S = { ...state }; on = handlers; isOpen = true; tab = 'all'; board?.reset(); info.scrollTop = 0; render(); root.classList.add('on');
       map.close(); map.open({ race: S.pick, pad: pad() });
     },
     refresh(patch = {}) { if (!isOpen) return; Object.assign(S, patch); render(); },

@@ -24,7 +24,7 @@ import { unifyMaterials } from '../../render/warmup.js';
 import { nightK } from '../../render/daylight.js';
 import { cue } from '../../audio/cue.js';
 import { at, speeds, CARS_P, gapTo, flown, ringAt } from './line.js';
-import { gateSpot, START_BACK, RING } from './run.js';
+import { gateSpot, START_BACK, RING, ASIDE } from './run.js';
 
 const lin = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255].map((c) => (c / 255) ** 2.2);
 const C = { yellow: lin(0xffc21a), black: lin(0x17191e), steel: lin(0x9aa1a8), dark: lin(0x33373d), red: lin(0xd8281e), white: lin(0xf0f0ec), tyre: [1, 1, 1], concrete: lin(0xa9a8a2), blue: lin(0x1f66d0) };
@@ -334,7 +334,7 @@ export function createRaceProps({ scene, world, renderer, camera = null }) {
       if (flown(T, s0)) return s0;
       const fits = (s) => { if (T.weave.some((c) => gapTo(T, c.s0 - 14, s) < gapTo(T, c.s0 - 14, c.s1 + 14))) return false; const g = gateSpot({ ...T, gates: [s] }, 0), y = yAt(s), w = g.l + 0.95; return [-1, 1].every((e) => { const x = g.x - g.dz * w * e, z = g.z + g.dx * w * e, f = floor(x, z, y + 1.4); return Math.abs(f - y) < 1.2 && room(x, f, z, 0.75, 5); }); };
       const a = i ? T.gates0[i - 1] : 0, b = T.gates0[i + 1] ?? T.len;
-      for (const o of [0, 5, -5, 10, -10, 15, -15, 20, -20, 26, -26, 32]) if (s0 + o > a + 40 && s0 + o < b - 40 && fits(s0 + o)) return s0 + o;
+      for (const o of ASIDE) if (s0 + o > a + 40 && s0 + o < b - 40 && fits(s0 + o)) return s0 + o;
       return s0;
     });
   }

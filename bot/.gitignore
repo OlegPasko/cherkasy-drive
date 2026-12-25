@@ -2,3 +2,4 @@
 .deployed/
 node_modules/
 __deployer__.zip
+packages/default/driver_races/bundle.js

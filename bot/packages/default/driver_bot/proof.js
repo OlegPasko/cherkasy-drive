@@ -17,6 +17,7 @@
 //   times are compared as Kyiv wall clock with 3 h of slack each way: phone screenshots show the device's own zone, and a
 //   "jar topped up" screen has only the status-bar clock (today's date is assumed, sent right after paying)
 const crypto = require('node:crypto');
+const { askReaders } = require('./readers');
 
 const PROMPT = `You read a screenshot or a receipt of a payment from any Ukrainian bank (monobank, PrivatBank, Oschadbank, …), usually a top-up of a monobank jar. Reply with JSON only, no markdown:
 {"is_payment": bool, "amount": number|null, "datetime": "YYYY-MM-DD HH:MM"|null, "date_known": bool,
@@ -37,37 +38,10 @@ const kyivNow = (d = new Date()) => { // Kyiv wall clock as "YYYY-MM-DD HH:MM"
 const minutes = (s) => Date.parse(s.replace(' ', 'T') + ':00Z') / 60000; // wall clock -> comparable minutes
 const SLACK = 180, SURE = 0.9, SURE_KNOWN_JAR = 0.8;
 
-function json(s) { const m = /\{[\s\S]*\}/.exec(s || ''); return m ? JSON.parse(m[0]) : null; }
-
 async function pdfText(buf) {
   const { extractText, getDocumentProxy } = await import('unpdf');
   const { text } = await extractText(await getDocumentProxy(new Uint8Array(buf)), { mergePages: true });
   return text.trim();
-}
-
-// OpenAI-compatible vision chat, readers tried in order until one returns JSON (also used by moderate.js)
-//   askReaders(readers, content) -> { fields, meta: { reader, model, ms, tokens, tried } } | { fields: null, meta: { tried } }
-async function askOne(rd, content) {
-  const t = Date.now(), ctl = AbortSignal.timeout(rd.timeout || 15000);
-  const r = await fetch(`${rd.url}/chat/completions`, {
-    method: 'POST', signal: ctl,
-    headers: { authorization: `Bearer ${rd.key}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ model: rd.model, temperature: 0, messages: [{ role: 'user', content }] }),
-  });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const j = await r.json(), u = j.usage || {};
-  const fields = json(j.choices?.[0]?.message?.content);
-  if (!fields || typeof fields !== 'object') throw new Error('no JSON');
-  return { fields, meta: { reader: rd.name, model: j.model || rd.model, ms: Date.now() - t,
-    tokens: { in: u.prompt_tokens, out: u.completion_tokens, reasoning: u.completion_tokens_details?.reasoning_tokens ?? null } } };
-}
-async function askReaders(readers, content) {
-  const tried = [];
-  for (const rd of readers.filter((x) => x.key)) {
-    try { const out = await askOne(rd, content); out.meta.tried = tried; return out; }
-    catch (e) { tried.push(`${rd.name}: ${e.name === 'TimeoutError' ? 'timeout' : e.message}`); console.warn('[vision]', rd.name, e.message); }
-  }
-  return { fields: null, meta: { tried } };
 }
 
 function createProof({ readers = [], jev, jar }) {
@@ -117,4 +91,4 @@ function createProof({ readers = [], jev, jar }) {
   return { read, judge };
 }
 
-module.exports = { createProof, kyivNow, askReaders };
+module.exports = { createProof, kyivNow };

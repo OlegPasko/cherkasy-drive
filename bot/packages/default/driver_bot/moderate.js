@@ -4,7 +4,7 @@
 //   createModeration({ readers, jev }) -> { check(buf, mime, { what }) -> { verdict: 'ok' | 'review' | 'reject', reason, desc, text, p, meta } }
 //   reason: the most likely rule broken ('sexual' | 'violence' | 'hate' | 'drugs' | 'politics' | 'scam' | 'other' | null)
 //   p: Jev's probability that the artwork is acceptable; meta: the reader's { reader, model, ms, tokens, tried }
-const { askReaders } = require('./proof');
+const { askReaders } = require('./readers');
 
 const PROMPT = `Describe this image objectively for a content moderator. It is meant as advertising artwork in a family-friendly city driving game (a billboard, a van livery or a hot-air balloon). Reply with JSON only, no markdown:
 {"description": string, "text": string, "symbols": string, "people": string}

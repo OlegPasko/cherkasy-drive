@@ -14,6 +14,7 @@ const { createJev } = require('./jev');
 const { createProof } = require('./proof');
 const { createModeration } = require('./moderate');
 const { createNews } = require('./news');
+const { chain } = require('./readers');
 const { JAR } = require('./texts');
 
 let bot = null, news = null;
@@ -36,10 +37,7 @@ function buildNews(raw) { // the post: GPT-6 Luna, then Gemma on Darkbloom when 
 function build(raw) {
   const env = clean(raw);
   const jev = createJev(env.TYPESAFE_API_KEY);
-  const readers = [ // vision for proofs and ad artwork: Gemma on Oleg's own Darkbloom nodes (free), DeepSeek when that fails
-    { name: 'darkbloom', url: 'https://api.darkbloom.dev/v1', key: env.DARKBLOOM_API_KEY, model: env.DARKBLOOM_MODEL || 'gemma-4-26b', timeout: 15000 },
-    { name: 'deepseek', url: 'https://api.deepseek.com', key: env.DEEPSEEK_API_KEY, model: env.DEEPSEEK_MODEL || 'deepseek-flash', timeout: 12000 },
-  ];
+  const readers = chain(env); // vision for proofs and ad artwork
   return createBot({
     ...services(env),
     jev,
