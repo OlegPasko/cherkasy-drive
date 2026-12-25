@@ -317,7 +317,12 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
     } else {
       const n = P.n, u0 = w.u;
       let i = Math.floor(w.u); if (w.dir < 0 && i === w.u && i > 0) i--; i = Math.min(n - 2, Math.max(0, i));
-      w.u += w.dir * w.cur * dt / P.seg[i];
+      let ds = w.cur * dt; // metres: what is left of the step at a sample goes on in the next piece's own length, or one off a short piece lands far
+      for (; ;) {
+        const end = w.dir > 0 ? i + 1 : i, d = Math.abs(end - w.u) * P.seg[i], k = i + w.dir;
+        if (ds <= d || k < 0 || k > n - 2) { w.u += w.dir * ds / P.seg[i]; break; }
+        w.u = end; ds -= d; i = k;
+      }
       // about to step onto the carriageway: look for traffic, sometimes pause at the kerb
       const iu = Math.round(w.u), ia = w.dir > 0 ? Math.min(n - 1, Math.floor(w.u) + 1) : Math.max(0, Math.ceil(w.u) - 1);
       if (closed && P.road[ia] && !p.road && closed(P.x[ia], P.z[ia])) { w.u = u0; w.dir = -w.dir; w.react = Math.min(w.react, 0); w.wait = 3 + w.rng() * 9; const k = w.rng(); w.waitClip = k < 0.35 ? CLIP.cheer : k < 0.55 ? CLIP.wave : k < 0.7 ? CLIP.phone : CLIP.idle; w.cross = false; } // a race goes there: they stop at the kerb to watch
