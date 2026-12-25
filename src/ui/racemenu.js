@@ -8,22 +8,23 @@
 //       under the menu | null) }
 //       on: { start(id, warm), car(kind), close(), quit() }
 //     menu.pick(id), menu.picked, menu.car;  menu.refresh(patch)  a changed state;  menu.close(), menu.isOpen
-//       tracks: the ten and, once they are open, the hidden ones (T.bonus: with a flight), under a line of their own
-//   LEVEL(i) -> { n 1 .. 5, name, color }   how hard the i-th circuit is, in five steps; past the tenth: a flight     lapsOf(n) -> '3 кола'
+//       tracks: the ten and, once they are open, the hidden ones (T.bonus: with a flight, or T.live: in the traffic), each kind under a line of its own
+//   LEVEL(i) -> { n 1 .. 5, name, color }   how hard the i-th circuit is, in five steps; past the tenth: a flight, the traffic     lapsOf(n) -> '3 кола'
 import { clock } from '../game/races/run.js';
 import { CARS_P } from '../game/races/line.js';
 import { ringAt } from '../game/races/line.js';
-import { LAPS, TRACKS } from '../game/races/tracks.js';
+import { BONUS, LAPS, TRACKS } from '../game/races/tracks.js';
 import { CAR_NAMES } from './racehud.js';
 import { nth } from './raceboard.js';
 
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const STEPS = [['розминка', '#5fd38a'], ['легка', '#b9da52'], ['середня', '#f2c14e'], ['складна', '#f58f3d'], ['для майстрів', '#f0564a']];
-export const LEVEL = (i) => { if (i >= TRACKS.length) return { n: 5, name: 'політ', color: '#6fc3ff' }; const n = Math.min(4, i >> 1); return { n: n + 1, name: STEPS[n][0], color: STEPS[n][1] }; };
+export const LEVEL = (i) => { if (i >= TRACKS.length) return BONUS[i - TRACKS.length].live ? { n: 5, name: 'у потоці', color: '#d3a0ff' } : { n: 5, name: 'політ', color: '#6fc3ff' }; const n = Math.min(4, i >> 1); return { n: n + 1, name: STEPS[n][0], color: STEPS[n][1] }; };
 const km = (m) => `${(m / 1000).toFixed(1).replace('.', ',')} км`;
 const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
 export const lapsOf = (n) => `${n} ${plural(n, 'коло', 'кола', 'кіл')}`;
-const bars = (i) => { const l = LEVEL(i); if (i >= TRACKS.length) return '<span class="rm-fly">✈</span>'; return `<span class="rm-lvl" style="--c:${l.color}" title="${l.name}">${Array.from({ length: 5 }, (_, k) => `<i class="${k < l.n ? 'on' : ''}"></i>`).join('')}</span>`; };
+const KINDS = { [BONUS.find((T) => !T.live).id]: 'польоти над містом', [BONUS.find((T) => T.live).id]: 'велике коло, рух відкрито' }, SLOWED = 1.8; // over the first of each kind; what the traffic makes of a lap's time
+const bars = (i) => { const l = LEVEL(i); if (i >= TRACKS.length) return `<span class="rm-fly" style="--c:${l.color}">${BONUS[i - TRACKS.length].live ? '🚦' : '✈'}</span>`; return `<span class="rm-lvl" style="--c:${l.color}" title="${l.name}">${Array.from({ length: 5 }, (_, k) => `<i class="${k < l.n ? 'on' : ''}"></i>`).join('')}</span>`; };
 
 export function createRaceMenu({ container = globalThis.document?.body, map, board = null }) {
   const doc = container.ownerDocument, root = doc.createElement('div');
@@ -36,19 +37,19 @@ export function createRaceMenu({ container = globalThis.document?.body, map, boa
 
   function render() {
     board?.save(info); const down = info.scrollTop;
-    const T = S.tracks.find((t) => t.id === S.pick) ?? S.tracks[0], free = open(T.i), lvl = LEVEL(T.i), R = S.of(T.id, S.car), top = Math.round(T.laps * T.par[S.car] * 1.1 / 60), no = (t) => (t.bonus ? '★' : t.i + 1), fly = S.tracks.some((t) => t.bonus);
+    const T = S.tracks.find((t) => t.id === S.pick) ?? S.tracks[0], free = open(T.i), lvl = LEVEL(T.i), R = S.of(T.id, S.car), top = Math.round(T.laps * T.par[S.car] * (T.live ? SLOWED : 1.1) / 60), no = (t) => (t.bonus ? '★' : t.i + 1), fly = S.tracks.some((t) => t.bonus);
     const next = S.tracks.find((t) => open(t.i) && !S.of(t.id, S.car).runs); // the easiest open one not raced yet with this car
     const bends = T.turns.filter((t) => Math.abs(t.ang) > 40).length, snakes = T.weave.length, rings = T.gates.filter((_, i) => ringAt(T, i)).length;
-    list.innerHTML = `<header><h2>🏁 Гонки містом</h2><button type="button" class="rm-x" data-a="close" title="${S.running ? 'До гонки' : 'Закрити'} (Esc)">✕</button><p>${fly ? 'Усі вулиці твої. Тепер – у небо!' : S.trial ? `${lapsOf(LAPS)} на час. Пройдеш трасу – відкриється наступна` : 'Спершу ознайомче коло на трасі № 1. Пройдеш трасу – відкриється наступна'}</p></header>
-      <ol class="${fly ? 'more' : ''}">${S.tracks.map((t) => { const r = S.of(t.id, S.car), ok = open(t.i); return `${t.i === TRACKS.length ? '<li class="rm-sky">Бонус · польоти над містом</li>' : ''}<li><button type="button" data-id="${t.id}" class="${t === T ? 'sel' : ''} ${ok ? '' : 'lock'}" style="--c:${LEVEL(t.i).color}">
+    list.innerHTML = `<header><h2>🏁 Гонки містом</h2><button type="button" class="rm-x" data-a="close" title="${S.running ? 'До гонки' : 'Закрити'} (Esc)">✕</button><p>${fly ? 'Усі траси твої. Далі – небо й живе місто!' : S.trial ? `${lapsOf(LAPS)} на час. Пройдеш трасу – відкриється наступна` : 'Спершу ознайомче коло на трасі № 1. Пройдеш трасу – відкриється наступна'}</p></header>
+      <ol class="${fly ? 'more' : ''}">${S.tracks.map((t) => { const r = S.of(t.id, S.car), ok = open(t.i); return `${KINDS[t.id] ? `<li class="rm-sky" style="--c:${LEVEL(t.i).color}">Бонус · ${KINDS[t.id]}</li>` : ''}<li><button type="button" data-id="${t.id}" class="${t === T ? 'sel' : ''} ${ok ? '' : 'lock'}" style="--c:${LEVEL(t.i).color}">
         <em>${no(t)}</em><span><b>${esc(t.name)}</b><small>${esc(t.area)} · ${km(t.len)}</small></span>${bars(t.i)}<strong>${!ok ? '🔒' : r.list[0] ? clock(r.list[0].t, 1) : t === next ? '<u>радимо</u>' : '–'}${place(t) ? `<mark>${nth(place(t))} місце</mark>` : ''}</strong></button></li>`; }).join('')}</ol>
       <footer><kbd>↑</kbd><kbd>↓</kbd> траса · <kbd>V</kbd> авто · <kbd>Enter</kbd> старт · <kbd>Esc</kbd> ${S.running ? 'до гонки' : 'назад'}</footer>`;
-    const times = R.list.length ? `<ol>${R.list.slice(0, 5).map((q, i) => `<li><span>${i + 1}</span><b>${clock(q.t)}</b><em>${new Date(q.at).toLocaleDateString('uk-UA', { day: 'numeric', month: 'short' })}</em></li>`).join('')}</ol><p>Найшвидше коло – <b>${clock(R.best?.lap)}</b></p>`
+    const times = R.list.length ? `<ol>${R.list.slice(0, 5).map((q, i) => `<li><span>${i + 1}</span><b>${clock(q.t)}</b><em>${new Date(q.at).toLocaleDateString('uk-UA', { day: 'numeric', month: 'short' })}</em></li>`).join('')}</ol>${T.laps > 1 ? `<p>Найшвидше коло – <b>${clock(R.best?.lap)}</b></p>` : ''}`
       : `<p>${S.trial ? 'Поки порожньо. Перший результат стане твоїм рекордом.' : 'Ознайомче коло не зараховується: у рейтинг потрапляють лише завершені гонки.'}</p>`;
     const road = `<p class="rm-way">${T.streets.map(esc).join(' <i>→</i> ')}</p><p class="rm-story">${esc(T.story)}</p>`, tabs = [['all', 'Лідери'], ['own', 'Твої часи'], ['way', 'Маршрут']];
     info.innerHTML = `${S.running ? `<div class="rm-run"><span>⏸ Гонка на паузі: <b>${esc(S.running)}</b></span><button type="button" data-a="close">Продовжити</button><button type="button" data-a="quit">Вийти з гонки</button></div>` : ''}
       <div class="rm-tag" style="--c:${lvl.color}">${T.bonus ? '★ Бонус' : `№ ${T.i + 1}`} · ${esc(T.area)} · ${lvl.name}</div><h3>${esc(T.name)}</h3><p class="rm-about">${esc(T.about)}</p>
-      <div class="rm-facts"><div><b>${km(T.len)}</b><span>коло</span></div>${rings ? `<div><b>${rings}</b><span>${plural(rings, 'кільце', 'кільця', 'кілець')} за коло</span></div>` : `<div><b>${bends}</b><span>${plural(bends, 'поворот', 'повороти', 'поворотів')}</span></div>`}${snakes ? `<div><b>${snakes}</b><span>${plural(snakes, 'змійка', 'змійки', 'змійок')}</span></div>` : ''}<div><b>≈ ${top} хв</b><span>${lapsOf(T.laps)}</span></div></div>
+      <div class="rm-facts"><div><b>${km(T.len)}</b><span>коло</span></div>${rings ? `<div><b>${rings}</b><span>${plural(rings, 'кільце', 'кільця', 'кілець')} за коло</span></div>` : `<div><b>${bends}</b><span>${plural(bends, 'поворот', 'повороти', 'поворотів')}</span></div>`}${T.live ? `<div><b>${T.gates.length}</b><span>${plural(T.gates.length, 'чекпойнт', 'чекпойнти', 'чекпойнтів')}</span></div>` : ''}${snakes ? `<div><b>${snakes}</b><span>${plural(snakes, 'змійка', 'змійки', 'змійок')}</span></div>` : ''}<div><b>≈ ${top} хв</b><span>${lapsOf(T.laps)}</span></div></div>
       <div class="rm-place">${road}</div>
       <div class="rm-cars">${Object.keys(CARS_P).map((k) => `<button type="button" data-car="${k}" class="${k === S.car ? 'on' : ''}">${CAR_NAMES[k]}</button>`).join('')}</div>
       <div class="rm-times ${board?.on ? tab : 'own solo'}">${board?.on ? `<div class="rm-tabs">${tabs.map(([k, name]) => `<button type="button" data-tab="${k}" class="${k === tab ? 'on' : ''}">${name}</button>`).join('')}</div><div class="rm-all"><h4>Лідери · ${CAR_NAMES[S.car]}</h4>${board.html(T.id, S.car)}</div>` : ''}

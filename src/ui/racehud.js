@@ -3,8 +3,9 @@
 // gap to the best lap at every checkpoint, the countdown, the warnings, the veil between places, the card at the finish and
 // the side card that offers the first lap to somebody who has never raced. Texts and styles only, no game state.
 //   createRaceHud({ hud, board?, container = document.body }) -> view     hud: src/ui/hud.js (root, mission.banner); board: ui/raceboard.js, everybody's times on the finish card
-//     view.show({ name, laps, trial (a lap that does not count), best (lap s | null), record (race s | null), keys }), view.hide()
-//     view.set({ time, lap, lapTime, best, way })   per frame
+//     view.show({ name, laps, gates, trial (a lap that does not count), best (lap s | null), record (race s | null), keys }), view.hide()
+//       a race of one lap counts its checkpoints (gates of them) instead
+//     view.set({ time, lap, lapTime, best, way, gate (the next checkpoint's index) })   per frame
 //     view.turn({ dist, ang, to, weave, word } | null, k)   the next turn, or the chicane { n, side }, or in a flight what `word` says (the arrow toward it); k: the car's speed over what the road ahead allows
 //     view.lap(i, time, best)   a finished lap in the list;   view.split(d | null, text?)   the gap at a checkpoint
 //     view.keys(html)   the keys at the bottom
@@ -38,14 +39,14 @@ export function createRaceHud({ hud, board = null, container = globalThis.docume
   const root = make('race off', `
     <div class="rc-left"><div class="rc-name"></div>
       <div class="rc-lap"><span>КОЛО</span><b></b><i></i></div><div class="rc-time"></div>
-      <div class="rc-row"><span>це коло</span><b class="now"></b></div><div class="rc-row"><span>найшвидше коло</span><b class="best"></b></div><div class="rc-row"><span>рекорд гонки</span><b class="rec"></b></div>
+      <div class="rc-row"><span>це коло</span><b class="now"></b></div><div class="rc-row"><span>найшвидше коло</span><b class="best"></b></div><div class="rc-row total"><span>рекорд гонки</span><b class="rec"></b></div>
       <div class="rc-way"><i></i></div><ol class="rc-laps"></ol></div>
     <div class="rc-turn"><svg viewBox="-34 -22 68 50" width="92" height="68"><path class="l"/><path class="h"/></svg><div><b></b><span></span></div></div>
     <div class="rc-split"></div><div class="rc-warn"></div><div class="rc-keys"></div>`, hud?.root ?? container);
   const count = make('rc-count', '', container), cover = make('race-cover', '<div><small></small><b></b></div>', container), card = make('race-card', '', container), side = make('race-invite', '', container);
   const $ = (q) => root.querySelector(q), el = { name: $('.rc-name'), word: $('.rc-lap span'), lap: $('.rc-lap b'), of: $('.rc-lap i'), time: $('.rc-time'), now: $('.now'), best: $('.best'), rec: $('.rec'), way: $('.rc-way i'), laps: $('.rc-laps'), turn: $('.rc-turn'), tl: $('.rc-turn .l'), th: $('.rc-turn .h'), td: $('.rc-turn b'), ts: $('.rc-turn span'), split: $('.rc-split'), warn: $('.rc-warn'), keys: $('.rc-keys') };
   const last = new Map(), text = (e, t) => { if (last.get(e) !== t) { last.set(e, t); e.textContent = t; } }, cls = (e, c, on) => { if (e.classList.contains(c) !== on) e.classList.toggle(c, on); };
-  let turnKey = '', splitT = 0, onCard = null, shown = null, born = 0, bestLap = null;
+  let turnKey = '', splitT = 0, onCard = null, shown = null, born = 0, bestLap = null, one = 0; // one: how many checkpoints a race of a single lap has
 
   // the finish card owns the keys while it is up
   const KEYS = { Enter: 'again', NumpadEnter: 'again', KeyN: 'next', KeyL: 'menu', Escape: 'free' };
@@ -62,13 +63,14 @@ export function createRaceHud({ hud, board = null, container = globalThis.docume
 
   const view = {
     get cardOpen() { return !!onCard; },
-    show({ name, laps, trial = false, best = null, record = null, keys = '' }) {
-      text(el.name, name); text(el.word, trial ? 'ОЗНАЙОМЧЕ КОЛО' : 'КОЛО'); text(el.of, trial ? '' : `/${laps}`); el.laps.replaceChildren(); bestLap = best; root.classList.toggle('trial', trial);
+    show({ name, laps, gates = 0, trial = false, best = null, record = null, keys = '' }) {
+      one = laps === 1 && !trial ? gates : 0; root.classList.toggle('one', !!one);
+      text(el.name, name); text(el.word, trial ? 'ОЗНАЙОМЧЕ КОЛО' : one ? 'ЧЕКПОЙНТ' : 'КОЛО'); text(el.of, trial ? '' : `/${one || laps}`); el.laps.replaceChildren(); bestLap = best; root.classList.toggle('trial', trial);
       text(el.best, clock(best)); text(el.rec, clock(record)); el.keys.innerHTML = keys; view.warn(null); view.split(null); view.turn(null); root.classList.remove('off');
     },
     hide() { root.classList.add('off'); view.count(null); view.warn(null); view.split(null); },
-    set({ time, lap, lapTime, best, way }) {
-      text(el.lap, String(lap)); text(el.time, clock(time)); text(el.now, clock(lapTime)); if (best !== undefined) text(el.best, clock(best));
+    set({ time, lap, lapTime, best, way, gate = 0 }) {
+      text(el.lap, String(one ? Math.min(one, gate + 1) : lap)); text(el.time, clock(time)); text(el.now, clock(lapTime)); if (best !== undefined) text(el.best, clock(best));
       el.way.style.transform = `scaleX(${Math.min(1, Math.max(0, way)).toFixed(4)})`;
       if (splitT > 0 && performance.now() > splitT) view.split(null);
     },
@@ -107,9 +109,9 @@ export function createRaceHud({ hud, board = null, container = globalThis.docume
         const off = d.time - d.list[0].t, sec = (v) => `${Math.abs(v).toFixed(2).replace('.', ',')} с`; // (the list has this race in it)
         const say = d.record ? (d.before === null ? 'Твій перший рекорд на цій трасі' : `Новий рекорд! Швидше на ${sec(d.before - d.time)}`) : clock(d.time) === clock(d.before) ? 'Повтор рекорду. Сота в соту' : d.place ? `${d.place}-й результат · до рекорду ${sec(off)}` : `До рекорду ${sec(off)}`;
         card.innerHTML = `<div class="rr-box ${board?.on ? 'wide' : ''}" role="dialog" aria-label="Фініш"><div class="rr-tag">ФІНІШ · ${esc(d.title)} · ${esc(CAR_NAMES[d.car])}</div><div class="rr-time ${d.record ? 'rec' : ''}">${clock(d.time)}</div>
-          <p class="rr-say">${esc(say)}${d.lapRecord && !(d.record && d.before === null) ? ' · найшвидше коло!' : ''}${d.reward ? ` · +${d.reward} ₴` : ''}</p>${d.all ? '<p class="rr-open">🏆 Усі 10 трас пройдено!</p><p class="rr-open sky">✈️ Сюрприз! На тебе чекають ще 3 гонки – з польотом над містом</p>' : d.crown ? '<p class="rr-open">🏆 Усі 13 трас позаду. Черкаси твої!</p>' : d.opened ? `<p class="rr-open">🔓 Відкрито трасу № ${d.number} – ${esc(d.next)}</p>` : ''}
-          <div class="rr-cols"><div><h4>Кола</h4><ol>${d.laps.map((t, i) => `<li class="${i === d.best ? 'best' : ''}"><span>${i + 1}</span><b>${clock(t)}</b></li>`).join('')}</ol></div>
-            <div><h4>Твої часи${board?.on ? '' : ` · ${esc(CAR_NAMES[d.car])}`}</h4><ol>${d.list.slice(0, 5).map((r, i) => `<li class="${i + 1 === d.place ? 'me' : ''}"><span>${i + 1}</span><b>${clock(r.t)}</b><em>${board?.on ? 'коло' : 'найшвидше коло'} ${clock(r.lap)}</em></li>`).join('')}</ol></div>${board?.on ? `<div class="rr-board"><h4>Лідери · ${esc(CAR_NAMES[d.car])}</h4><div>${board.html(d.track, d.car)}</div></div>` : ''}</div>
+          <p class="rr-say">${esc(say)}${d.lapRecord && d.laps.length > 1 && !(d.record && d.before === null) ? ' · найшвидше коло!' : ''}${d.reward ? ` · +${d.reward} ₴` : ''}</p>${d.all ? '<p class="rr-open">🏆 Усі 10 трас пройдено!</p><p class="rr-open sky">🎁 Сюрприз! Відкрито ще 5 гонок: три з польотом над містом і дві у потоці машин</p>' : d.crown ? '<p class="rr-open">🏆 Усі 15 трас позаду. Черкаси твої!</p>' : d.opened ? `<p class="rr-open">🔓 Відкрито трасу № ${d.number} – ${esc(d.next)}</p>` : ''}
+          <div class="rr-cols ${d.laps.length > 1 ? '' : 'one'}">${d.laps.length > 1 ? `<div><h4>Кола</h4><ol>${d.laps.map((t, i) => `<li class="${i === d.best ? 'best' : ''}"><span>${i + 1}</span><b>${clock(t)}</b></li>`).join('')}</ol></div>` : ''}
+            <div><h4>Твої часи${board?.on ? '' : ` · ${esc(CAR_NAMES[d.car])}`}</h4><ol>${d.list.slice(0, 5).map((r, i) => `<li class="${i + 1 === d.place ? 'me' : ''}"><span>${i + 1}</span><b>${clock(r.t)}</b>${d.laps.length > 1 ? `<em>${board?.on ? 'коло' : 'найшвидше коло'} ${clock(r.lap)}</em>` : ''}</li>`).join('')}</ol></div>${board?.on ? `<div class="rr-board"><h4>Лідери · ${esc(CAR_NAMES[d.car])}</h4><div>${board.html(d.track, d.car)}</div></div>` : ''}</div>
           <div class="rr-btns">${btn('again', 'Enter', 'Ще раз', true)}${d.next ? btn('next', 'N', `Далі: ${d.next}`) : ''}${btn('menu', 'L', 'Усі траси')}${btn('free', 'Esc', 'Вільна їзда')}</div></div>`;
       }
     },

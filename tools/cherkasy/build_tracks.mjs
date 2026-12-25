@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Compiles the ten race circuits (src/game/races.js) from the streets of map.json:
+// Compiles the race circuits (src/game/races.js) from the streets of map.json: the ten (tracks.mjs), three with a flight (flights.mjs), two in the traffic (livelaps.mjs):
 //   node tools/cherkasy/build_tracks.mjs [--report]   -> public/assets/cherkasy/map_races.json
 // A circuit is a list of junctions (tracks.mjs: `via`, in driving order); the tool finds the way between them on the
 // street graph, bends a racing line through it (as straight as the carriageways allow, MARGIN off the kerbs), and lays out
@@ -22,6 +22,8 @@ import { CARS_P, lapOf } from '../../src/game/races/line.js';
 import { TRACKS } from './tracks.mjs';
 import { BONUS, LAPS } from '../../src/game/races/tracks.js';
 import { FLIGHTS, FLIGHTS_RING, skyway, heights } from './flights.mjs';
+import { LIVE, LIVE_GAP, liveWay, kerbsOf } from './livelaps.mjs';
+import { buildLaneNetwork } from '../../src/npc/lanes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), DIR = path.join(ROOT, 'public/assets/cherkasy');
 const STEP = 5, MARGIN = 2.1, WIDER = 2.5, CLEAR = 4; // m: between the line's points; from the line to the kerb; how far a merging lane widens the way; from the kerb to a barrier
@@ -232,7 +234,8 @@ function flight(T, Q, U, step, len, sky, C) {
 }
 
 function compile(T, G, R, asphalt, C) {
-  const { ids, log } = R.route(T.via, { open: !!T.sky }), raw = polylineOf(G.E, ids), streets = T.sky ? addSky(T, G, ids, raw) : 0, way = corridor(G.E, G.V, raw), notes = [];
+  const live = T.live ? liveWay(T, C.net, C.map) : null; if (live && !live.raw) throw new Error(live.log.join('; '));
+  const { ids, log } = live ? { ids: [], log: live.log } : R.route(T.via, { open: !!T.sky }), raw = live?.raw ?? polylineOf(G.E, ids), streets = T.sky ? addSky(T, G, ids, raw) : 0, way = corridor(live ? [] : G.E, G.V, raw), notes = []; // (in the traffic: this half of the street and no other)
   const sky = (u) => !!T.sky && ((u % way.L) + way.L) % way.L >= way.S[streets]; // over the roofs, past the streets' end
   let { Q, U } = racingLine(way);
   const weaves = chicanes(T, way, { Q, U }, G, ids, asphalt, notes);
@@ -250,6 +253,7 @@ function compile(T, G, R, asphalt, C) {
     const a = Q[(i + n - 1) % n], b = Q[(i + 1) % n], l = hyp(b[0] - a[0], b[1] - a[1]), dx = (b[0] - a[0]) / l, dz = (b[1] - a[1]) / l;
     if (sky(U[i])) { side[0].push(AIR_HALF); side[1].push(AIR_HALF); continue; }
     if (!asphalt(Q[i][0], Q[i][1])) off.push(i);
+    if (live) { const [a, b] = kerbsOf(way.seg, live.pieces, U[i], way.L, Q[i], [dx, dz], asphalt); side[0].push(a); side[1].push(b); continue; }
     for (const k of [0, 1]) { // right of the direction (dx, dz) on this map (+x right, +z down) is (-dz, dx)
       const nx = k ? -dz : dz, nz = k ? dx : -dx; let d = 0;
       while (d < 24) { const x = Q[i][0] + nx * (d + 0.25), z = Q[i][1] + nz * (d + 0.25), f = way.inside(x, z, U[i], 0, 30); if (f.slack < -WIDER || !asphalt(x, z)) break; d += 0.25; }
@@ -259,8 +263,8 @@ function compile(T, G, R, asphalt, C) {
   const wide = side.map((S) => S.slice()); // at the tip between a slip road and its avenue, on a corner cut over the other carriageway: as wide as the road just before and behind it
   for (let i = 0; i < n; i++) for (const k of [0, 1]) if (side[k][i] < 1.2 || wide[0][i] + wide[1][i] < 4.6) { const near = [2, 3, -2, -3].map((d) => wide[k][(i + d + n) % n]).sort((a, b) => a - b); side[k][i] = Math.max(side[k][i], (near[1] + near[2]) / 2); }
   // the street each turn leads into: the way's own edge a little behind it
-  const ends = []; ids.reduce((sum, [ei]) => { ends.push([sum + G.E[ei].len, G.E[ei].n || '']); return sum + G.E[ei].len; }, 0);
-  const nameAt = (u) => { if (sky(u)) return ''; const all = T.sky ? way.L : ends.at(-1)[0], w = ((u % all) + all) % all; return (ends.find((e) => e[0] > w) ?? ends[0])[1]; };
+  const segOf = (u) => { const w = ((u % way.L) + way.L) % way.L; return way.seg.findLastIndex((s) => s.s <= w); }, ends = []; ids.reduce((sum, [ei]) => { ends.push([sum + G.E[ei].len, G.E[ei].n || '']); return sum + G.E[ei].len; }, 0);
+  const nameAt = (u) => { if (sky(u)) return ''; if (live) return raw.N[segOf(u)]; const all = T.sky ? way.L : ends.at(-1)[0], w = ((u % all) + all) % all; return (ends.find((e) => e[0] > w) ?? ends[0])[1]; };
   // the chicanes along the line; the bends in them are theirs, not turns of the street
   const sOf = (u) => Q.reduce((b, _, i) => (Math.abs(turnOf(U[i], u, way.L)) < Math.abs(turnOf(U[b], u, way.L)) ? i : b), 0) * step, ahead = (a, b) => ((b - a) % len + len) % len;
   const weave = weaves.map((c) => ({ s0: sOf(c.u0), s1: sOf(c.u1), n: c.bars.length, side: c.side, bars: c.bars, d: c.d })).sort((a, b) => a.s0 - b.s0), inWeave = (a, b, pad) => weave.some((c) => ahead(c.s0 - pad, a) < ahead(c.s0 - pad, c.s1 + pad) || ahead(c.s0 - pad, b) < ahead(c.s0 - pad, c.s1 + pad));
@@ -275,8 +279,17 @@ function compile(T, G, R, asphalt, C) {
   }
   const rings = air ? Array.from({ length: air.rings }, (_, k) => air.r0 + (air.r1 - air.r0) * k / (air.rings - 1)) : [];
   if (air) { gates.push(...rings); gates.sort((a, b) => a - b); }
-  for (let g = [0, ...gates, len], i = 0; i + 1 < g.length; i++) { if (air && g[i + 1] > air.s0 && g[i] < air.s1) continue; const gap = g[i + 1] - g[i], m = Math.ceil(gap / 330); for (let k = 1; k < m; k++) { let s = g[i] + gap * k / m; const c = weave.find((q) => s > q.s0 - 24 && s < q.s1 + 16); if (c) s = c.s0 - 26 > g[i] + 45 ? c.s0 - 26 : c.s1 + 22; gates.push(s); } }
+  for (let g = [0, ...gates, len], i = 0; i + 1 < g.length; i++) { if (air && g[i + 1] > air.s0 && g[i] < air.s1) continue; const gap = g[i + 1] - g[i], m = Math.ceil(gap / (live ? LIVE_GAP : 330)); for (let k = 1; k < m; k++) { let s = g[i] + gap * k / m; const c = weave.find((q) => s > q.s0 - 24 && s < q.s1 + 16); if (c) s = c.s0 - 26 > g[i] + 45 ? c.s0 - 26 : c.s1 + 22; gates.push(s); } }
   gates.sort((a, b) => a - b);
+  if (live) gates.forEach((s, i) => { // the legs of its arch off every carriageway: the nearest such place along the way, not a chance gap between two kerbs if there is a better one
+    const leg = (q) => { // (as the game stands it: the spot and the kerbs between two points)
+      const f = (((q % len) + len) % len) / step, k = Math.floor(f) % n, j = (k + 1) % n, t = f - Math.floor(f), m = (u) => u[k] + (u[j] - u[k]) * t, x = Q[k][0] + (Q[j][0] - Q[k][0]) * t, z = Q[k][1] + (Q[j][1] - Q[k][1]) * t, l = hyp(Q[j][0] - Q[k][0], Q[j][1] - Q[k][1]), dx = (Q[j][0] - Q[k][0]) / l, dz = (Q[j][1] - Q[k][1]) / l;
+      return [[-1, m(side[0]) + 0.95], [1, m(side[1]) + 0.95]].every(([e, w]) => [-0.2, 0, 0.6].every((o) => !asphalt(x - dz * (w + o) * e, z + dx * (w + o) * e)));
+    };
+    const a = gates[i - 1] ?? 0, b = gates[i + 1] ?? len, past = (q) => turns.some((t) => Math.abs(t.ang) > 40 && t.s1 > Math.min(q, s) && t.s0 < Math.max(q, s)); // (behind the same turn)
+    for (const room of [5, 2, 0]) for (let o = 0; o <= 90; o++) for (const q of [Math.round(s) + o, Math.round(s) - o]) if (q > a + 90 && q < b - 90 && Math.max(q - a, b - q) <= LIVE_GAP && !past(q) && [-room, 0, room].every((d) => leg(q + d))) { gates[i] = q; return; }
+    notes.push(`the arch at ${Math.round(s)} m stands on a road`);
+  });
   // every street that leaves the way: where it is clear of the track's kerb by 3 m (`open` in the spec keeps some free)
   const close = [], onWay = new Set(raw.X), P = raw.P, nw = P.length / 2;
   const clearOf = (x, z) => { let m = Infinity; for (const s of way.seg) { const t = s.l ? Math.min(1, Math.max(0, ((x - s.ax) * s.dx + (z - s.az) * s.dz) / (s.l * s.l))) : 0; m = Math.min(m, hyp(x - s.ax - s.dx * t, z - s.az - s.dz * t) - s.h); } return m; };
@@ -345,11 +358,11 @@ export function loadCity() {
       for (const q of JSON.parse(fs.readFileSync(path.join(DIR, 'map_buildings.json'), 'utf8'))) { const n = q.p.length / 2, h = heightAt(q.p[0], q.p[1]) + Math.max(1, q.lv) * 3.4 + 14; for (let i = 0; i < n; i++) { const j = (i + 1) % n, dx = q.p[2 * j] - q.p[2 * i], dz = q.p[2 * j + 1] - q.p[2 * i + 1], m = Math.max(1, Math.ceil(hyp(dx, dz) / 6)); for (let t = 0; t < m; t++) put(q.p[2 * i] + dx * t / m, q.p[2 * i + 1] + dz * t / m, h); } } }
     let h = heightAt(x, z); const k = tops.get(`${Math.floor(x / 6)},${Math.floor(z / 6)}`); if (k > h) h = k; for (const [a, b, r, t] of [[307, -2615, 90, 260], [951, 2928, 60, 200]]) if (hyp(x - a, z - b) < r) h = Math.max(h, t); return h;
   };
-  return { map, heightAt, topAt, G, R: makeRouter(G), asphalt: (x, z) => mask.has(x, z) };
+  let net = null; return { map, heightAt, topAt, G, R: makeRouter(G), get net() { return (net ??= buildLaneNetwork(map, heightAt)); }, asphalt: (x, z) => mask.has(x, z) };
 }
 export function compileAll(only = null) {
   const C = loadCity();
-  return { C, list: [...TRACKS, ...FLIGHTS].filter((T) => !only || only.includes(T.id)).map((T) => { const o = compile({ run: 300, ...T }, C.G, C.R, C.asphalt, C); o.hard = hardOf(o, C.heightAt); return o; }) };
+  return { C, list: [...TRACKS, ...FLIGHTS, ...LIVE].filter((T) => !only || only.includes(T.id)).map((T) => { const o = compile({ run: 300, ...T }, C.G, C.R, C.asphalt, C); o.hard = hardOf(o, C.heightAt); return o; }) };
 }
 
 const dm = (v) => Math.round(v * 10);

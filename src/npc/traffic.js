@@ -17,6 +17,8 @@
 //   sim.closeRoads(test | null)   streets shut to the traffic (a race): test(x, z) -> bool, is the spot closed ground. No car
 //     starts, drives, turns or parks at the kerb where it is, nor on a lane that leads nowhere else; those there now are
 //     taken away, the rest of the street life goes on round them. null opens them again
+//   sim.setGreen(axes | null)   the traffic lights (link.axis) held green for somebody's way (a race in the traffic); one no longer
+//     named goes back to its own time (lanes.js createSignalHold: works with its signalPhase, the default)
 //   sim.setBlockers([{ x, z, ry, type, color? (0xrrggbb), seed? }] | null) -> records   vehicles put across a street (the
 //     race's barriers): parked ones that stand until the next call, hit and knocked like any other
 //   sim.clearWrecks()   takes the wrecks off the streets
@@ -36,7 +38,7 @@
 //   createSignalProps(scene, signals, phaseAt(axis)) -> { update(camera?), setReach(m), dispose() } posts with 3-lamp heads
 //     that follow the phase; only those within `reach` of the camera are drawn (all of them without a camera)
 import * as THREE from 'three';
-import { pathAt } from './lanes.js';
+import { pathAt, createSignalHold } from './lanes.js';
 import { VTYPES, createFleet, AD_URBAN, LIVERY_URBAN, URBAN_BLUE, adSeedFor } from './vehicles.js';
 import { createWrecks, pushBox } from './wrecks.js';
 
@@ -101,7 +103,7 @@ function defaultRoute(c, L, mv) {
 
 export function createTrafficSimulation({ scene = null, net, models = null, phase = null, hooks = {}, density = 1, radius = 520, maxCars = 420, parked = true } = {}) {
   const links = net?.links || [], nodes = net?.nodes || [];
-  const phaseAt = phase || net?.phase || (() => 2);
+  const phaseAt = phase || net?.phase || (() => 2), greens = createSignalHold();
   const dress = hooks.dress || defaultDress, route = hooks.route || defaultRoute;
   const heightAt = hooks.heightAt || ((x, z) => 0);
   const fleet = scene && models ? createFleet(scene, models) : null;
@@ -124,7 +126,7 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
     for (let a = xa; a <= xb; a++) {
       for (let b = za; b <= zb; b++) {
         const bucket = hash.get(hk(a, b));
-        if (bucket) for (let k = 0; k < bucket.length; k++) if (!bucket[k].dead) out.push(bucket[k]);
+        if (bucket) for (let k = 0; k < bucket.length; k++) if (!bucket[k].dead && !bucket[k]._gone) out.push(bucket[k]); // (taken away since the last frame)
       }
     }
     return out;
@@ -577,7 +579,7 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
     if (!camera || !(dt >= 0)) return;
     const t0 = performance.now();
     dt = Math.min(dt, 0.1);
-    clock = time ?? clock + dt; frame++;
+    clock = time ?? clock + dt; frame++; greens.step(clock, dt);
     camera.getWorldPosition(_cam);
     camera.updateMatrixWorld();
     viewProj.copy(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
@@ -699,7 +701,7 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
       if (Number.isFinite(gy)) player.gy = gy;
     },
     setPeds(p) { peds = p || null; },
-    closeRoads, setBlockers, clearWrecks: () => W.clear(),
+    closeRoads, setBlockers, setGreen: greens.want, clearWrecks: () => W.clear(),
     collideDynamic,
     ram: (q) => W.ram(q),
     knock: (c, dv, spin) => W.knock(c, dv, spin),

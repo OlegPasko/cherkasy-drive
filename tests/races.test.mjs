@@ -1,24 +1,26 @@
-// The city races: the ten circuits, the three hidden ones with a flight (public/assets/cherkasy/map_races.json), what the menu says of them, the lap logic and
-// the player's own times.   node tests/races.test.mjs
+// The city races: the ten circuits, the five hidden ones – three with a flight, two in the city's traffic – (public/assets/cherkasy/map_races.json), what the menu says of
+// them, the lap logic and the player's own times.   node tests/races.test.mjs
 import fs from 'node:fs';
 import * as THREE from 'three';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TRACKS, BONUS, LAPS, joinTracks } from '../src/game/races/tracks.js';
-import { at, project, delta, gapTo, footprint, nextTurn, flown, ringAt, CARS_P, FLY } from '../src/game/races/line.js';
+import { at, project, delta, gapTo, footprint, nextTurn, flown, ringAt, lightsOn, CARS_P, FLY } from '../src/game/races/line.js';
 import { createRun, createRecords, gateSpot, clock, signed, START_BACK, TOP, RING, PENALTY } from '../src/game/races/run.js';
 import { Shape } from '../src/game/races/props.js';
 import { snake, bend } from '../src/ui/racehud.js';
 import { createTrace, readTrace, STEP } from '../src/game/races/trace.js';
 import { TRACKS as ROUTES } from '../tools/cherkasy/tracks.mjs';
 import { FLIGHTS } from '../tools/cherkasy/flights.mjs';
+import { LIVE, LIVE_GAP } from '../tools/cherkasy/livelaps.mjs';
+import { buildLaneNetwork } from '../src/npc/lanes.js';
 import { loadCity } from '../tools/cherkasy/build_tracks.mjs';
 import { createPolyMask } from '../src/npc/people/mask.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 let bad = 0;
 const ok = (c, name, info = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${name}${info ? ` (${info})` : ''}`); if (!c) bad += 1; };
-const map = JSON.parse(read('public/assets/cherkasy/map.json')), data = JSON.parse(read('public/assets/cherkasy/map_races.json')), every = joinTracks(data), list = every.filter((T) => !T.bonus), sky = every.filter((T) => T.bonus);
+const map = JSON.parse(read('public/assets/cherkasy/map.json')), data = JSON.parse(read('public/assets/cherkasy/map_races.json')), every = joinTracks(data), list = every.filter((T) => !T.bonus), sky = every.filter((T) => T.air), live = every.filter((T) => T.live);
 
 // ---- the circuits
 ok(list.length === 10 && list.every((T) => T.n > 100), 'ten circuits');
@@ -26,7 +28,7 @@ ok(ROUTES.every((R, i) => R.id === TRACKS[i].id && data.tracks[i].id === R.id), 
 ok(list.every((T, i) => !i || T.hard > list[i - 1].hard), 'the easiest first', list.map((T) => T.hard).join(' < '));
 ok(ROUTES.every((R, i) => R.rev === data.tracks[i].rev), 'the data is compiled from these routes');
 ok(joinTracks({ tracks: data.tracks.slice(1) }).map((T) => T.i).join() === every.slice(1).map((T) => T.i).join(), 'texts of a circuit the data does not have yet are left out');
-ok(list.every((T) => T.laps === LAPS) && sky.map((T) => T.laps).join() === BONUS.map((T) => T.laps).join() && joinTracks({ tracks: data.tracks.map(({ laps, ...t }) => t) }).map((T) => T.laps).join() === '5,5,5,5,5,5,5,5,5,5,3,2,2', 'the laps are in the data; a file without them is an old one: five');
+ok(list.every((T) => T.laps === LAPS) && [...sky, ...live].map((T) => T.laps).join() === BONUS.map((T) => T.laps).join() && joinTracks({ tracks: data.tracks.map(({ laps, ...t }) => t) }).map((T) => T.laps).join() === '5,5,5,5,5,5,5,5,5,5,3,2,2,1,1', 'the laps are in the data; a file without them is an old one: five');
 {
   const mask = createPolyMask(map.asphalt), R = map.region; let off = 0, out = 0, gap = 0, narrow = Infinity;
   for (const T of list) for (let i = 0; i < T.n; i++) {
@@ -88,15 +90,15 @@ ok(list.some((T) => T.close.length) && list.every((T) => T.close.every((c) => c.
     const on = (x, z) => seg.some(([ax, az, bx, bz, w]) => { const dx = bx - ax, dz = bz - az, t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - ax - dx * t, z - az - dz * t) < w; });
     for (let i = 0, n = 0; i < T.n; i++) { n = on(T.X[i], T.Z[i]) ? n + 1 : 0; if (n * T.step >= 30) return i * T.step; } return Infinity;
   };
-  const wrong = list.flatMap((T) => { const S = T.streets.map((s) => s.split(':')[0]).filter((s) => !/^міст /.test(s)).map((s) => [s, enters(T, s)]); return S.filter(([, v], i) => !Number.isFinite(v) || (i ? v <= S[i - 1][1] : v > 60)).map(([s, v]) => `${T.id}: ${s} ${v}`); });
+  const wrong = [...list, ...live].flatMap((T) => { const S = T.streets.map((s) => s.split(':')[0]).filter((s) => !/^міст /.test(s)).map((s) => [s, enters(T, s)]); return S.filter(([, v], i) => !Number.isFinite(v) || (i ? v <= S[i - 1][1] : v > 60)).map(([s, v]) => `${T.id}: ${s} ${v}`); });
   ok(!wrong.length, 'the streets named are the circuit’s own, in driving order from the start line', wrong.join(', '));
 }
 
 // ---- a run: a car drawn along the line
 function drive(T, laps, { v = 40, dt = 1 / 60, ref = null, from = T.len - START_BACK, path = null } = {}) {
-  const run = createRun(T, laps, ref), log = []; let s = from, a = at(T, s);
-  for (let k = 0; k < 1e6 && !run.done; k++) { s += v * dt; const b = path ? path(s, at(T, s)) : at(T, s); for (const e of run.step(dt, a.x, a.z, b.x, b.z)) log.push(e); a = { x: b.x, z: b.z }; if (s > T.len * (laps + 1)) break; }
-  return { run, log };
+  const run = createRun(T, laps, ref), log = []; let s = from, a = at(T, s), over = -Infinity;
+  for (let k = 0; k < 1e6 && !run.done; k++) { s += v * dt; const b = path ? path(s, at(T, s)) : at(T, s); for (const e of run.step(dt, a.x, a.z, b.x, b.z)) log.push(e); over = Math.max(over, run.over); a = { x: b.x, z: b.z }; if (s > T.len * (laps + 1)) break; }
+  return { run, log, over }; // over: the farthest past the kerb it ever was
 }
 {
   let wrong = 0, off = 0;
@@ -123,7 +125,7 @@ function drive(T, laps, { v = 40, dt = 1 / 60, ref = null, from = T.len - START_
   ok(second.log.filter((e) => e.type === 'gate').every((e, i, l) => e.split < 0 && (!i || e.split < l[i - 1].split)) && second.log.at(-2).best, 'checkpoints compare with the best lap');
 }
 { // the tightest places: the two carriageways of a boulevard, the eight that crosses itself
-  let lost = 0; for (const T of list) { const { run } = drive(T, 1, { v: 60 }); if (!run.done || run.over > 0.5) lost += 1; }
+  let lost = 0; for (const T of list) { const { run, over } = drive(T, 1, { v: 60 }); if (!run.done || over > 0.5) lost += 1; }
   ok(!lost, 'the place on the circuit is never mistaken');
   const T = list.find((q) => q.id === 'lunacharka'); let cross = 0; for (let i = 0; i < T.n; i++) for (let j = i + 40; j < T.n - 40; j++) if (Math.hypot(T.X[i] - T.X[j], T.Z[i] - T.Z[j]) < 5) cross += 1;
   ok(cross > 0, 'the eight crosses itself');
@@ -137,7 +139,7 @@ function drive(T, laps, { v = 40, dt = 1 / 60, ref = null, from = T.len - START_
 }
 ok(list.every((T) => { const g = gateSpot(T, 0), P = project(T, g.x, g.z); return Math.abs(delta(T, P.s, T.gates[0])) < 4; }), 'a checkpoint stands where its number says');
 
-// ---- the three hidden ones: up from the street, through rings over the town, down on another street
+// ---- three of the hidden ones: up from the street, through rings over the town, down on another street
 ok(sky.length === 3 && FLIGHTS.every((F, i) => F.id === BONUS[i].id && F.id === sky[i].id && F.rev === sky[i].rev && data.tracks[10 + i].id === F.id), 'three circuits with a flight, behind the ten');
 {
   const C = loadCity(), R = map.region; let steep = 0, hug = 0, tight = Infinity, off = 0, out = 0, down = 0, jump = 0;
@@ -168,10 +170,33 @@ ok(sky.length === 3 && FLIGHTS.every((F, i) => F.id === BONUS[i].id && F.id === 
   const T = sky[0], i = T.ringY.findIndex((y) => y) + 3, g = T.gates[i], a = fly(T, 1), b = fly(T, 1, (u) => (Math.abs(u - g) < 40 ? RING + 6 : 0));
   ok(b.run.done && b.run.late === PENALTY && b.log.filter((e) => e.miss).map((e) => e.i).join() === String(i) && Math.abs(b.run.time - a.run.time - PENALTY) < 1e-6 && Math.abs(b.run.laps[0] - a.run.laps[0] - PENALTY) < 1e-6, 'over a ring: five seconds, and on', `${a.run.time.toFixed(2)} / ${b.run.time.toFixed(2)}`);
 }
-{ // hidden until the ten are done, then all three at once
-  const mem = new Map(), storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) }, Q = createRecords({ storage, tracks: every }), add = (i) => Q.add(every[i].id, 'cybertruck', { time: 300, laps: [60] }), shut = () => [10, 11, 12].map((i) => (Q.open(i) ? 1 : 0)).join('');
-  for (let i = 0; i < 9; i++) add(i); const before = shut(), ten = add(9), after = shut(), one = add(10), two = add(11), three = add(12);
-  ok(before === '000' && ten.all && ten.opened === every[10].id && after === '111' && !one.all && !one.crown && !two.crown && three.crown && !add(12).crown, 'the flights open together behind the tenth race; the last one is said once');
+// ---- the other two: one big lap each in the city's own traffic, along its lanes, nothing barred
+ok(live.length === 2 && LIVE.every((F, i) => F.id === BONUS[3 + i].id && F.id === live[i].id && F.rev === live[i].rev && data.tracks[13 + i].id === F.id) && live.every((T) => T.laps === 1 && !T.air), 'two big laps in the traffic, behind the flights');
+{
+  const C = loadCity(), net = buildLaneNetwork(map, () => 0), usual = list.reduce((s, T) => s + T.len, 0) / list.length; let off = 0, against = 0, beside = 0, legs = 0, corner = 0, far = 0, near = Infinity;
+  for (const T of live) {
+    for (let i = 0; i < T.n; i++) {
+      const x = T.X[i], z = T.Z[i], p = at(T, i * T.step); if (!C.asphalt(x, z)) off += 1; if (T.L[i] + T.R[i] < 5) corner += 1;
+      let best = 4, same = 1; for (const l of net.links) { if (Math.hypot(l.cx - x, l.cz - z) > l.len / 2 + 5) continue; const u = Math.min(l.len, Math.max(0, (x - l.ax) * l.dx + (z - l.az) * l.dz)), d = Math.hypot(x - l.ax - l.dx * u, z - l.az - l.dz * u); if (d < best) { best = d; same = l.dx * p.dx + l.dz * p.dz; } }
+      if (best >= 4) beside += 1; else if (same < -0.5 && !T.turns.some((t) => gapTo(T, t.s0 - 15, i * T.step) < gapTo(T, t.s0, t.s1) + 30)) against += 1; // (in a turn it crosses other lanes)
+    }
+    for (let i = 0; i < T.gates.length; i++) { const g = gateSpot(T, i); for (const e of [-1, 1]) if (C.asphalt(g.x - g.dz * (g.l + 0.95) * e, g.z + g.dx * (g.l + 0.95) * e)) legs += 1; }
+    for (const [i, s] of [0, ...T.gates, T.len].entries()) if (i) { const d = s - [0, ...T.gates][i - 1]; far = Math.max(far, d); near = Math.min(near, d); }
+  }
+  ok(!off && !corner, 'every metre of them on the asphalt, room for a car', `${off} off, ${corner} narrow`);
+  ok(!against && beside < 0.12 * live.reduce((s, T) => s + T.n, 0), 'with the traffic, not against it: the nearest lane goes their way', `${against} against; ${beside} points in the crossings`);
+  ok(live.every((T) => T.len > 2.5 * usual && T.len < 4 * usual), 'about three times an ordinary lap', live.map((T) => (T.len / usual).toFixed(1)).join(' '));
+  ok(live.every((T) => !T.close.length && !T.weave.length), 'no barrier, no chicane'); ok(!legs, 'no leg of a checkpoint on a carriageway'); ok(far <= LIVE_GAP && near > 80, 'a checkpoint every few hundred metres', `${near.toFixed(0)}–${far.toFixed(0)} m`);
+  ok(live.every((T) => T.turns.filter((t) => Math.abs(t.ang) > 60).every((t) => T.gates.some((s) => gapTo(T, t.s1, s) < 130))), 'and one behind every real turn');
+  ok(live.every((T) => { const { run, log, over } = drive(T, 1, { v: 60 }); return run.done && !run.late && over < 0.5 && log.filter((e) => e.type === 'gate').length === T.gates.length; }), 'a lap along the line takes them all');
+  const L = live.map((T) => lightsOn(T, net.links)); ok(L.every((q, k) => q.length >= 15 && q.every((l, i) => l.axis.pair && (!i || l.s > q[i - 1].s) && l.s < live[k].len && l.far < 7)), 'the traffic lights on the way are known, in their order', L.map((q) => q.length).join(' '));
+  const T = live[0], twice = { ...T, n: T.n * 2, len: T.len * 2, X: [...T.X, ...T.X], Z: [...T.Z, ...T.Z], L: [...T.L, ...T.L], R: [...T.R, ...T.R] }; ok(lightsOn(twice, net.links).length === 2 * L[0].length, 'one that is passed twice counts twice');
+  const c = L[0].find((q) => q.s > 5600 && q.s < 5700), at0 = c && at(T, c.s), hers = net.links.filter((l) => l.signal && /Теліги/.test(l.name) && Math.hypot(l.ax + l.dx * l.len - at0?.x, l.az + l.dz * l.len - at0?.z) < 8); ok(hers.length && hers.every((l) => l.axis === c.axis.pair), 'where Олени Теліги comes into the circle the light of the circle counts, not hers', `${hers.length} of her lanes end there`);
+}
+{ // hidden until the ten are done, then all five at once
+  const mem = new Map(), storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) }, Q = createRecords({ storage, tracks: every }), add = (i) => Q.add(every[i].id, 'cybertruck', { time: 300, laps: [60] }), shut = () => every.slice(10).map((T) => (Q.open(T.i) ? 1 : 0)).join('');
+  for (let i = 0; i < 9; i++) add(i); const before = shut(), ten = add(9), after = shut(), more = [10, 11, 12, 13].map(add), last = add(14);
+  ok(before === '00000' && ten.all && ten.opened === every[10].id && after === '11111' && more.every((r) => !r.all && !r.crown) && last.crown && !add(14).crown, 'the hidden ones open together behind the tenth race; the last one is said once');
 }
 
 // ---- the player's own times

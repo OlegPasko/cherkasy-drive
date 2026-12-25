@@ -19,7 +19,7 @@ import { localStore } from '../../core/storage.js';
 export const NAME_MAX = 20;
 const FRESH = 25e3; // ms: the server's answer to a race is newer than the boards it hands out (api.js keeps its listings for 20 s)
 const API = 'https://faas-fra1-afec6ce7.doserverless.co/api/v1/web/fn-b232f523-d5f9-406f-a57e-07822415627b/default/driver_races';
-const ME = 'cherkasy.player', OUT = 'cherkasy.races.out.', GONE = new Set(['old', 'run', 'bad']), NAME = new Set(['name', 'short', 'long', 'chars', 'rude', 'ad', 'taken']), LATER = new Set(['net', 'busy']); // what the server will never take; what is wrong with a name; nobody's fault
+const ME = 'cherkasy.player', OUT = 'cherkasy.races.out.', GONE = new Set(['old', 'run', 'bad']), NAME = new Set(['name', 'short', 'long', 'chars', 'rude', 'ad', 'taken']), LATER = new Set(['net', 'busy', 'new']); // what the server will never take; what is wrong with a name; nobody's fault
 export function apiUrl(loc = globalThis.location) {
   if (!loc) return null; if (/(^|\.)driver\.ck\.ua$/.test(loc.hostname)) return API;
   return /^(localhost|127\.0\.0\.1)$/.test(loc.hostname) ? new URLSearchParams(loc.search).get('raceapi') : null;
@@ -70,7 +70,7 @@ export function createOnline({ storage = localStore(), url = apiUrl(), fetch: as
       if (r.ok || GONE.has(r.why)) done(key, run);
       if (r.ok) { if (me.name === was) named(r.name); name = undefined; boards[key] = known(r.board); told[key] = performance.now(); sign(); } // (a name that another tab has changed meanwhile stays)
       else if (GONE.has(r.why)) console.warn('[races] not taken by the server:', key, r.why);
-      else { if (r.why === 'auth') nobody(); else if (NAME.has(r.why) && !name) named(null); return (LATER.has(r.why) && last) || r; } // the name or the net: the others would meet the same (a name taken away by hand: he introduces himself anew)
+      else if (r.why !== 'new') { if (r.why === 'auth') nobody(); else if (NAME.has(r.why) && !name) named(null); return (LATER.has(r.why) && last) || r; } // the name or the net: the others would meet the same (a name taken away by hand: he introduces himself anew; 'new', a circuit the server does not know yet: that one waits, the others go on)
       last ??= r;
     }
     return last;

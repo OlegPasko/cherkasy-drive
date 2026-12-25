@@ -2,8 +2,9 @@
 // the clock, the best times kept per circuit and per car. L (or the HUD's «Гонки» chip) opens the menu (ui/racemenu.js) on the
 // city map. Somebody who has never raced starts with one lap on the easiest circuit that counts for nothing (the trial); from then on every circuit
 // raced to the finish, with either car, opens the next one. A circuit not raced yet begins with such a lap too, to get to know it: at its end the car
-// stands on the grid again and the race is on (Enter: at once; the menu has a switch for it). When all ten are raced, three hidden ones appear, with a flight: a run up a street,
-// through rings over the city and down to a street again (player.setFlight; a ring flown past costs PENALTY s).
+// stands on the grid again and the race is on (Enter: at once; the menu has a switch for it). When all ten are raced, five hidden ones appear. Three have a flight: a run up a street,
+// through rings over the city and down to a street again (player.setFlight; a ring flown past costs PENALTY s). Two are one big lap in the city's own traffic (track.live): no street
+// is closed, nothing is barred, only the grid is kept free until the lights; and the traffic lights ahead turn green in time for their queues to be gone (sim.setGreen).
 // Everybody's times: every race is recorded (races/trace.js); finished, it waits in the storage and goes to the server under the player's name, asked for on the
 // finish card (races/online.js, ui/raceboard.js). The laps before a race are nobody's business.
 //   createRaces({ world, player, hud, input, scene, renderer, camera?, garage, missions?, reward?, storage?, isBlocked?, cut?, onStart? }) -> races
@@ -22,8 +23,8 @@ import { cue } from '../audio/cue.js';
 import { track as report } from '../analytics.js';
 import { localStore } from '../core/storage.js';
 import { loadTracks, TRACKS } from './races/tracks.js';
-import { createRun, createRecords, gateSpot, clock, PENALTY } from './races/run.js';
-import { footprint, nextTurn, speeds, project, gapTo, flown, ringAt, at, CARS_P } from './races/line.js';
+import { createRun, createRecords, gateSpot, clock, PENALTY, START_BACK } from './races/run.js';
+import { footprint, nextTurn, speeds, project, gapTo, flown, ringAt, at, lightsOn, CARS_P } from './races/line.js';
 import { createRaceProps } from './races/props.js';
 import { createTrace } from './races/trace.js';
 import { createOnline } from './races/online.js';
@@ -38,6 +39,7 @@ const KEYS = '<kbd>R</kbd> до чекпойнта <kbd>L</kbd> пауза <kbd>
 const WARM_KEYS = `<kbd>Enter</kbd> одразу до гонки ${KEYS}`;
 const AIR_KEYS = '<kbd>A</kbd><kbd>D</kbd> поворот <kbd>W</kbd> газ <kbd>Shift</kbd> форсаж <kbd>S</kbd> гальмо <kbd>Space</kbd> вище <kbd>X</kbd> нижче <kbd>R</kbd> на трасу';
 const FLY_IN = 50; // m/s: back in the air after R
+const FREE = 130, WAVE = 700, PASSED = 30; // on an open street, m: no car round the start line under the veil (by the go the first ones are ~60 m off); the traffic lights that far ahead are green, and until he is so far past them
 const thou = (t) => Math.round(t * 1000) / 1000;
 
 export function createRaces({ world, player, hud, input, scene, renderer, camera = null, garage, missions = null, reward = null, storage = localStore(), isBlocked = () => false, cut = null, onStart = null }) {
@@ -46,7 +48,7 @@ export function createRaces({ world, player, hud, input, scene, renderer, camera
   const online = createOnline({ storage, onChange: () => redraw() }), board = createRaceBoard({ online, onChange: () => redraw() }), redraw = () => { view.board(); menu.refresh(); };
   const view = createRaceHud({ hud, board }), menu = createRaceMenu({ map: hud.map, board }), props = createRaceProps({ scene, world, renderer, camera });
   let list = null, records = null, job = null;
-  let phase = 'idle', t = 0, frames = 0, T = null, run = null, trial = false, warm = false, V = null, px = 0, pz = 0, shown = 0, beat = 0, wet = 0, quitT = 0, idle = 0, invited = 0, wants = false, warned = '', asked = false, py = 0, low = 0, hit = '', sky = false, told = 0, way = null; // way: the race's record on its way
+  let phase = 'idle', t = 0, frames = 0, T = null, run = null, trial = false, warm = false, V = null, px = 0, pz = 0, shown = 0, beat = 0, wet = 0, quitT = 0, idle = 0, invited = 0, wants = false, warned = '', asked = false, py = 0, low = 0, hit = '', sky = false, told = 0, lights = null, waveT = 0, way = null; // way: the race's record on its way
   const spot = new THREE.Vector3(), lost = new THREE.Vector3(), known = new Set(), strange = (q) => !q.bonus && !records.passed(q.id) && !known.has(q.id); // known: driven once since the page was opened; strange: a circuit to get to know first
 
   const load = () => (job ??= loadTracks().then((L) => {
@@ -86,17 +88,22 @@ export function createRaces({ world, player, hud, input, scene, renderer, camera
 
   // ---------------------------------------------------------------- putting it up and taking it down (under the veil)
   function build() {
-    const fp = footprint(T), B = fp.box;
-    sim()?.clearWrecks?.();
-    sim()?.closeRoads?.((x, z) => x > B.x0 && x < B.x1 && z > B.z0 && z < B.z1 && (fp.on(x, z, 1) || T.close.some((c) => Math.hypot(c.x - x, c.z - z) < c.w / 2 + 3)));
-    crowd()?.closeRoads?.((x, z) => fp.on(x, z, 0.5));
+    const fp = T.live ? null : footprint(T), B = fp?.box, g = at(T, -START_BACK);
+    sim()?.clearWrecks?.(); sim()?.keepClear?.(T.live ? { x: g.x, z: g.z, r: FREE } : null);
+    sim()?.closeRoads?.(T.live ? null : (x, z) => x > B.x0 && x < B.x1 && z > B.z0 && z < B.z1 && (fp.on(x, z, 1) || T.close.some((c) => Math.hypot(c.x - x, c.z - z) < c.w / 2 + 3)));
+    crowd()?.closeRoads?.(T.live ? null : (x, z) => fp.on(x, z, 0.5));
     props.build(T, { car: player.kind, name: T.name }); world.barriers = props;
+    lights = T.live ? lightsOn(T, sim()?.links ?? []) : null; waveT = 0; sim()?.setGreen?.(null); // (from one race straight into the next)
     V = speeds(Array.from({ length: T.n }, (_, i) => [T.X[i], T.Z[i]]), CARS_P[player.kind], T.air && ((i) => flown(T, i * T.step)));
     run = createRun(T, trial || warm ? 1 : T.laps, records.of(T.id, player.kind).best);
     way = trial || warm ? null : createTrace(); put(props.grid); hud.setTrack?.(T, run.gate);
   }
+  function wave() { // the nearest first: of two lights at one crossing it is the one that counts
+    waveT = 0.25; sim()?.setGreen?.(lights.map((q) => [gapTo(T, run.s - PASSED, q.s), q.axis]).filter(([d]) => d < WAVE + PASSED).sort((a, b) => a[0] - b[0]).map(([, axis]) => axis));
+  }
   function clear() {
     if (!T) return;
+    if (lights) { lights = null; sim()?.setGreen?.(null); }
     sim()?.closeRoads?.(null); crowd()?.closeRoads?.(null); world.barriers = null; props.clear(); sim()?.clearWrecks?.(); // (a rammed barrier car goes too)
     player.setControlOverride(null); player.setFlight?.(null); hud.setTrack?.(null); hud.setObjective(null); hud.setRacing?.(false); missions?.setHold?.(false); view.hide(); T = run = V = way = null;
   }
@@ -110,7 +117,7 @@ export function createRaces({ world, player, hud, input, scene, renderer, camera
     if (car !== player.kind) garage?.toggle({ quiet: true });
     T = next; trial = !records.trial; warm = !trial && !T.bonus && (first ?? strange(T)); records.setLast(id);
     missions?.setHold?.(true); hud.setRacing?.(true); player.setControlOverride(drive); player.setFlight?.(next.air ? lead : null); sky = false; told = 0; view.hide(); hud.setObjective(null);
-    view.cover({ title: T.name, sub: trial || warm ? 'Ознайомче коло, без рейтингу' : `${lapsOf(T.laps)} · ${CAR_NAMES[player.kind]}` }); go('cover');
+    view.cover({ title: T.name, sub: trial || warm ? 'Ознайомче коло, без рейтингу' : `${T.live ? 'Одне велике коло, рух відкрито' : lapsOf(T.laps)} · ${CAR_NAMES[player.kind]}` }); go('cover');
     report('race_start', { track: id, car: player.kind, trial, warm });
     return true;
   }
@@ -125,7 +132,8 @@ export function createRaces({ world, player, hud, input, scene, renderer, camera
   }
   function respawn(say = null) {
     if (phase !== 'race') return;
-    const q = props.spot(run.back() + 1.5); say ??= q.fly ? 'Назад до кільця' : 'Назад до чекпойнта'; put(q); view.split(null, say); cue('race', { kind: 'back' });
+    const q = props.spot(run.back() + 1.5); say ??= q.fly ? 'Назад до кільця' : 'Назад до чекпойнта'; if (T.live) { sim()?.clearWrecks?.(); sim()?.keepClear?.({ x: q.x, z: q.z, r: 18 }); sim()?.keepClear?.(null); } put(q); // (not into somebody's boot)
+    view.split(null, say); cue('race', { kind: 'back' });
   }
   function finish(e) {
     if (warm) { ended('known', { time: +e.time.toFixed(2) }); props.setGate(null, true); view.warn(null); view.turn(null); hud.setObjective(null); view.split(null, 'Ознайомче коло позаду'); cue('race', { kind: 'lap' }); go('known'); return; }
@@ -160,7 +168,7 @@ export function createRaces({ world, player, hud, input, scene, renderer, camera
         if (e.lap < run.total) { view.split(e.split, e.lap === run.total - 1 ? 'Останнє коло!' : `Коло ${e.lap + 1}`); cue('race', { kind: e.best && e.lap > 1 ? 'best' : 'lap' }); }
       } else { finish(e); return; }
     }
-    view.set({ time: run.time, lap: run.lap, lapTime: run.lapTime, best: run.ref?.lap ?? null, way: run.way });
+    view.set({ time: run.time, lap: run.lap, lapTime: run.lapTime, best: run.ref?.lap ?? null, way: run.way, gate: run.gate });
     const i = (Math.floor(run.s / T.step) + Math.ceil(v * 0.3 / T.step)) % T.n, k = v / Math.max(1, V[i]);
     const n = nextTurn(T, run.s), up = T.air && signs(p, n?.dist ?? Infinity); if (up) view.turn(up, k); else view.turn(n && { dist: n.dist, ang: n.turn.ang, to: n.turn.to, weave: n.weave && n.turn }, k);
     // what is wrong, the worst first; the marker leads back to the next checkpoint
@@ -210,15 +218,16 @@ export function createRaces({ world, player, hud, input, scene, renderer, camera
       if (phase === 'cover') { if (t > VEIL) { build(); go('settle'); } }
       else if (phase === 'settle') {
         player.state.parkT = 0; // (the Roadster would open its doors on the grid)
-        if (t > SETTLE && frames > 8) { const b = records.of(T.id, player.kind); view.cover(null); view.sky = false; view.show({ name: T.name, laps: T.laps, trial: trial || warm, best: b.best?.lap ?? null, record: b.list[0]?.t ?? null, keys: warm ? WARM_KEYS : KEYS }); view.set({ time: 0, lap: 1, lapTime: 0, way: 0 }); beat = 0; go('grid'); }
+        if (t > SETTLE && frames > 8) { const b = records.of(T.id, player.kind); view.cover(null); view.sky = false; view.show({ name: T.name, laps: T.laps, gates: T.gates.length, trial: trial || warm, best: b.best?.lap ?? null, record: b.list[0]?.t ?? null, keys: warm ? WARM_KEYS : KEYS }); view.set({ time: 0, lap: 1, lapTime: 0, way: 0, gate: 0 }); beat = 0; go('grid'); }
       } else if (phase === 'grid') {
         player.state.parkT = 0; const n = Math.floor((t - 0.7) / BEAT) + 1;
         if (n > beat && n <= 3) { beat = n; view.count(4 - n); props.setLights(n); cue('race', { kind: 'count' }); }
-        else if (n > 3) { go('race'); view.count('go'); props.setLights('go'); props.setGate(0); cue('race', { kind: 'go' }); quitT = 0; wants = false; warned = ''; px = player.state.p.x; pz = player.state.p.z; py = player.state.p.y; way?.add(0, px, py, pz, player.yaw); }
+        else if (n > 3) { go('race'); if (T.live) sim()?.keepClear?.(null); view.count('go'); props.setLights('go'); props.setGate(0); cue('race', { kind: 'go' }); quitT = 0; wants = false; warned = ''; px = player.state.p.x; pz = player.state.p.z; py = player.state.p.y; way?.add(0, px, py, pz, player.yaw); }
       } else if (phase === 'race') { if (t > 1.1 && t - dt <= 1.1) view.count(null); racing(dt); }
       else if (phase === 'known') { if (t > KNOWN) { forTime(); return; } }
       else if (phase === 'done') { if (t > 1.7 && t - dt <= 1.7 && !menu.isOpen) { input?.unlock?.(); hud.mission.banner(null); view.result(api.last, (a) => after[a]()); } }
       else if (phase === 'leave' && t > VEIL) { if (T) { clear(); t = 0; frames = 0; sim()?.keepClear?.({ x: player.state.p.x, z: player.state.p.z, r: 45 }); return; } if (frames > 5) { sim()?.keepClear?.(null); view.cover(null); phase = 'idle'; } }
+      if (lights && (waveT -= dt) <= 0) wave();
       if (T && phase !== 'cover') props.update(dt, { s: run?.s ?? 0, v: Math.hypot(player.velocity.x, player.velocity.z), show: phase === 'race' || phase === 'grid' ? 1 : 0 });
     },
   };

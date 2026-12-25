@@ -4,7 +4,8 @@
 // from either kerb by turns, a flag at the end the car goes round, a sign before them), arrow boards round the outside of the
 // sharp turns, 150 / 100 / 50 m boards before them, flags and people cheering at the start, and the driving line on the
 // asphalt: green where there is speed to spare, yellow, then red where the car comes too fast for what is ahead. In a flight the line goes
-// on through the air and the checkpoints are rings that hang from balloons.
+// on through the air and the checkpoints are rings that hang from balloons. A lap in the city's traffic (track.live) has the arches, the boards, the flags and the people, and not a
+// fence: no leg of an arch stands on a carriageway there.
 //   createRaceProps({ scene, world, renderer, camera? }) -> props      camera: the light in a checkpoint fades where it flies through
 //     props.build(track, { car, laps, name })   puts it all up (the checkpoints step a few metres along the road where a leg
 //       of their arch would stand in a tree or a pole: track.gates is corrected); props.clear() takes it down
@@ -332,7 +333,7 @@ export function createRaceProps({ scene, world, renderer, camera = null }) {
   function settleGates() {
     T.gates = T.gates0.map((s0, i) => {
       if (flown(T, s0)) return s0;
-      const fits = (s) => { if (T.weave.some((c) => gapTo(T, c.s0 - 14, s) < gapTo(T, c.s0 - 14, c.s1 + 14))) return false; const g = gateSpot({ ...T, gates: [s] }, 0), y = yAt(s), w = g.l + 0.95; return [-1, 1].every((e) => { const x = g.x - g.dz * w * e, z = g.z + g.dx * w * e, f = floor(x, z, y + 1.4); return Math.abs(f - y) < 1.2 && room(x, f, z, 0.75, 5); }); };
+      const fits = (s) => { if (T.weave.some((c) => gapTo(T, c.s0 - 14, s) < gapTo(T, c.s0 - 14, c.s1 + 14))) return false; const g = gateSpot({ ...T, gates: [s] }, 0), y = yAt(s), w = g.l + 0.95; return [-1, 1].every((e) => { const x = g.x - g.dz * w * e, z = g.z + g.dx * w * e, f = floor(x, z, y + 1.4); return Math.abs(f - y) < 1.2 && !(T.live && road(x, z)) && room(x, f, z, 0.75, 5); }); };
       const a = i ? T.gates0[i - 1] : 0, b = T.gates0[i + 1] ?? T.len;
       for (const o of ASIDE) if (s0 + o > a + 40 && s0 + o < b - 40 && fits(s0 + o)) return s0 + o;
       return s0;
@@ -360,11 +361,11 @@ export function createRaceProps({ scene, world, renderer, camera = null }) {
       }
     }
   }
-  function village(P, V) { // the start: fences with banners along both kerbs, flags, people
+  function village(P, V) { // the start: fences with banners along both kerbs (none on an open street), flags, people
     for (let s = -26; s <= 44; s += ROW + 0.06) for (const e of [-1, 1]) {
       const p = at(T, s), o = (e < 0 ? p.l : p.r) + 0.55, x = p.x - p.dz * o * e, z = p.z + p.dx * o * e, y = yAt(s), f = floor(x, z, y + 1.2), i = Math.round((s + 26) / (ROW + 0.06));
       if (Math.abs(s) < 1.6 || road(x, z) || Math.abs(f - y) > 1 || !room(x, f, z, 0.5, 1)) continue;
-      panel(P, V, x, f, z, -p.dz * e, p.dx * e, `ban${(i + (e > 0 ? 1 : 0)) % 3}`);
+      if (!T.live) panel(P, V, x, f, z, -p.dz * e, p.dx * e, `ban${(i + (e > 0 ? 1 : 0)) % 3}`);
       if (s > -16 && s < 34 && i % 2 === (e > 0 ? 1 : 0)) { const b = o + 0.9 + 1.1 * hash(x, z); stand(p.x - p.dz * b * e, p.z + p.dx * b * e, Math.atan2(p.dz * e, -p.dx * e), y); }
       if (i % 6 === 3) { const b = o + 0.35, fx = p.x - p.dz * b * e, fz = p.z + p.dx * b * e; if (room(fx, f, fz, 0.3, 3)) flag(P, V, fx, f, fz, p.dx, p.dz, (i / 6 | 0) % 2); }
     }

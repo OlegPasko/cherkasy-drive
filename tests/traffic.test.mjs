@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildLaneNetwork, signalPhase } from '../src/npc/lanes.js';
+import { buildLaneNetwork, signalPhase, createSignalHold } from '../src/npc/lanes.js';
 import { VTYPES, makeModels } from '../src/npc/vehicles.js';
 import { createTrafficSimulation } from '../src/npc/traffic.js';
 import { createWrecks } from '../src/npc/wrecks.js';
@@ -66,6 +66,16 @@ ok(buildLaneNetwork({ roads: [] }, null).links.length === 0, 'empty map -> empty
   let clash = 0, greens = 0;
   for (let t = 0; t < 96; t += 0.5) { const a = signalPhase(t, ax), b = signalPhase(t, other); if (a === 2) greens++; if (a > 0 && b > 0) clash++; }
   ok(clash === 0 && greens > 50, `signal axes exclusive (greens ${greens}, clashes ${clash})`);
+}
+{ // held green for somebody's way, from any moment of the cycle: at once or after the amber of the street across, never both open, no green cut off without its amber, and in the end back to its own time
+  const A = net.links.find(L => L.signal).axis, B = A.pair, hold = createSignalHold(), dt = 0.1; let clash = 0, cut = 0, late = 0, lost = 0, t = 0, was = null; const amber = [9, 9]; // how long a light that was green has been amber
+  const go = (axes, sec) => { hold.want(axes); let green = false; for (let u = 0; u < sec; u += dt) {
+    t += dt; hold.step(t, dt); const now = [A, B].map(ax => signalPhase(t, ax)); if (now[0] && now[1]) clash++; now.forEach((p, k) => { if (was && !p && (was[k] === 2 || was[k] === 1 && amber[k] < 2.85)) cut++; amber[k] = p !== 1 ? 0 : was?.[k] === 1 ? amber[k] + dt : was?.[k] === 2 ? dt : 9; }); was = now;
+    if (axes) { const p = signalPhase(t, axes[0]); if (p === 2) green = true; else if (green) lost++; else if (u > 3.3) late++; } } };
+  for (let k = 0; k < 40; k++) { go([A], 7 + k * 0.7 % 9); go([B], k % 3 ? 8 : 1.3); go(null, k % 4 ? 11.3 + k * 1.7 % 48 : 0.7); }
+  for (let k = 0; k < 97; k++) { go([k % 2 ? A : B], 10.3); go(null, 38.2); } // let go in every half second of the cycle
+  go(null, 60); ok(A.pair === B && B.pair === A && !clash && !cut && !late && !lost, `a light held green (both open ${clash}, cut off ${cut}, late ${late}, lost ${lost})`);
+  ok(A.held === undefined && B.held === undefined && [0, 9, 20, 31].every(u => signalPhase(u, A) === signalPhase(u, { o: A.o, g: A.g })), 'let go, it is its own again');
 }
 
 // ---- simulation around Soborna square with fallback bodies (drawn into a scene without a renderer)
@@ -173,6 +183,13 @@ ok(sim.massOf('bus') > 5 * sim.massOf('hatch'), `mass: bus ${sim.massOf('bus') |
 const mm = sim.makeMesh('suv2', [0.01, 0.01, 0.01], 0.37);
 ok(mm?.mesh?.isInstancedMesh && mm.g.attributes.position.count > 0, 'makeMesh -> standalone instanced mesh');
 mm.dispose();
+
+// ---- a spot cleared for the player: gone at once, for the collisions of this very frame too, nobody starts there until it is given up, the others go on
+{
+  const c = sim.cars().find(q => !q.parked && !q.dead && Math.hypot(q.x - cam.position.x, q.z - cam.position.z) < 100), spot = { x: c.x, z: c.z, r: 25 }, there = () => sim.queryCars(spot.x, spot.z, 25).filter(q => !q.parked && Math.hypot(q.x - spot.x, q.z - spot.z) < 25).length, was = there();
+  sim.keepClear(spot); const now = there(); let fresh = 0; const known = new Set(sim.cars()); for (let i = 0; i < 90; i++) { sim.update(dt, cam, 220 + i * dt); for (const q of sim.cars()) if (!q.parked && !known.has(q)) { known.add(q); if (Math.hypot(q.x - spot.x, q.z - spot.z) < 20) fresh++; } }
+  sim.keepClear(null); ok(was > 0 && now === 0 && !fresh && sim.cars().length > 60, `a cleared spot is empty at once (${was} -> ${now}), no new car on it (${fresh})`);
+}
 
 // ---- a wreck left standing on its bumper falls over onto its wheels (a box could balance there for good)
 {

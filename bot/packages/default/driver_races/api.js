@@ -9,7 +9,7 @@
 //     api.name({ player, name }, ip) -> { ok, name } | { ok: false, why, free? }     another name, on all his results
 //     api.forget({ player }) -> { ok }     the player and everything of his are gone, and his id never comes back
 //     api.drop(id) -> { runs, all }, api.ban(name)     the same by hand (all: nothing is left to delete later), and a name that nobody may have (bot/races.mjs)
-//   why: 'bad' (not a request of ours), 'auth' (somebody else's player, or one who has left), 'old' (no such circuit any more), 'run' (nobody can have driven this),
+//   why: 'bad' (not a request of ours), 'auth' (somebody else's player, or one who has left), 'old' (the circuit has been laid anew since), 'new' (a circuit this function does not know yet: the race waits), 'run' (nobody can have driven this),
 //     'name' (it needs one), 'short' | 'long' | 'chars' | 'rude' | 'ad' (names.js, the model), 'taken' (free: [names to offer]), 'limit' (too many
 //     names from there: in an hour), 'busy' (nobody could look at the name now, or too many today: later)
 // A player makes his id and his token up himself (races/online.js) and keeps them; here is only the token's hash. So a request can be sent again.
@@ -110,7 +110,7 @@ export function createApi({ store, circuits, judge, salt = '', now = Date.now, r
     },
     async run({ player, name, run }, ip) {
       const car = run?.car, find = async (fresh) => (await circuits(fresh)).find((t) => t.id === run?.track); if (typeof run?.track !== 'string' || !CARS.includes(car)) return no('bad');
-      let T = await find(); if (T?.rev !== run.rev) T = await find(true); if (T?.rev !== run.rev) return no(run.rev > T?.rev ? 'busy' : 'old'); // (the page may know a circuit laid anew before this function does)
+      let T = await find(); if (T?.rev !== run.rev) T = await find(true); if (T?.rev !== run.rev) return no(!T || run.rev > T.rev ? 'new' : 'old'); // (the page may know a circuit laid anew, or one more, before this function does)
       const off = checkRun(T, car, run); if (off) { console.warn('[run] refused', T.id, car, run.time, off); return no('run'); }
       const p = await who(player); if (!p || p.gone) return no('auth');
       let mine = p.rec?.name; if (!p.rec || (name && tidy(name) !== mine)) { if (!name) return no('name'); const r = await setName(p, name, ip); if (r.why) return no(r.why, { free: r.free }); mine = r.name; }

@@ -3,8 +3,9 @@
 //   LAPS: a race is this long, after a lap to get to know the circuit, which counts for nothing. The compiler writes the laps into the circuits' file, and
 //     from there they are taken: the server (bot/packages/default/driver_races) goes by the file the site has, whatever its own copy of this one says
 //   TRACKS: [{ id, name, area (the district), streets [the way round, from the start line on], about (how it drives), story (a line on the place) }]
-//   BONUS: three more, with a flight over the city (tools/cherkasy/flights.mjs), each with its own number of laps; nobody is told of them until
-//     all of TRACKS are raced (records.open), then all three are there
+//   BONUS: five more, each with its own number of laps: three with a flight over the city (tools/cherkasy/flights.mjs) and two of one big lap in the city's own
+//     traffic, nothing closed or barred (live: true; tools/cherkasy/livelaps.mjs). Nobody is told of them until all of TRACKS are raced (records.open), then all
+//     five are there
 //   loadTracks() -> Promise<[{ ...TRACKS[i] | BONUS[i - 10], i, laps, bonus, ...decodeTrack() }]>   the circuits, fetched at the first call and kept
 import { decodeTrack } from './line.js';
 
@@ -64,6 +65,14 @@ export const BONUS = [
     streets: ['Смілянська', 'проспект Хіміків', 'Гіперболоїдна вежа', 'пам’ятник Богдану Хмельницькому', 'Митниця', 'Дніпро', 'драмтеатр'],
     about: 'Коло – 15 км. Проїдь мостом над коліями, злітай із проспекту Хіміків, лети через Митницю до Дніпра й сідай на Смілянській.',
     story: 'Ліворуч побачиш водонапірну вежу Шухова. Її збудували 1914 року.' },
+  { id: 'live-west', name: 'Година пік', area: 'Захід міста', laps: 1, live: true,
+    streets: ['бульвар Шевченка', 'Смілянська', 'проспект Перемоги', 'Сумгаїтська', 'Одеська', 'Михайла Грушевського'],
+    about: 'Одне коло на 12 км, і жодної вулиці не перекрито. Обганяй, шукай просвіт і пильнуй зустрічних.',
+    story: 'Сумгаїтська нагадує про Сумгаїт – азербайджанське місто-побратим Черкас на березі Каспію.' },
+  { id: 'live-river', name: 'Зелена хвиля', area: 'Центр і Дніпро', laps: 1, live: true,
+    streets: ['Героїв Дніпра', 'Козацька', 'Припортова', 'Нижня Горова', 'Юрія Іллєнка', 'бульвар Шевченка', 'Михайла Грушевського', 'Хрещатик', 'Байди Вишневецького', 'Замковий узвіз', 'Князя Ольгерда', 'Сержанта Жужоми'],
+    about: 'З Митниці в порт, чотири кілометри бульваром і вниз узвозом до Дніпра. Світлофори дають тобі зелений, та машин повно.',
+    story: 'Перші тролейбуси вийшли на вулиці Черкас у листопаді 1965 року. Тепер обганятимеш їх на бульварі.' },
 ];
 
 let job = null;

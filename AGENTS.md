@@ -629,7 +629,9 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     still brake (`fits`), a car looks ahead through the bends to the next stop line (`leaderOf`), and two lanes becoming one
     give way as at a junction (`node.merge`). The car rams through `ram(q)`; car-park cars stream by lot through a
     128 m grid at each 0.5 s refresh (`addParkingLots`, `setParkReach`). A race shuts its streets with `closeRoads(test)` (the lanes and the
-    turns on them, and the lanes that only led there) and parks vehicles across others with `setBlockers(list)`. The signal posts step off the asphalt and clear of
+    turns on them, and the lanes that only led there) and parks vehicles across others with `setBlockers(list)`; a race in the open traffic asks
+    for green lights ahead instead: `setGreen(axes)` (`lanes.js createSignalHold`: the street across goes red through its amber, never are both open,
+    and a light let go returns to its own time). The signal posts step off the asphalt and clear of
     anything solid (`settlePosts` in `world/cherkasy/traffic.js`);
   - `people.js` and `people/` – procedural, GPU-animated pedestrians and pigeons; `people/area.js` keeps them inside
     `map.region`, near buildings or in parks (map.json's ways run on into the fields past the region);
@@ -704,22 +706,28 @@ See `ARCHITECTURE.md` for the module map. Where things live:
       and the right kerb by turns, a flag at each open end, a «змійка» sign before them. The driving line on the asphalt is green / yellow / red by the car's speed against the profile. Two merged
       meshes and a few planes, built under the veil at the start and disposed after: a race costs the frame nothing
       measurable. All but the tyre walls and the vehicles breaks (`world.barriers`, asked by `world.ram` like the fences).
-    - Three hidden circuits with a flight (`BONUS` in `tracks.js`, 3 / 2 / 2 laps): nothing in the menu, on the map or in the
-      texts tells of them until all ten are passed, then all three open at once (`records.open`, `api.lock`). Keep it so, in player
-      news and commit messages too. A lap runs up on a street, lifts off at speed (30 m/s at least, never from the spot), flies
+    - Five hidden circuits (`BONUS` in `tracks.js`): nothing in the menu, on the map or in the
+      texts tells of them until all ten are passed, then all five open at once (`records.open`, `api.lock`). Keep it so, in player
+      news and commit messages too. Three have a flight (3 / 2 / 2 laps): a lap runs up on a street, lifts off at speed (30 m/s at least, never from the spot), flies
       through rings hung from balloons and lands on a street. `tools/cherkasy/flights.mjs` holds the way (ground route, sky points
       with heights over the ground, a smooth curve and slopes), `line.js` the height (`T.Y`, `flown`, `ringAt`, `FLY`),
       `car.js setFlight` the one guided air step both cars share: the height comes from the line (Space / X move it a few metres),
       the driver steers and picks the speed (Shift faster, S slower); between the trees near both ends the wheel finds the middle
       by itself (`guide.pull`). A ring flown past within 170 m costs `PENALTY` 5 s, a crash or a roof puts the car back at the
       last ring, flying. After a change to a way fly it with both cars and check it against the collision world.
+      Two are one big lap round the city in its ordinary traffic (`live: true`, 11–12 km, about three times an ordinary lap): no street is closed, no
+      fence, no barrier, no chicane, no lap to get to know it, one lap that counts. `tools/cherkasy/livelaps.mjs` lays the way over the traffic's own
+      lanes (one-way streets, the turns the cars make, the right half of the street) and measures the kerbs of the whole carriageway; the compiler puts a
+      checkpoint every 420 m at most with no leg of its arch on asphalt. The controller keeps 130 m round the grid free of cars until the
+      go, takes them off the spot R goes back to, and holds the traffic lights of the next 700 m green (`lightsOn`, `wave`): without that the queues at the
+      red ones closed the boulevard. After a change drive both with a pilot that overtakes.
     - The controller's phases: `cover` (the veil comes down) → `settle` (`sim.closeRoads`, `people.closeRoads`, the props, the
       car on the grid) → `grid` → `race` → `done` (the card) → `leave` (the veil again). A control override keeps the car on
       the ground; R or B puts it back at the last checkpoint, so does the river; Backspace twice leaves. Missions, the
       sights, the quest cards and the partners' rings wait (`missions.setHold`, `racing()` in `main.js`). The clock stands
       while a menu or the map is open (the game is paused then).
     - The circuits are `public/assets/cherkasy/map_races.json`, compiled by `node tools/cherkasy/build_tracks.mjs` from the
-      junction lists in `tools/cherkasy/tracks.mjs` and `flights.mjs` (`streetgraph.mjs`: the street graph and the way between them). It
+      junction lists in `tools/cherkasy/tracks.mjs`, `flights.mjs` and `livelaps.mjs` (`streetgraph.mjs`: the street graph and the way between them). It
       places the chicanes (`weave` there: a chicane per so many metres of straight, its barriers, the speed it asks for),
       bends a racing line through the way and round them, places checkpoints (one behind every real turn and every chicane,
       none farther than 330 m), chooses the barriers and scores the difficulty; `TRACKS` there and in `races/tracks.js` keep

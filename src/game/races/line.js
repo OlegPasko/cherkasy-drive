@@ -19,6 +19,7 @@
 //   nextTurn(track, s) -> { dist, turn, weave } | null    the turn or chicane ahead (or the one being driven: dist 0); weave: it is a chicane
 //   footprint(track) -> { on(x, z, pad = 0) -> bool, box: { x0, z0, x1, z1 } }    is a spot on the circuit's carriageway (pad: m
 //     beyond its kerbs too); a grid of the line's pieces, so the traffic can ask it for every lane of the city
+//   lightsOn(track, links) -> [{ s, axis }]    the traffic lights a car on this circuit drives up to (links: the lane network's, npc/lanes.js), in their order
 //   CARS_P: what a lap needs of the two cars' physics (src/game/car/car.js P; tests/races.test.mjs keeps them in step)
 export const CARS_P = {
   cybertruck: { vRoad: 58, aEngine: 10.5, pw: 200, aBrake: 15, latMax: 11.5, fly: 80 },
@@ -115,4 +116,22 @@ export function footprint(T, reach = 12) { // reach: the widest pad it answers f
     return false;
   };
   return { on, box: { x0, z0, x1, z1 } };
+}
+
+export function lightsOn(T, links) {
+  const out = [], q = {}, u = {}, M = Math.max(1, Math.round(6 / T.step));
+  for (const l of links) {
+    if (!l.signal) continue; const x = l.ax + l.dx * l.len, z = l.az + l.dz * l.len, b = Math.min(15, l.len); let far = 9, s = -1;
+    for (let i = 0; i < T.n + M; i += M) { // (every pass of a circuit that comes here twice)
+      const p = i < T.n && hyp(T.X[i] - x, T.Z[i] - z) < 15 ? project(T, x, z, i * T.step, 8, q) : null;
+      if (p) { // (the last metres of the lane run beside the line too: another street that comes in at the same corner does not)
+        const d = p.far < far && l.dx * p.dx + l.dz * p.dz > 0.75 ? Math.max(p.far, project(T, x - l.dx * b, z - l.dz * b, p.s - b, 20, u).far) : 9; if (d < far) { far = d; s = p.s; } continue;
+      }
+      if (s < 0) continue;
+      const k = out.findIndex((o) => (o.axis === l.axis || o.axis === l.axis.pair) && Math.abs(delta(T, o.s, s)) < 12); // the lanes of one approach: the one the circuit runs in
+      if (k < 0) out.push({ s, axis: l.axis, far }); else if (far < out[k].far) out[k] = { s, axis: l.axis, far };
+      far = 9; s = -1;
+    }
+  }
+  return out.sort((a, b) => a.s - b.s);
 }

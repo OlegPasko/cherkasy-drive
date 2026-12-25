@@ -12,7 +12,11 @@
 //       name, bridge, dens, y0, y1, edgeR, signal, axis, stopS, out[move], alt, cars[], parked }
 //       move: { link (next lane), turn 'S' | 'L' | 'R' | 'U', from (this link), node, path, cf[] (conflicting moves), pri }
 //       path: { n, x[], z[], s[], len } arc-length sampled turn / bend curve from this link's end to the next link's start
-//     signals: [{ x, y, z, ry, ax }] one head per signalised approach; axis objects { o: offset s, g: 0 | 1 }
+//     signals: [{ x, y, z, ry, ax }] one head per signalised approach; axis objects { o: offset s, g: 0 | 1, pair (the axis
+//       across), held (undefined, or the phase a hold keeps it at) }
+//   createSignalHold() -> { want(axes | null), step(t, dt) }   lights turned green for somebody's way: want names the axes to be
+//     green from now on, step (every frame) takes the street across through its amber first and lets an axis that is no longer
+//     named go back to its own time, through amber too
 // Streets that cross, or one that ends on another's line, meet there even where the map holds no common point (knit).
 // Right-hand traffic: lanes sit right of the centreline; one-way ways run forward only. Nearby junction nodes (dual
 // carriageways, offset T's) form one junction; lanes stop short of the crossing carriageways and moves run through the box.
@@ -126,8 +130,34 @@ function turnKind(ax, az, bx, bz) {
 // signal phase of an axis at time t: 2 go, 1 amber, 0 stop (no axis = uncontrolled = go)
 export function signalPhase(t, ax) {
   if (!ax || typeof ax !== 'object') return 2;
+  return ax.held ?? ownPhase(t, ax);
+}
+function ownPhase(t, ax) {
   const half = CYCLE / 2, c = (((t + ax.o) % CYCLE) + CYCLE) % CYCLE, u = ax.g ? (c + half) % CYCLE : c;
   return u < half - 4 ? 2 : u < half - 1 ? 1 : 0;
+}
+
+const AMBER = 3; // s, as in the cycle
+export function createSignalHold() {
+  const plans = new Map(); // the axis 0 of a crossing -> { on: the axis wanted green | null (let go), left: s of amber }
+  return {
+    want(axes = null) {
+      for (const h of plans.values()) h.next = null;
+      for (const ax of axes ?? []) { if (!ax?.pair) continue; const k = ax.g ? ax.pair : ax, h = plans.get(k); if (!h) plans.set(k, { on: null, next: ax, left: 0 }); else h.next ??= ax; } // (two of one crossing: the first named)
+      for (const h of plans.values()) h.on = h.next;
+    },
+    step(t, dt) {
+      for (const [k, h] of plans) {
+        const { on } = h, off = on?.pair, go = k.held === 2 ? k : k.pair.held === 2 ? k.pair : null;
+        if (on) {
+          if (signalPhase(t, off) === 0) { off.held = 0; on.held = 2; }
+          else if (off.held !== 1) { off.held = 1; on.held = 0; h.left = AMBER; }
+          else if ((h.left -= dt) <= 0) { off.held = 0; on.held = 2; }
+        } else if (go && ownPhase(t, go) !== 2) { go.held = 1; h.left = AMBER; } // (a whole amber, whatever is left of its own)
+        else if (go || (h.left -= dt) <= 0) { k.held = k.pair.held = undefined; plans.delete(k); }
+      }
+    },
+  };
 }
 
 // curve from (x0, z0) heading (u0) to (x1, z1) heading (u1): cubic Bezier sampled into arc-length steps
@@ -491,7 +521,7 @@ export function buildLaneNetwork(map, ground, opts = {}) {
   const signals = [];
   for (let i = 0; i < sigNodes.length; i++) {
     const { n, E } = sigNodes[i], plan = plans.get(gRoot(i)), ref = plan.ref;
-    if (!plan.axes) { const o = ((Math.abs(Math.sin(plan.n.x * 3.917 + plan.n.z * 7.131)) * 9137.37) % 1) * CYCLE; plan.axes = [{ o, g: 0 }, { o, g: 1 }]; }
+    if (!plan.axes) { const o = ((Math.abs(Math.sin(plan.n.x * 3.917 + plan.n.z * 7.131)) * 9137.37) % 1) * CYCLE; const a = { o, g: 0 }, b = { o, g: 1, pair: a }; a.pair = b; plan.axes = [a, b]; }
     for (const I of E.ins) {
       // an approach coming out of another node of the same plan (inside a dual carriageway box) has no second stop line
       const up = sigIndex.get(jNode(I.at === 0 ? I.C.b : I.C.a));
