@@ -1,13 +1,14 @@
 // The ten city races as the player reads them, the easiest first – the order of tools/cherkasy/tracks.mjs, whose circuits
 // (public/assets/cherkasy/map_races.json, compiled by tools/cherkasy/build_tracks.mjs) go with them.
-//   LAPS: a race is this long; TRIAL_LAPS: the trial run on the first circuit, a newcomer's first step
+//   LAPS: a race is this long, after a lap to get to know the circuit, which counts for nothing. The compiler writes the laps into the circuits' file, and
+//     from there they are taken: the server (bot/packages/default/driver_races) goes by the file the site has, whatever its own copy of this one says
 //   TRACKS: [{ id, name, area (the district), streets [the way round, from the start line on], about (how it drives), story (a line on the place) }]
 //   BONUS: three more, with a flight over the city (tools/cherkasy/flights.mjs), each with its own number of laps; nobody is told of them until
 //     all of TRACKS are raced (records.open), then all three are there
 //   loadTracks() -> Promise<[{ ...TRACKS[i] | BONUS[i - 10], i, laps, bonus, ...decodeTrack() }]>   the circuits, fetched at the first call and kept
 import { decodeTrack } from './line.js';
 
-export const LAPS = 5, TRIAL_LAPS = 1;
+export const LAPS = 3;
 export const TRACKS = [
   { id: 'mytnytsia', name: 'Гонка по Митниці', area: 'Митниця',
     streets: ['Володимира Великого', 'Богдана Хмельницького', 'Героїв Дніпра', 'Захисників Азовсталі'],
@@ -71,4 +72,4 @@ export function loadTracks(url = `${import.meta.env?.BASE_URL ?? '/'}assets/cher
     .then((d) => joinTracks(d)).catch((e) => { job = null; throw e; }); // (a lost connection: the next call tries again)
   return job;
 }
-export const joinTracks = (data) => [...TRACKS, ...BONUS].map((T, i) => ({ laps: LAPS, ...T, i, bonus: i >= TRACKS.length, ...decodeTrack(data.tracks.find((t) => t.id === T.id)) }));
+export const joinTracks = (data) => [...TRACKS, ...BONUS].flatMap((T, i) => { const t = data.tracks.find((q) => q.id === T.id); return t ? [{ ...T, i, bonus: i >= TRACKS.length, ...decodeTrack(t), laps: t.laps ?? T.laps ?? 5 }] : []; }); // (the server may be a deploy ahead of the site: a circuit that is not there yet, the file of 2026-12-25 with no laps in it, when a race was five)

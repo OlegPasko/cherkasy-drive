@@ -1,9 +1,9 @@
 // What a street race shows on the screen (src/game/races.js): the lap, the clock and the times to beat on the left, the
 // next turn with its distance and street at the top (green while the speed is right for it, red when it is too much), the
 // gap to the best lap at every checkpoint, the countdown, the warnings, the veil between places, the card at the finish and
-// the side card that offers the trial lap to somebody who has never raced. Texts and styles only, no game state.
+// the side card that offers the first lap to somebody who has never raced. Texts and styles only, no game state.
 //   createRaceHud({ hud, board?, container = document.body }) -> view     hud: src/ui/hud.js (root, mission.banner); board: ui/raceboard.js, everybody's times on the finish card
-//     view.show({ name, laps, trial, best (lap s | null), record (race s | null), keys }), view.hide()
+//     view.show({ name, laps, trial (a lap that does not count), best (lap s | null), record (race s | null), keys }), view.hide()
 //     view.set({ time, lap, lapTime, best, way })   per frame
 //     view.turn({ dist, ang, to, weave, word } | null, k)   the next turn, or the chicane { n, side }, or in a flight what `word` says (the arrow toward it); k: the car's speed over what the road ahead allows
 //     view.lap(i, time, best)   a finished lap in the list;   view.split(d | null, text?)   the gap at a checkpoint
@@ -43,7 +43,7 @@ export function createRaceHud({ hud, board = null, container = globalThis.docume
     <div class="rc-turn"><svg viewBox="-34 -22 68 50" width="92" height="68"><path class="l"/><path class="h"/></svg><div><b></b><span></span></div></div>
     <div class="rc-split"></div><div class="rc-warn"></div><div class="rc-keys"></div>`, hud?.root ?? container);
   const count = make('rc-count', '', container), cover = make('race-cover', '<div><small></small><b></b></div>', container), card = make('race-card', '', container), side = make('race-invite', '', container);
-  const $ = (q) => root.querySelector(q), el = { name: $('.rc-name'), lap: $('.rc-lap b'), of: $('.rc-lap i'), time: $('.rc-time'), now: $('.now'), best: $('.best'), rec: $('.rec'), way: $('.rc-way i'), laps: $('.rc-laps'), turn: $('.rc-turn'), tl: $('.rc-turn .l'), th: $('.rc-turn .h'), td: $('.rc-turn b'), ts: $('.rc-turn span'), split: $('.rc-split'), warn: $('.rc-warn'), keys: $('.rc-keys') };
+  const $ = (q) => root.querySelector(q), el = { name: $('.rc-name'), word: $('.rc-lap span'), lap: $('.rc-lap b'), of: $('.rc-lap i'), time: $('.rc-time'), now: $('.now'), best: $('.best'), rec: $('.rec'), way: $('.rc-way i'), laps: $('.rc-laps'), turn: $('.rc-turn'), tl: $('.rc-turn .l'), th: $('.rc-turn .h'), td: $('.rc-turn b'), ts: $('.rc-turn span'), split: $('.rc-split'), warn: $('.rc-warn'), keys: $('.rc-keys') };
   const last = new Map(), text = (e, t) => { if (last.get(e) !== t) { last.set(e, t); e.textContent = t; } }, cls = (e, c, on) => { if (e.classList.contains(c) !== on) e.classList.toggle(c, on); };
   let turnKey = '', splitT = 0, onCard = null, shown = null, born = 0, bestLap = null;
 
@@ -63,7 +63,7 @@ export function createRaceHud({ hud, board = null, container = globalThis.docume
   const view = {
     get cardOpen() { return !!onCard; },
     show({ name, laps, trial = false, best = null, record = null, keys = '' }) {
-      text(el.name, name); text(el.of, trial ? '' : `/${laps}`); el.laps.replaceChildren(); bestLap = best; root.classList.toggle('trial', trial);
+      text(el.name, name); text(el.word, trial ? 'ОЗНАЙОМЧЕ КОЛО' : 'КОЛО'); text(el.of, trial ? '' : `/${laps}`); el.laps.replaceChildren(); bestLap = best; root.classList.toggle('trial', trial);
       text(el.best, clock(best)); text(el.rec, clock(record)); el.keys.innerHTML = keys; view.warn(null); view.split(null); view.turn(null); root.classList.remove('off');
     },
     hide() { root.classList.add('off'); view.count(null); view.warn(null); view.split(null); },
@@ -100,9 +100,9 @@ export function createRaceHud({ hud, board = null, container = globalThis.docume
       onCard = d ? on : null; shown = d; card.classList.toggle('on', !!d); if (!d) return;
       view.split(null); born = performance.now(); card.dataset.enter = d.trial ? 'next' : '';
       const btn = (a, key, t, main = false) => `<button type="button" data-a="${a}" class="${main ? 'main' : ''}">${esc(t)} <kbd>${key}</kbd></button>`;
-      if (d.trial) card.innerHTML = `<div class="rr-box" role="dialog" aria-label="Пробне коло пройдено"><div class="rr-tag">ПРОБНЕ КОЛО ПРОЙДЕНО · ${esc(CAR_NAMES[d.car])}</div><div class="rr-time">${clock(d.time)}</div>
-        <p>Тепер справжня гонка: 5 кіл на час. Дійдеш до фінішу – відкриється траса № 2, і так до десятої. Найкращі результати потрапляють у твій рейтинг, окремо для кожного авто.</p>
-        <div class="rr-btns">${btn('next', 'Enter', 'Гонка, 5 кіл', true)}${btn('menu', 'L', 'Усі траси')}${btn('free', 'Esc', 'Вільна їзда')}</div></div>`;
+      if (d.trial) card.innerHTML = `<div class="rr-box" role="dialog" aria-label="Ознайомче коло пройдено"><div class="rr-tag">ОЗНАЙОМЧЕ КОЛО ПРОЙДЕНО · ${esc(CAR_NAMES[d.car])}</div><div class="rr-time">${clock(d.time)}</div>
+        <p>Тепер справжня гонка: 3 кола на час. Дійдеш до фінішу – відкриється траса № 2, і так до десятої. Найкращі результати потрапляють у твій рейтинг, окремо для кожного авто.</p>
+        <div class="rr-btns">${btn('next', 'Enter', 'Гонка, 3 кола', true)}${btn('menu', 'L', 'Усі траси')}${btn('free', 'Esc', 'Вільна їзда')}</div></div>`;
       else {
         const off = d.time - d.list[0].t, sec = (v) => `${Math.abs(v).toFixed(2).replace('.', ',')} с`; // (the list has this race in it)
         const say = d.record ? (d.before === null ? 'Твій перший рекорд на цій трасі' : `Новий рекорд! Швидше на ${sec(d.before - d.time)}`) : clock(d.time) === clock(d.before) ? 'Повтор рекорду. Сота в соту' : d.place ? `${d.place}-й результат · до рекорду ${sec(off)}` : `До рекорду ${sec(off)}`;
@@ -116,7 +116,7 @@ export function createRaceHud({ hud, board = null, container = globalThis.docume
     invite(o) {
       side.classList.toggle('on', !!o); if (!o) return;
       side.innerHTML = `<button class="ri-x" type="button" title="Пізніше">✕</button><div class="ri-tag">НОВЕ</div><b>🏁 Гонки містом</b>
-        <p>10 трас на перекритих вулицях Черкас – від Митниці до крутих узвозів. Почни з найпростішої – одне пробне коло без рейтингу.</p><button class="ri-go" type="button"><kbd>L</kbd> Спробувати</button>`;
+        <p>10 трас на перекритих вулицях Черкас – від Митниці до крутих узвозів. Почни з найпростішої – одне ознайомче коло без рейтингу.</p><button class="ri-go" type="button"><kbd>L</kbd> Спробувати</button>`;
       side.querySelector('.ri-go').onclick = (e) => { e.preventDefault(); o.onGo?.(); }; side.querySelector('.ri-x').onclick = (e) => { e.preventDefault(); o.onClose?.(); };
     },
     dispose() { globalThis.removeEventListener?.('keydown', onKey, true); for (const e of [root, count, cover, card, side]) e.remove(); },

@@ -9,7 +9,7 @@
 .rc-lap { margin-top: 6px; display: flex; align-items: baseline; line-height: 1; }
 .rc-lap b { font-size: 40px; font-weight: 700; } .rc-lap i { font-style: normal; font-size: 24px; font-weight: 600; color: #a9b4c8; }
 .rc-lap span { margin-right: 8px; font-size: 13px; font-weight: 600; letter-spacing: .16em; color: #a9bde6; }
-.race.trial .rc-lap, .race.trial .rc-row:nth-of-type(5), .race.trial .rc-row:nth-of-type(6) { display: none; }
+.race.trial .rc-lap b, .race.trial .rc-lap i, .race.trial .rc-row { display: none; } .race.trial .rc-lap span { margin: 0; line-height: 1.5; letter-spacing: .08em; }
 .rc-time { margin: 4px 0 6px; font-size: 32px; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .rc-row { display: flex; justify-content: space-between; gap: 14px; font-size: 14px; line-height: 1.45; color: #b9c3d5; }
 .rc-row b { font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
@@ -120,10 +120,14 @@
 .rm-info > * { flex: none; } .rm-info > .rm-times { flex: 1 0 auto; } .rb-form { scroll-margin: 12px 0 84px; }
 @media (max-height: 700px) { .rm-times .rb li:nth-child(n + 8):not(.me, .gap) { display: none; } }
 .rm-times { color: #b9c3d5; } .rm-times li { padding: 2px 0; } .rm-times li b { color: #fff; } .rm-times p { margin-top: 5px; } .rm-times p b { color: #6ee08a; }
-.rm-go { position: sticky; bottom: 0; margin-top: 14px; padding: 13px 0; border: 0; border-radius: 10px; cursor: pointer; font: 700 17px system-ui, sans-serif; color: #0d1117; background: #f2c14e; box-shadow: 0 -10px 18px rgba(12, 17, 28, .9); }
+.rm-foot { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: 9px; margin: 14px -6px 0; padding: 2px 6px 0; background: #0c111c; box-shadow: 0 -10px 14px #0c111c; }
+.rm-warm { display: flex; align-items: center; gap: 11px; padding: 7px 10px; border: 0; border-radius: 9px; cursor: pointer; text-align: left; font: 600 14px/1.25 system-ui, sans-serif; color: #e8eef7; background: rgba(255, 255, 255, .06); } .rm-warm:hover { background: rgba(255, 255, 255, .11); }
+.rm-warm i { flex: none; position: relative; width: 34px; height: 20px; border-radius: 10px; background: rgba(255, 255, 255, .22); transition: background .15s; } .rm-warm i::after { content: ''; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; } .rm-warm.on i { background: #f2c14e; } .rm-warm.on i::after { transform: translateX(14px); }
+.rm-warm span { flex: 1; } .rm-warm small { display: block; font-weight: 400; font-size: 12.5px; color: #a3afc3; }
+.rm-go { padding: 13px 0; border: 0; border-radius: 10px; cursor: pointer; font: 700 17px system-ui, sans-serif; color: #0d1117; background: #f2c14e; }
 .rm-go:hover { background: #ffd672; } .rm-go:disabled { cursor: default; font-size: 14px; color: #aab5c6; background: #2a3448; } .rm-go kbd { margin-left: 6px; }
 .rm-run { display: flex; flex-wrap: wrap; gap: 8px; margin: -4px 0 14px; padding: 10px 12px; border-radius: 10px; background: rgba(242, 193, 78, .14); } .rm-run span { flex: 1 0 100%; }
-@media (max-height: 740px) { .rm-list { padding: 12px 12px 10px; } .rm-list header { padding-bottom: 5px; } .rm-list h2 { font-size: 26px; } .rm-list li button { padding-top: 3px; padding-bottom: 3px; } .rm-info h3 { font-size: 28px; } .rm-facts { margin: 9px 0 8px; } .rm-cars { margin: 10px 0 8px; } }
+@media (max-height: 740px) { .rm-warm { padding: 5px 10px; } .rm-warm small { display: none; } .rm-foot { gap: 6px; } .rm-go { padding: 10px 0; } .rm-list { padding: 12px 12px 10px; } .rm-list header { padding-bottom: 5px; } .rm-list h2 { font-size: 26px; } .rm-list li button { padding-top: 3px; padding-bottom: 3px; } .rm-info h3 { font-size: 28px; } .rm-facts { margin: 9px 0 8px; } .rm-cars { margin: 10px 0 8px; } }
 @media (max-height: 900px) { .rm-list ol.more li button { padding-top: 1px; padding-bottom: 1px; } }
 @media (max-height: 740px) { .rm-list ol.more li small { display: none; } .rm-list ol.more li em { width: 22px; height: 22px; font-size: 11.5px; } .rm-list ol.more li button { padding-top: 2px; padding-bottom: 2px; } }
 @media (max-width: 1160px) { .rm-lvl { display: none; } .rm-list li button { grid-template-columns: 26px 1fr 74px; gap: 8px; } .rm-list li b { font-size: 14px; } }

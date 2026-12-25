@@ -682,10 +682,12 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     `tests/quests.test.mjs` checks the data (inside the map, near a road, a source, no em-dashes) and the logic.
     `tools/cherkasy/inregion.mjs lat lon` tells whether a point is inside the map and its nearest named road;
   - `races.js` + `races/` – the city races (L, or the «🏁 Гонки» chip over the minimap): ten circuits on real streets, the
-    easiest first, five laps against the clock, the player's own ten best times per circuit and per car (localStorage
+    easiest first, three laps against the clock (`LAPS`), the player's own ten best times per circuit and per car (localStorage
     `cherkasy.races`) and everybody's best ones (below). The circuits open one after another: a finished race, with either
     car, opens the next one (`records.open(i)`; `passed` in the storage keeps it when a circuit is laid anew). Somebody
-    who has never raced gets a side card (on three starts at most) and begins with one trial lap on the first circuit.
+    who has never raced gets a side card (on three starts at most) and begins with one lap on the first circuit that counts for nothing (the trial).
+    A circuit not raced yet begins with such a lap too («ознайомче коло», `races.warm`): at its end the veil comes down, the car stands on the grid again
+    and the race is on, so every time in the tables is one from the grid; Enter goes there at once, the switch in the menu (Space) turns the lap on or off.
     `window.__races`; `tests/races.test.mjs`.
     - `races/tracks.js` – what the player reads: the name (tied to the district), the streets in driving order from the
       start line (the test holds them against the circuit), `about` how it drives, `story` a line on the place (from
@@ -722,7 +724,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
       bends a racing line through the way and round them, places checkpoints (one behind every real turn and every chicane,
       none farther than 330 m), chooses the barriers and scores the difficulty; `TRACKS` there and in `races/tracks.js` keep
       that order. A changed line needs
-      a new `rev`: the old times of that circuit are dropped. Check a new circuit by driving it: `__races.start(id)` and an
+      a new `rev`: the old times of that circuit are dropped (so does another number of laps). Check a new circuit by driving it: `__races.start(id)` and an
       autopilot through `input.poll`, one picture before and in every turn (what the ten went through).
     - Everybody's times: a race to the finish is recorded (`races/trace.js`: a point every 0.5 s, 3–8 KB; a point a second would cut
       the bends by metres) and waits in localStorage (`cherkasy.races.out.<track>.<car>`, the best one of each) until the server has it;
@@ -730,7 +732,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
       (`cherkasy.player`: an id, a secret token, the name). `races/online.js` talks to the function `driver_races` (`bot/README.md`),
       `ui/raceboard.js` draws the ten best with the player's own place, in the race menu (tabs «Лідери» / «Твої часи», all at
       once in a tall window) and on the finish card. Only on driver.ck.ua; on a local host with
-      `?raceapi=http://127.0.0.1:8788` and `node bot/races.mjs serve 8788 demo`. The trial lap is not sent. The server checks a
+      `?raceapi=http://127.0.0.1:8788` and `node bot/races.mjs serve 8788 demo`. The laps before a race are not sent. The server checks a
       race by its trace (`driver_races/check.js`): an honest race must never fail there, so after a change to the check, the run or
       the cars' numbers let the wandering pilot (`stray` in `tests/lib/racedrive.mjs`, 30 ms a race) drive some thousands against
       it. The recordings are kept for the next step: a see-through rival driving somebody's race. `tests/raceapi.test.mjs`.

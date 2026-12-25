@@ -4,7 +4,7 @@
 // A circuit is a list of junctions (tracks.mjs: `via`, in driving order); the tool finds the way between them on the
 // street graph, bends a racing line through it (as straight as the carriageways allow, MARGIN off the kerbs), and lays out
 // what the race puts on the street. Run it again after a map rebuild; tests/races.test.mjs checks the result.
-//   { v, tracks: [{ id, len (m), rev (changes when the line does: old times no longer compare), line, turns, gates, close,
+//   { v, tracks: [{ id, len (m), rev (changes when the line or the laps do: old times no longer compare), laps, line, turns, gates, close,
 //     par: { cybertruck, roadster } (s, a lap by the speed profile), hard (the difficulty score) }] }
 //     line: flat [x, z, left, right, ...] every ~STEP m from the start line on, in decimetres, x and z as differences;
 //       left / right: the way to the kerb on either side of the line (dm)
@@ -20,6 +20,7 @@ import { buildGraph, makeRouter, polylineOf } from './streetgraph.mjs';
 import { createPolyMask } from '../../src/npc/people/mask.js';
 import { CARS_P, lapOf } from '../../src/game/races/line.js';
 import { TRACKS } from './tracks.mjs';
+import { BONUS, LAPS } from '../../src/game/races/tracks.js';
 import { FLIGHTS, FLIGHTS_RING, skyway, heights } from './flights.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), DIR = path.join(ROOT, 'public/assets/cherkasy');
@@ -357,7 +358,7 @@ export function packTrack(o) {
   Q.forEach(([x, z], i) => { const a = dm(x), b = dm(z); line.push(a - px, b - pz, dm(o.line.l[i]), dm(o.line.r[i])); px = a; pz = b; });
   const r1 = (v) => Math.round(v * 10) / 10;
   const A = o.line.air; let py = 0;
-  return { id: o.T.id, rev: o.T.rev, len: r1(o.line.len), hard: r1(o.hard), ...(A ? { air: [Math.round(A.s0), Math.round(A.s1)], fly: A.fly, alt: [A.i0, ...A.y.map((y) => { const v = dm(y), d = v - py; py = v; return d; })] } : {}), par: Object.fromEntries(Object.entries(o.par).map(([k, v]) => [k, r1(v)])), gates: o.line.gates.map(Math.round), weave: o.line.weave.map((c) => [Math.round(c.s0), Math.round(c.s1), c.n, c.side]),
+  return { id: o.T.id, rev: o.T.rev, laps: BONUS.find((T) => T.id === o.T.id)?.laps ?? LAPS, len: r1(o.line.len), hard: r1(o.hard), ...(A ? { air: [Math.round(A.s0), Math.round(A.s1)], fly: A.fly, alt: [A.i0, ...A.y.map((y) => { const v = dm(y), d = v - py; py = v; return d; })] } : {}), par: Object.fromEntries(Object.entries(o.par).map(([k, v]) => [k, r1(v)])), gates: o.line.gates.map(Math.round), weave: o.line.weave.map((c) => [Math.round(c.s0), Math.round(c.s1), c.n, c.side]),
     turns: o.line.turns.map((t) => [Math.round(t.s0), Math.round(t.s1), Math.round(t.ang), Math.round(t.r), ...(t.to ? [t.to] : [])]),
     close: o.close.map((c) => [r1(c.x), r1(c.z), Math.round(Math.atan2(c.dz, c.dx) * DEG), r1(c.w), c.kind, ...(c.arrow ? [c.arrow] : [])]), line };
 }

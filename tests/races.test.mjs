@@ -25,6 +25,8 @@ ok(list.length === 10 && list.every((T) => T.n > 100), 'ten circuits');
 ok(ROUTES.every((R, i) => R.id === TRACKS[i].id && data.tracks[i].id === R.id), 'the routes, the data and the texts are in one order');
 ok(list.every((T, i) => !i || T.hard > list[i - 1].hard), 'the easiest first', list.map((T) => T.hard).join(' < '));
 ok(ROUTES.every((R, i) => R.rev === data.tracks[i].rev), 'the data is compiled from these routes');
+ok(joinTracks({ tracks: data.tracks.slice(1) }).map((T) => T.i).join() === every.slice(1).map((T) => T.i).join(), 'texts of a circuit the data does not have yet are left out');
+ok(list.every((T) => T.laps === LAPS) && sky.map((T) => T.laps).join() === BONUS.map((T) => T.laps).join() && joinTracks({ tracks: data.tracks.map(({ laps, ...t }) => t) }).map((T) => T.laps).join() === '5,5,5,5,5,5,5,5,5,5,3,2,2', 'the laps are in the data; a file without them is an old one: five');
 {
   const mask = createPolyMask(map.asphalt), R = map.region; let off = 0, out = 0, gap = 0, narrow = Infinity;
   for (const T of list) for (let i = 0; i < T.n; i++) {
@@ -104,7 +106,7 @@ function drive(T, laps, { v = 40, dt = 1 / 60, ref = null, from = T.len - START_
     off = Math.max(off, Math.abs(run.time - want) / want, Math.abs(run.laps.reduce((x, y) => x + y) - run.time));
     if (gates.some((e, i) => e.i !== i % T.gates.length)) wrong += 1;
   }
-  ok(!wrong, 'five laps round every circuit: all checkpoints in order, then the finish');
+  ok(!wrong && LAPS === 3, 'three laps round every circuit: all checkpoints in order, then the finish');
   ok(off < 0.004, 'the clock: laps add up to the race', off.toFixed(4));
 }
 {
@@ -184,7 +186,7 @@ ok(sky.length === 3 && FLIGHTS.every((F, i) => F.id === BONUS[i].id && F.id === 
   ok(R.of('d', 'roadster').list.length === 0, 'each car has its own times');
   for (let i = 0; i < 20; i++) R.add('port', 'roadster', { time: 300 - i, laps: [60] });
   ok(R.of('port', 'roadster').list.length === TOP && R.of('port', 'roadster').runs === 20 && R.add('port', 'roadster', { time: 999, laps: [200] }).place === 0, 'the list keeps the best ten');
-  const moved = createRecords({ storage, tracks: list.map((T) => (T.id === 'd' ? { ...T, rev: 2 } : T)) });
+  const moved = createRecords({ storage, tracks: list.map((T) => (T.id === 'd' ? { ...T, rev: T.rev + 1 } : T)) });
   ok(moved.of('d', 'cybertruck').list.length === 0 && moved.of('port', 'roadster').runs === 21 - 0, 'a circuit laid anew starts from nothing, the others keep theirs');
   { // one after another: a finish opens the next circuit, with either car, and only once
     mem.clear(); let Q = createRecords({ storage, tracks: list }); const add = (i, car = 'cybertruck', t = 300) => Q.add(list[i].id, car, { time: t, laps: [t / 5] }), shut = () => list.map((_, i) => (Q.open(i) ? 1 : 0)).join('');
