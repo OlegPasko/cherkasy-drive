@@ -561,7 +561,12 @@ export function createBigMap({ painter, player, container, map = null, getObject
   const _a = {}, _b = {};
   function drawCircuit(T, w, alpha) {
     g.save(); g.globalAlpha = alpha; g.lineJoin = 'round'; pathOf(T);
-    g.lineWidth = w + 4; g.strokeStyle = 'rgba(8,12,20,.85)'; g.stroke(); g.lineWidth = w; g.strokeStyle = T.locked ? '#8390a6' : T.color; g.stroke(); g.restore();
+    g.lineWidth = w + 4; g.strokeStyle = 'rgba(8,12,20,.85)'; g.stroke(); g.lineWidth = w; g.strokeStyle = T.locked ? '#8390a6' : T.color; g.stroke();
+    if (T.F) { // the flight: a white dashed line in it
+      g.beginPath(); for (let i = 0, on = false; i < T.n; i++) { if (!T.F[i]) { on = false; continue; } const a = toScreen(T.X[i], T.Z[i], _a); if (on) g.lineTo(a.x, a.y); else g.moveTo(a.x, a.y); on = true; }
+      g.setLineDash([w * 1.6, w * 1.6]); g.lineWidth = Math.max(1.5, w * 0.45); g.strokeStyle = '#ffffff'; g.stroke(); g.setLineDash([]);
+    }
+    g.restore();
   }
   function drawCircuits() {
     for (const T of races.list) if (T.id !== picked) drawCircuit(T, pointed === T.id ? 5 : 3, pointed === T.id ? 1 : picked ? 0.42 : 0.85);
@@ -579,7 +584,7 @@ export function createBigMap({ painter, player, container, map = null, getObject
     for (const pass of [0, 1]) for (const q of races.list) if ((q.id === picked) === !!pass) { // the numbers at the start lines
       const a = toScreen(q.X[0], q.Z[0], _a), r = pass ? 14 : 10; g.save(); g.globalAlpha = pass || !picked || pointed === q.id ? 1 : 0.7;
       g.beginPath(); g.arc(a.x, a.y, r, 0, Math.PI * 2); g.fillStyle = pass ? '#ffffff' : q.locked ? '#8390a6' : q.color; g.fill(); g.lineWidth = 2.5; g.strokeStyle = '#0d1117'; g.stroke();
-      g.fillStyle = '#0d1117'; g.font = `800 ${pass ? 15 : 11.5}px ${LABEL_FONT}`; g.fillText(String(q.i + 1), a.x, a.y + 0.5); g.restore();
+      g.fillStyle = '#0d1117'; g.font = `800 ${pass ? 15 : 11.5}px ${LABEL_FONT}`; g.fillText(q.bonus ? '★' : String(q.i + 1), a.x, a.y + 0.5); g.restore();
     }
   }
 

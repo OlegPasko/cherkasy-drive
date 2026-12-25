@@ -1,6 +1,6 @@
 /* city races (src/game/races.js): the race's own readouts (racehud.js), the finish card, the invitation, the menu (racemenu.js) */
 .hud.racing .hud-money, .hud.racing .hud-explore, .hud.racing .quest-chip, .hud.racing .quest-hint, .hud.racing .hud-botkey, .hud.racing .hud-homekey,
-.hud.racing .hud-carkey, .hud.racing .hud-newskey, .hud.racing .hud-misskey, .hud.racing .hud-turbo, .hud.racing .hud-panel { display: none; }
+.hud.racing .hud-carkey, .hud.racing .hud-newskey, .hud.racing .hud-misskey, .hud.racing .hud-fly, .hud.racing .hud-panel { display: none; }
 .race { position: absolute; inset: 0; transition: opacity .35s; }
 .race.off { opacity: 0; visibility: hidden; }
 .rc-left { position: absolute; left: 2.2vw; top: calc(2.4vh + 46px); min-width: 176px; padding: 12px 16px 14px; border-radius: 10px; box-sizing: border-box;
@@ -86,6 +86,8 @@
 .rm-list li strong { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; color: #dfe6f0; }
 .rm-list li .lock { opacity: .55; } .rm-list li .lock em { background: #8390a6; }
 .rm-lvl { display: inline-flex; gap: 2px; align-items: flex-end; } .rm-lvl i { width: 4px; height: 14px; border-radius: 1px; background: rgba(255, 255, 255, .17); } .rm-lvl i.on { background: var(--c); }
+.rm-sky { margin: 5px 10px 1px; padding-top: 5px; border-top: 1px solid rgba(111, 195, 255, .35); font-size: 12px; font-weight: 700; color: #6fc3ff; } .rm-fly { font-size: 15px; color: #6fc3ff; }
+.rm-list ol.more li button { padding-top: 3px; padding-bottom: 3px; } .rr-box .rr-open.sky { color: #6fc3ff; }
 .rm-list footer { padding: 10px 8px 0; color: #97a3b8; font-size: 12.5px; }
 .rm-info { right: 20px; width: clamp(310px, 28vw, 420px); padding: 20px 22px 18px; display: flex; flex-direction: column; }
 .rm-tag { font-weight: 700; color: var(--c); } .rm-info h3 { margin: 2px 0 6px; font: 700 34px/1.08 "Avenir Next Condensed", "Arial Narrow", system-ui, sans-serif; text-wrap: balance; }
@@ -99,5 +101,7 @@
 .rm-go:hover { background: #ffd672; } .rm-go:disabled { cursor: default; font-size: 14px; color: #aab5c6; background: #2a3448; } .rm-go kbd { margin-left: 6px; }
 .rm-run { display: flex; flex-wrap: wrap; gap: 8px; margin: -4px 0 14px; padding: 10px 12px; border-radius: 10px; background: rgba(242, 193, 78, .14); } .rm-run span { flex: 1 0 100%; }
 @media (max-height: 740px) { .rm-list { padding: 12px 12px 10px; } .rm-list header { padding-bottom: 5px; } .rm-list h2 { font-size: 26px; } .rm-list li button { padding-top: 3px; padding-bottom: 3px; } .rm-info h3 { font-size: 28px; } .rm-facts { margin: 9px 0 8px; } .rm-cars { margin: 10px 0 8px; } }
+@media (max-height: 900px) { .rm-list ol.more li button { padding-top: 1px; padding-bottom: 1px; } }
+@media (max-height: 740px) { .rm-list ol.more li small { display: none; } .rm-list ol.more li em { width: 22px; height: 22px; font-size: 11.5px; } .rm-list ol.more li button { padding-top: 2px; padding-bottom: 2px; } }
 @media (max-width: 1160px) { .rm-lvl { display: none; } .rm-list li button { grid-template-columns: 26px 1fr 54px; gap: 8px; } .rm-list li b { font-size: 14px; } }
 @media (max-width: 820px) { .rm-list { width: calc(50% - 26px); } .rm-info { width: calc(50% - 26px); } }

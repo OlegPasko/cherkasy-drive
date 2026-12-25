@@ -3,29 +3,39 @@
 //   decodeTrack(t) -> track    one entry of public/assets/cherkasy/map_races.json (tools/cherkasy/build_tracks.mjs) unpacked:
 //     { id, len, rev, n, step, X, Z, L, R (Float32Array per point: the spot, the way to the kerb on the left / right),
 //       turns: [{ s0, s1, ang (deg, + right), r (m), to (the street behind it, '' if it is the same) }], gates: [s, ...], close: [{ x, z, dir (rad), w, kind, arrow }],
+//       air: { s0, s1, run } | null (a circuit with a flight: where the wheels leave the ground and where they meet it again; the runway before it, m:
+//       it begins behind the last real turn), Y (Float32Array | null: the
+//       height over the sea in the air, 0 on the ground), ringY ([the middle of each ring, the same way, 0 for a checkpoint on the road] | null), F (Uint8Array | null: 1 where the way is in the air over the street's traffic), laps,
 //       weave: [{ s0, s1 (its first and last barrier), n, side (of the first: -1 left, 1 right) }] (the chicanes), par, hard }
+//   flown(track, s) -> bool   is the way in the air there;   ringAt(track, i) -> bool   is checkpoint i a ring in the air
 //   at(track, s, out?) -> { x, z, dx, dz, l, r }    the spot s metres along, the direction (unit), the ways to the kerbs
 //   project(track, x, z, near = null, win = 60) -> { s, d (sideways, + right of the line), far (m to the line), over (m past the
 //     kerb, <= 0 on the road) }   the nearest spot of the line; with `near` only the stretch within `win` m of it is asked, so a circuit
 //     that crosses itself does not jump
 //   gapTo(track, from, to) -> m ahead along the circuit (0 .. len)     delta(track, from, to) -> the shorter way, signed
-//   speeds(Q, P) -> Float32Array   the speed a car with the physics P can hold at each point: grip in the bends, brakes
-//     before them, the motor behind them
-//   lapOf(Q, P) -> { time (s, a flying lap), top (m/s), V }
+//   speeds(Q, P, air = null) -> Float32Array   the speed a car with the physics P can hold at each point: grip in the bends, brakes
+//     before them, the motor behind them; air(i): the point is flown (FLY and P.fly: the race's flight, car.js stepRaceAir)
+//   lapOf(Q, P, air?) -> { time (s, a flying lap), top (m/s), V }
 //   nextTurn(track, s) -> { dist, turn, weave } | null    the turn or chicane ahead (or the one being driven: dist 0); weave: it is a chicane
 //   footprint(track) -> { on(x, z, pad = 0) -> bool, box: { x0, z0, x1, z1 } }    is a spot on the circuit's carriageway (pad: m
 //     beyond its kerbs too); a grid of the line's pieces, so the traffic can ask it for every lane of the city
 //   CARS_P: what a lap needs of the two cars' physics (src/game/car/car.js P; tests/races.test.mjs keeps them in step)
 export const CARS_P = {
-  cybertruck: { vRoad: 58, aEngine: 10.5, pw: 200, aBrake: 15, latMax: 11.5 },
-  roadster: { vRoad: 87, aEngine: 12.5, pw: 800, aBrake: 17, latMax: 15 },
+  cybertruck: { vRoad: 58, aEngine: 10.5, pw: 200, aBrake: 15, latMax: 11.5, fly: 80 },
+  roadster: { vRoad: 87, aEngine: 12.5, pw: 800, aBrake: 17, latMax: 15, fly: 88 },
 };
+// the flight of a race, one for both cars: W holds `cruise` m/s, Shift goes up to the car's own `fly`; turn: rad/s at rest, less with the speed
+export const FLY = { cruise: 62, slow: 30, turn: 1.2, turnV: 90, thrust: 9, brake: 0.42 };
+const RUNWAY = 300; // m at the most
 const hyp = Math.hypot;
 
 export function decodeTrack(t) {
   const n = t.line.length / 4, X = new Float32Array(n), Z = new Float32Array(n), L = new Float32Array(n), R = new Float32Array(n);
   for (let i = 0, x = 0, z = 0; i < n; i++) { x += t.line[4 * i]; z += t.line[4 * i + 1]; X[i] = x / 10; Z[i] = z / 10; L[i] = t.line[4 * i + 2] / 10; R[i] = t.line[4 * i + 3] / 10; }
-  return { id: t.id, len: t.len, rev: t.rev, hard: t.hard, par: t.par, n, step: t.len / n, X, Z, L, R, gates: t.gates, weave: (t.weave ?? []).map(([s0, s1, k, side]) => ({ s0, s1, n: k, side })),
+  const step = t.len / n, air = t.air ? { s0: t.air[0], s1: t.air[1], run: Math.min(RUNWAY, ...t.turns.filter(([, , ang]) => Math.abs(ang) > 40).map(([, s1]) => mod(t.air[0] - s1, t.len))) } : null, Y = air && new Float32Array(n), F = air && new Uint8Array(n); // t.alt: [the first point, then the heights (dm), each as the difference to the one before]
+  if (air) for (let k = 1, y = 0; k < t.alt.length; k++) { y += t.alt[k]; const i = (t.alt[0] + k - 1) % n; Y[i] = y / 10; F[i] = k > t.fly[0] && k < t.fly[1] ? 1 : 0; }
+  return { id: t.id, len: t.len, rev: t.rev, hard: t.hard, par: t.par, n, step, X, Z, L, R, air, Y, F, gates: t.gates, weave: (t.weave ?? []).map(([s0, s1, k, side]) => ({ s0, s1, n: k, side })),
+    ringY: air && t.gates.map((s) => { const k = (((s - air.s0) % t.len) + t.len) % t.len; return k < air.s1 - air.s0 ? Y[Math.round(s / step) % n] + 1 : 0; }),
     turns: t.turns.map(([s0, s1, ang, r, to = '']) => ({ s0, s1, ang, r, to })), close: t.close.map(([x, z, dir, w, kind, arrow = 0]) => ({ x, z, dir: dir * Math.PI / 180, w, kind, arrow })) };
 }
 
@@ -37,6 +47,8 @@ export function at(T, s, out = {}) {
   out.l = T.L[i] + (T.L[j] - T.L[i]) * k; out.r = T.R[i] + (T.R[j] - T.R[i]) * k;
   return out;
 }
+export const flown = (T, s) => !!T.air && mod(s - T.air.s0, T.len) < mod(T.air.s1 - T.air.s0, T.len);
+export const ringAt = (T, i) => i < T.gates.length && flown(T, T.gates[i]);
 export function project(T, x, z, near = null, win = 60, out = {}) {
   let a = 0, c = T.n;
   if (near !== null) { a = Math.floor(mod(near - win, T.len) / T.step); c = Math.min(T.n, Math.ceil(2 * win / T.step) + 1); }
@@ -54,20 +66,21 @@ export function project(T, x, z, near = null, win = 60, out = {}) {
 export const gapTo = (T, from, to) => mod(to - from, T.len);
 export const delta = (T, from, to) => { const g = mod(to - from, T.len); return g > T.len / 2 ? g - T.len : g; };
 
-export function speeds(Q, P) {
+export function speeds(Q, P, air = null) {
   const n = Q.length, V = new Float32Array(n), ds = new Float32Array(n), W = 2; // the bend over +-2 points: a single step is noisy
   for (let i = 0; i < n; i++) {
     const a = Q[(i + n - W) % n], b = Q[i], c = Q[(i + W) % n]; ds[i] = hyp(Q[(i + 1) % n][0] - b[0], Q[(i + 1) % n][1] - b[1]);
     const ab = hyp(b[0] - a[0], b[1] - a[1]), bc = hyp(c[0] - b[0], c[1] - b[1]), ac = hyp(c[0] - a[0], c[1] - a[1]);
     const area = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2, k = 4 * area / (ab * bc * ac || 1);
-    V[i] = Math.min(P.vRoad, Math.sqrt(0.9 * P.latMax / Math.max(1e-5, k)));
+    if (air?.(i)) { const q = 0.82 * FLY.turn / Math.max(1e-5, k), o = FLY.turnV; V[i] = Math.min(P.fly, Math.max(FLY.slow, (Math.sqrt(o * o + 4 * q * o) - o) / 2)); } // v (1 + v / turnV) = turn / k
+    else V[i] = Math.min(P.vRoad, Math.sqrt(0.9 * P.latMax / Math.max(1e-5, k)));
   }
-  for (let q = 2 * n - 1; q >= 0; q--) { const i = q % n, j = (i + 1) % n; V[i] = Math.min(V[i], Math.sqrt(V[j] ** 2 + 2 * 0.8 * P.aBrake * ds[i])); }
-  for (let q = 0; q < 2 * n; q++) { const i = q % n, j = (i + 1) % n; V[j] = Math.min(V[j], Math.sqrt(V[i] ** 2 + 2 * Math.min(P.aEngine, P.pw / Math.max(1, V[i])) * 0.92 * ds[i])); }
+  for (let q = 2 * n - 1; q >= 0; q--) { const i = q % n, j = (i + 1) % n; V[i] = Math.min(V[i], Math.sqrt(V[j] ** 2 + 2 * (air?.(i) ? 0.6 * FLY.brake * V[j] : 0.8 * P.aBrake) * ds[i])); }
+  for (let q = 0; q < 2 * n; q++) { const i = q % n, j = (i + 1) % n; V[j] = Math.min(V[j], Math.sqrt(V[i] ** 2 + 2 * (air?.(i) ? FLY.thrust * 0.7 : Math.min(P.aEngine, P.pw / Math.max(1, V[i])) * 0.92) * ds[i])); }
   return V;
 }
-export function lapOf(Q, P) {
-  const V = speeds(Q, P), n = Q.length; let time = 0, top = 0;
+export function lapOf(Q, P, air = null) {
+  const V = speeds(Q, P, air), n = Q.length; let time = 0, top = 0;
   for (let i = 0; i < n; i++) { const j = (i + 1) % n; time += hyp(Q[j][0] - Q[i][0], Q[j][1] - Q[i][1]) / Math.max(1, (V[i] + V[j]) / 2); top = Math.max(top, V[i]); }
   return { time, top, V };
 }
@@ -85,6 +98,7 @@ export function footprint(T, reach = 12) { // reach: the widest pad it answers f
   const C = 32, cells = new Map(), key = (i, j) => (i + 4096) * 8192 + j + 4096;
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (let i = 0; i < T.n; i++) {
+    if (T.F?.[i]) continue; // (the traffic goes on under a flight)
     const j = (i + 1) % T.n, w = Math.max(T.L[i], T.R[i], T.L[j], T.R[j]) + reach;
     const a0 = Math.min(T.X[i], T.X[j]) - w, a1 = Math.max(T.X[i], T.X[j]) + w, b0 = Math.min(T.Z[i], T.Z[j]) - w, b1 = Math.max(T.Z[i], T.Z[j]) + w;
     x0 = Math.min(x0, a0); x1 = Math.max(x1, a1); z0 = Math.min(z0, b0); z1 = Math.max(z1, b1);

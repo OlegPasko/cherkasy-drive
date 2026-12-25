@@ -20,6 +20,7 @@ import { buildGraph, makeRouter, polylineOf } from './streetgraph.mjs';
 import { createPolyMask } from '../../src/npc/people/mask.js';
 import { CARS_P, lapOf } from '../../src/game/races/line.js';
 import { TRACKS } from './tracks.mjs';
+import { FLIGHTS, FLIGHTS_RING, skyway, heights } from './flights.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), DIR = path.join(ROOT, 'public/assets/cherkasy');
 const STEP = 5, MARGIN = 2.1, WIDER = 2.5, CLEAR = 4; // m: between the line's points; from the line to the kerb; how far a merging lane widens the way; from the kerb to a barrier
@@ -32,7 +33,7 @@ function corridor(E, V, way) {
   const n = way.P.length / 2, S = [0], seg = [];
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n, ax = way.P[2 * i], az = way.P[2 * i + 1], bx = way.P[2 * j], bz = way.P[2 * j + 1], l = hyp(bx - ax, bz - az);
-    seg.push({ ax, az, dx: bx - ax, dz: bz - az, l, h: way.W[i] / 2, s: S[i], br: way.B[i] }); S.push(S[i] + l);
+    seg.push({ ax, az, dx: bx - ax, dz: bz - az, l, h: way.W[i] / 2, s: S[i], br: way.B[i], c: way.C?.[i] ?? 0 }); S.push(S[i] + l);
   }
   const L = S[n], own = new Set(way.X);
   // the other streets round the way: a slip road runs into the avenue beside it, the asphalt there is one
@@ -57,7 +58,7 @@ function corridor(E, V, way) {
   function inside(x, z, u, margin, win = 45) {
     let best = null, mid = null;
     for (const s of around(u, win)) {
-      const f = foot(s, x, z), m = Math.min(margin, Math.max(0.4, s.h - 0.7)), slack = s.h - m - f.d;
+      const f = foot(s, x, z), m = margin && s.c ? s.h - s.c : Math.min(margin, Math.max(0.4, s.h - 0.7)), slack = s.h - m - f.d;
       if (!best || slack > best.slack) best = { ...f, slack, s };
       if (!mid || f.d - s.h < mid.d - mid.s.h) mid = { ...f, s };
     }
@@ -123,8 +124,8 @@ function turnsOf(Q, step) { // runs of one-sided bending: [[i0, i1, angle deg (+
 
 // Where two roads run together their widths reach over the tip of the ground between them, and a line that turns there would cut it:
 // each such spot is something to keep off, like the end of a barrier on the inner side of the turn
-function tips(Q, U, asphalt) {
-  const n = Q.length, out = [], cut = Q.map(([x, z]) => { const P = []; for (const a of [-0.6, -0.3, 0, 0.3, 0.6]) for (const b of [-0.6, -0.3, 0, 0.3, 0.6]) if (a * a + b * b <= 0.4 && !asphalt(x + a, z + b)) P.push([x + a, z + b, a, b]); return P; });
+function tips(Q, U, asphalt, sky) {
+  const n = Q.length, out = [], cut = Q.map(([x, z], i) => { const P = []; if (sky(U[i])) return P; for (const a of [-0.6, -0.3, 0, 0.3, 0.6]) for (const b of [-0.6, -0.3, 0, 0.3, 0.6]) if (a * a + b * b <= 0.4 && !asphalt(x + a, z + b)) P.push([x + a, z + b, a, b]); return P; });
   for (let i = 0; i < n; i++) {
     if (!cut[i].length || cut[(i + n - 1) % n].length) continue;
     const P = []; let k = i; while (cut[k % n].length && k < i + n) P.push(...cut[k++ % n]);
@@ -173,12 +174,13 @@ function chicanes(T, way, { Q, U }, G, ids, asphalt, log) {
   const uStart = U[Q.reduce((b, q, i) => (hyp(q[0] - T.start[0], q[1] - T.start[1]) < hyp(Q[b][0] - T.start[0], Q[b][1] - T.start[1]) ? i : b), 0)];
   const bends = turnsOf(Q, len / Q.length).filter((t) => Math.abs(t.ang) > 20 && t.r < 100).map((t) => [U[t.a % Q.length], U[t.b % Q.length]]).sort((a, b) => a[0] - b[0]), out = [];
   const ahead = (a, b) => ((b - a) % L + L) % L;
+  const uAt = ([x, z]) => U[Q.reduce((b, q, i) => (hyp(q[0] - x, q[1] - z) < hyp(Q[b][0] - x, Q[b][1] - z) ? i : b), 0)], up = T.sky && uAt(T.lift) - 380, aloft = (u) => !!T.sky && ahead(up, u) < ahead(up, uAt(T.land) + 250); // a flight, its runway and the room to brake behind it
   bends.forEach(([, from], i) => {
     const F = ahead(from, bends[(i + 1) % bends.length][0]), k = Math.floor((F - 60) / over);
     for (let j = 1; j <= k; j++) {
       const want = from + F * j / (k + 1); let best = null;
       for (let o = -90; o <= 90; o += 3) {
-        const mid = want + o, own0 = segAt(mid).h + 0.4, W = Math.min(own0, kerb(mid, -1)) + Math.min(own0, kerb(mid, 1)), gap = Math.min(6.6, Math.max(5, 0.44 * W)); if (W < 7.4 || W > 24) continue;
+        const mid = want + o, own0 = segAt(mid).h + 0.4, W = Math.min(own0, kerb(mid, -1)) + Math.min(own0, kerb(mid, 1)), gap = Math.min(6.6, Math.max(5, 0.44 * W)); if (W < 7.4 || W > 24 || aloft(mid)) continue;
         const d = dOf(W, gap), u0 = mid - (n - 1) * d / 2, u1 = u0 + (n - 1) * d;
         if (ahead(from, u0) < 62 || ahead(from, u0) > F || ahead(from, u1) > F - 66) continue;
         const st = turnOf(uStart, mid, L), half = (n - 1) * d / 2; if (st - half < 190 && st + half > -75) continue; // the start: its fences, the grid and room to get going
@@ -201,19 +203,41 @@ function chicanes(T, way, { Q, U }, G, ids, asphalt, log) {
           if (!best || c > best.c) best = { c, u0, u1, side: first, bars, d };
         }
       }
-      if (best) out.push(best); else log.push?.(`note: no room for a chicane near (${way.at(want).map(Math.round).join(', ')})`);
+      if (best) out.push(best); else if (!aloft(want)) log.push?.(`note: no room for a chicane near (${way.at(want).map(Math.round).join(', ')})`);
     }
   });
   return out;
 }
 
-function compile(T, G, R, asphalt) {
-  const { ids, log } = R.route(T.via), raw = polylineOf(G.E, ids), way = corridor(G.E, G.V, raw), notes = [];
+const AIR_HALF = 12; // m: the way through the air, either side of the line
+// a circuit with a flight: the way through the air goes on from the streets' end to their beginning; raw gets it as more segments.
+// On the runway and on the landing street the line keeps to the middle. -> how many segments are streets
+function addSky(T, G, ids, raw) {
+  const [ei, back] = ids.at(-1), e = G.E[ei], v = G.V[back ? e.a : e.b], P = raw.P, m = P.length / 2, pt = (i) => [P[2 * i], P[2 * i + 1]], far = (i, d, to) => { const o = pt(i); let k = i; while (k + d >= 0 && k + d < m && hyp(pt(k)[0] - o[0], pt(k)[1] - o[1]) < to) k += d; return pt(k); };
+  const end = [v.x, v.z], tail = [far(m - 1, -1, 60), end], head = [pt(0), far(0, 1, 60)], S = skyway(tail, T.sky, head); // (S begins with the streets' end)
+  raw.C = []; let d = 0; const lens = Array.from({ length: m }, (_, i) => { const a = pt(i), b = i + 1 < m ? pt(i + 1) : end; return hyp(b[0] - a[0], b[1] - a[1]); }), all = lens.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < m; i++) { const near = Math.min(hyp(P[2 * i] - T.land[0], P[2 * i + 1] - T.land[1]), d); raw.C.push(near < 260 || all - d < hyp(T.lift[0] - end[0], T.lift[1] - end[1]) + T.run ? 1.2 : 0); d += lens[i]; }
+  for (const [x, z] of S) { raw.P.push(x, z); raw.W.push(2 * AIR_HALF); raw.N.push(''); raw.O.push(false); raw.B.push(false); raw.X.push(-1); raw.C.push(4); }
+  return m;
+}
+// the flight on the finished line: where it begins and ends, how high it goes, the rings' places
+function flight(T, Q, U, step, len, sky, C) {
+  const near = ([x, z]) => Q.reduce((b, q, i) => (hyp(q[0] - x, q[1] - z) < hyp(Q[b][0] - x, Q[b][1] - z) ? i : b), 0), i0 = near(T.lift), i1 = near(T.land), log = [];
+  const H = heights({ Q, step, i0, i1, sky: T.sky, ground: C.heightAt, climb: T.climb, sink: T.sink, top: (i) => (sky(U[i]) ? Math.max(C.topAt(...Q[i]), C.heightAt(...Q[i]) + (C.asphalt(...Q[i]) ? 0 : 16)) : 0) }); // over its own street nothing stands in the way; 16: the trees
+  for (const o of H.low) (o.by > (T.trees ?? 0) ? log : []).push(`${T.id}: the flight is ${o.by.toFixed(0)} m too low ${o.from.toFixed(0)}-${o.to.toFixed(0)} m behind the lift-off (${o.x.toFixed(0)}, ${o.z.toFixed(0)})`);
+  let r = Infinity; for (let k = 6; k < H.y.length - 6; k++) { const [a, b, c] = [-6, 0, 6].map((d) => Q[(i0 + k + d) % Q.length]), ab = hyp(b[0] - a[0], b[1] - a[1]), bc = hyp(c[0] - b[0], c[1] - b[1]), ac = hyp(c[0] - a[0], c[1] - a[1]); r = Math.min(r, ab * bc * ac / (2 * Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) || 1e-9)); }
+  const up = H.y.map((y, k) => y - H.g[k]), s0 = i0 * step, s1 = s0 + (H.y.length - 1) * step, r0 = s0 + up.findIndex((h) => h > 24) * step, r1 = s0 + up.findLastIndex((h) => h > 19) * step; if (s1 > len) log.push(`${T.id}: the start line lies in the air`);
+  return { s0, s1, i0, y: H.y, up, r, r0, r1, rings: Math.max(3, Math.round((r1 - r0) / FLIGHTS_RING) + 1), fly: [up.findIndex((h) => h > 8), up.findLastIndex((h) => h > 8)], log };
+}
+
+function compile(T, G, R, asphalt, C) {
+  const { ids, log } = R.route(T.via, { open: !!T.sky }), raw = polylineOf(G.E, ids), streets = T.sky ? addSky(T, G, ids, raw) : 0, way = corridor(G.E, G.V, raw), notes = [];
+  const sky = (u) => !!T.sky && ((u % way.L) + way.L) % way.L >= way.S[streets]; // over the roofs, past the streets' end
   let { Q, U } = racingLine(way);
   const weaves = chicanes(T, way, { Q, U }, G, ids, asphalt, notes);
   way.bars.push(...weaves.flatMap((c) => c.bars));
   for (let k = 0, more = weaves.length > 0; k < 3; k++) { // again with the chicanes in the way, and round the tips the line has cut
-    const T = tips(Q, U, asphalt); way.bars.push(...T); if (!more && !T.length) break;
+    const T = tips(Q, U, asphalt, sky); way.bars.push(...T); if (!more && !T.length) break;
     more = false; ({ Q, U } = racingLine(way));
   }
   // the start line first
@@ -223,6 +247,7 @@ function compile(T, G, R, asphalt) {
   const step = len / n, side = [[], []], off = [];
   for (let i = 0; i < n; i++) {
     const a = Q[(i + n - 1) % n], b = Q[(i + 1) % n], l = hyp(b[0] - a[0], b[1] - a[1]), dx = (b[0] - a[0]) / l, dz = (b[1] - a[1]) / l;
+    if (sky(U[i])) { side[0].push(AIR_HALF); side[1].push(AIR_HALF); continue; }
     if (!asphalt(Q[i][0], Q[i][1])) off.push(i);
     for (const k of [0, 1]) { // right of the direction (dx, dz) on this map (+x right, +z down) is (-dz, dx)
       const nx = k ? -dz : dz, nz = k ? dx : -dx; let d = 0;
@@ -234,18 +259,22 @@ function compile(T, G, R, asphalt) {
   for (let i = 0; i < n; i++) for (const k of [0, 1]) if (side[k][i] < 1.2 || wide[0][i] + wide[1][i] < 4.6) { const near = [2, 3, -2, -3].map((d) => wide[k][(i + d + n) % n]).sort((a, b) => a - b); side[k][i] = Math.max(side[k][i], (near[1] + near[2]) / 2); }
   // the street each turn leads into: the way's own edge a little behind it
   const ends = []; ids.reduce((sum, [ei]) => { ends.push([sum + G.E[ei].len, G.E[ei].n || '']); return sum + G.E[ei].len; }, 0);
-  const nameAt = (u) => { const w = ((u % ends.at(-1)[0]) + ends.at(-1)[0]) % ends.at(-1)[0]; return (ends.find((e) => e[0] > w) ?? ends[0])[1]; };
+  const nameAt = (u) => { if (sky(u)) return ''; const all = T.sky ? way.L : ends.at(-1)[0], w = ((u % all) + all) % all; return (ends.find((e) => e[0] > w) ?? ends[0])[1]; };
   // the chicanes along the line; the bends in them are theirs, not turns of the street
   const sOf = (u) => Q.reduce((b, _, i) => (Math.abs(turnOf(U[i], u, way.L)) < Math.abs(turnOf(U[b], u, way.L)) ? i : b), 0) * step, ahead = (a, b) => ((b - a) % len + len) % len;
   const weave = weaves.map((c) => ({ s0: sOf(c.u0), s1: sOf(c.u1), n: c.bars.length, side: c.side, bars: c.bars, d: c.d })).sort((a, b) => a.s0 - b.s0), inWeave = (a, b, pad) => weave.some((c) => ahead(c.s0 - pad, a) < ahead(c.s0 - pad, c.s1 + pad) || ahead(c.s0 - pad, b) < ahead(c.s0 - pad, c.s1 + pad));
-  const turns = turnsOf(Q, step).filter((t) => Math.abs(t.ang) > 52 || !inWeave(t.a * step % len, t.b * step % len, 45)).map((t) => { const u = U[t.b % n], n0 = nameAt(U[t.a % n] - 12); let to = ''; for (let d = 6; d <= 60 && !to; d += 9) to = nameAt(u + d); return { s0: t.a * step % len, s1: t.b * step % len, ang: t.ang, r: t.r, to: to === n0 ? '' : to }; }).sort((a, b) => a.s0 - b.s0);
+  const air = T.sky ? flight(T, Q, U, step, len, sky, C) : null, flown = (s) => !!air && ahead(air.s0 - 40, s) < ahead(air.s0 - 40, air.s1); if (air) log.push(...air.log);
+  const turns = turnsOf(Q, step).filter((t) => !flown(t.a * step % len) && !flown(t.b * step % len)).filter((t) => Math.abs(t.ang) > 52 || !inWeave(t.a * step % len, t.b * step % len, 45)).map((t) => { const u = U[t.b % n], n0 = nameAt(U[t.a % n] - 12); let to = ''; for (let d = 6; d <= 60 && !to; d += 9) to = nameAt(u + d); return { s0: t.a * step % len, s1: t.b * step % len, ang: t.ang, r: t.r, to: to === n0 ? '' : to }; }).sort((a, b) => a.s0 - b.s0);
   // checkpoints: behind every real turn and along the straights
   const gates = [];
   const want = [...turns.filter((t) => Math.abs(t.ang) > 40), ...weave].map((t) => (t.s1 + 22) % len).filter((s) => s > 70 && s < len - 70).sort((a, b) => a - b);
+  if (air) want.push(...[air.s0 - T.run, air.s1 + 70].filter((s) => !want.some((q) => Math.abs(q - s) < 60) && s > 70 && s < len - 70)), want.sort((a, b) => a - b);
   for (const s of want) { // two turns in a row share the one behind the second
     if (gates.length && s - gates.at(-1) < 85 && s - (gates.at(-2) ?? 0) < 340) gates[gates.length - 1] = s; else if (!gates.length || s - gates.at(-1) > 60) gates.push(s);
   }
-  for (let g = [0, ...gates, len], i = 0; i + 1 < g.length; i++) { const gap = g[i + 1] - g[i], m = Math.ceil(gap / 330); for (let k = 1; k < m; k++) { let s = g[i] + gap * k / m; const c = weave.find((q) => s > q.s0 - 24 && s < q.s1 + 16); if (c) s = c.s0 - 26 > g[i] + 45 ? c.s0 - 26 : c.s1 + 22; gates.push(s); } }
+  const rings = air ? Array.from({ length: air.rings }, (_, k) => air.r0 + (air.r1 - air.r0) * k / (air.rings - 1)) : [];
+  if (air) { gates.push(...rings); gates.sort((a, b) => a - b); }
+  for (let g = [0, ...gates, len], i = 0; i + 1 < g.length; i++) { if (air && g[i + 1] > air.s0 && g[i] < air.s1) continue; const gap = g[i + 1] - g[i], m = Math.ceil(gap / 330); for (let k = 1; k < m; k++) { let s = g[i] + gap * k / m; const c = weave.find((q) => s > q.s0 - 24 && s < q.s1 + 16); if (c) s = c.s0 - 26 > g[i] + 45 ? c.s0 - 26 : c.s1 + 22; gates.push(s); } }
   gates.sort((a, b) => a - b);
   // every street that leaves the way: where it is clear of the track's kerb by 3 m (`open` in the spec keeps some free)
   const close = [], onWay = new Set(raw.X), P = raw.P, nw = P.length / 2;
@@ -287,12 +316,13 @@ function compile(T, G, R, asphalt) {
   const hash = (c) => ((Math.round(c.x) * 73856093 ^ Math.round(c.z) * 19349663) >>> 0) % 100;
   const open = (c) => (T.open ?? []).some(([x, z]) => hyp(c.x - x, c.z - z) < 14), forced = (c) => (T.kind ?? []).find(([x, z]) => hyp(c.x - x, c.z - z) < 14)?.[2];
   const kindOf = (c, h) => { const free = c.corner ? 0 : c.w >= 9 ? 34 : 52; if (h < free) return 'open'; const q = (h - free) / (100 - free); return c.w >= 9 ? (q < 0.45 ? 'truck' : q < 0.75 ? 'cars' : 'banner') : q < 0.34 ? 'blocks' : q < 0.67 ? 'cars' : 'banner'; };
+  if (air) for (let i = close.length - 1; i >= 0; i--) { const s = sOf(close[i].u); if (ahead(air.s0 + 90, s) < ahead(air.s0 + 90, air.s1 - 90)) close.splice(i, 1); } // (nobody to keep out under the flight)
   const barred = close.filter((c) => !open(c)).map((c) => { c.kind = forced(c) ?? c.kind ?? kindOf(c, hash(c)); return c; }).filter((c) => c.kind !== 'open');
   for (const c of weave) for (const b of c.bars) { // its barrier: from half a metre behind the kerb to the open side
     const w = b.own + 0.5 - b.t, o = b.t + w / 2; barred.push({ x: b.x + b.nx * o, z: b.z + b.nz * o, dx: b.dx, dz: b.dz, w, kind: 'weave', arrow: -b.side });
   }
-  const line = { len, step, Q, turns, gates, weave, l: side[0], r: side[1] };
-  const par = Object.fromEntries(Object.keys(CARS_P).map((k) => [k, lapOf(Q, CARS_P[k]).time]));
+  const line = { len, step, Q, turns, gates, weave, air, l: side[0], r: side[1] };
+  const par = Object.fromEntries(Object.keys(CARS_P).map((k) => [k, lapOf(Q, CARS_P[k], air && ((i) => flown(i * step) && ahead(air.s0, i * step) < ahead(air.s0, air.s1))).time]));
   return { T, line, close: barred, all: close, off, par, raw, log, notes, ids, way };
 }
 const dirAt = (e, back, end) => { const p = e.p, m = p.length, pick = back ? (end ? [2, 3, 0, 1] : [m - 2, m - 1, m - 4, m - 3]) : (end ? [m - 4, m - 3, m - 2, m - 1] : [0, 1, 2, 3]); const dx = p[pick[2]] - p[pick[0]], dz = p[pick[3]] - p[pick[1]], l = hyp(dx, dz) || 1; return [dx / l, dz / l]; };
@@ -308,11 +338,17 @@ export function loadCity() {
   const map = JSON.parse(fs.readFileSync(path.join(DIR, 'map.json'), 'utf8')), d = map.dem, b = fs.readFileSync(path.join(DIR, d.file ?? 'dem.bin')), a = new Int16Array(b.buffer, b.byteOffset, b.length >> 1);
   const heightAt = (x, z) => { const u = (x - d.x0) / d.cell, v = (z - d.z0) / d.cell, i = Math.max(0, Math.min(d.nx - 2, Math.floor(u))), j = Math.max(0, Math.min(d.nz - 2, Math.floor(v))), f = u - i, g = v - j, q = (p, r) => a[r * d.nx + p] * d.scale; return (q(i, j) * (1 - f) + q(i + 1, j) * f) * (1 - g) + (q(i, j + 1) * (1 - f) + q(i + 1, j + 1) * f) * g; };
   const mask = createPolyMask(map.asphalt), G = buildGraph(map);
-  return { map, heightAt, G, R: makeRouter(G), asphalt: (x, z) => mask.has(x, z) };
+  let tops = null; // what a flight must clear within 12 m of a spot, over the sea: the roofs by their storeys, the two tall masts
+  const topAt = (x, z) => {
+    if (!tops) { tops = new Map(); const put = (px, pz, h) => { for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const k = `${Math.floor(px / 6) + i},${Math.floor(pz / 6) + j}`; if (!(tops.get(k) > h)) tops.set(k, h); } };
+      for (const q of JSON.parse(fs.readFileSync(path.join(DIR, 'map_buildings.json'), 'utf8'))) { const n = q.p.length / 2, h = heightAt(q.p[0], q.p[1]) + Math.max(1, q.lv) * 3.4 + 14; for (let i = 0; i < n; i++) { const j = (i + 1) % n, dx = q.p[2 * j] - q.p[2 * i], dz = q.p[2 * j + 1] - q.p[2 * i + 1], m = Math.max(1, Math.ceil(hyp(dx, dz) / 6)); for (let t = 0; t < m; t++) put(q.p[2 * i] + dx * t / m, q.p[2 * i + 1] + dz * t / m, h); } } }
+    let h = heightAt(x, z); const k = tops.get(`${Math.floor(x / 6)},${Math.floor(z / 6)}`); if (k > h) h = k; for (const [a, b, r, t] of [[307, -2615, 90, 260], [951, 2928, 60, 200]]) if (hyp(x - a, z - b) < r) h = Math.max(h, t); return h;
+  };
+  return { map, heightAt, topAt, G, R: makeRouter(G), asphalt: (x, z) => mask.has(x, z) };
 }
 export function compileAll(only = null) {
   const C = loadCity();
-  return { C, list: TRACKS.filter((T) => !only || only.includes(T.id)).map((T) => { const o = compile(T, C.G, C.R, C.asphalt); o.hard = hardOf(o, C.heightAt); return o; }) };
+  return { C, list: [...TRACKS, ...FLIGHTS].filter((T) => !only || only.includes(T.id)).map((T) => { const o = compile({ run: 300, ...T }, C.G, C.R, C.asphalt, C); o.hard = hardOf(o, C.heightAt); return o; }) };
 }
 
 const dm = (v) => Math.round(v * 10);
@@ -320,7 +356,8 @@ export function packTrack(o) {
   const line = [], Q = o.line.Q; let px = 0, pz = 0;
   Q.forEach(([x, z], i) => { const a = dm(x), b = dm(z); line.push(a - px, b - pz, dm(o.line.l[i]), dm(o.line.r[i])); px = a; pz = b; });
   const r1 = (v) => Math.round(v * 10) / 10;
-  return { id: o.T.id, rev: o.T.rev, len: r1(o.line.len), hard: r1(o.hard), par: Object.fromEntries(Object.entries(o.par).map(([k, v]) => [k, r1(v)])), gates: o.line.gates.map(Math.round), weave: o.line.weave.map((c) => [Math.round(c.s0), Math.round(c.s1), c.n, c.side]),
+  const A = o.line.air; let py = 0;
+  return { id: o.T.id, rev: o.T.rev, len: r1(o.line.len), hard: r1(o.hard), ...(A ? { air: [Math.round(A.s0), Math.round(A.s1)], fly: A.fly, alt: [A.i0, ...A.y.map((y) => { const v = dm(y), d = v - py; py = v; return d; })] } : {}), par: Object.fromEntries(Object.entries(o.par).map(([k, v]) => [k, r1(v)])), gates: o.line.gates.map(Math.round), weave: o.line.weave.map((c) => [Math.round(c.s0), Math.round(c.s1), c.n, c.side]),
     turns: o.line.turns.map((t) => [Math.round(t.s0), Math.round(t.s1), Math.round(t.ang), Math.round(t.r), ...(t.to ? [t.to] : [])]),
     close: o.close.map((c) => [r1(c.x), r1(c.z), Math.round(Math.atan2(c.dz, c.dx) * DEG), r1(c.w), c.kind, ...(c.arrow ? [c.arrow] : [])]), line };
 }

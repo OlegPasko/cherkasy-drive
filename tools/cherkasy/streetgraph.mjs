@@ -3,8 +3,8 @@
 // get it back (the same knitting the traffic's lane network does, src/npc/lanes.js).
 //   buildGraph(map, { classes?, pad = 40 }) -> { V: [{ x, z, e: [edge ids] }], E: [{ id, a, b, p (flat polyline a -> b),
 //     len, w, c, n, ow, br, svc }] }   only edges wholly inside map.region less `pad`; svc: a service road
-//   makeRouter({ V, E }) -> { nearest(x, z) -> [vertex, distance], route(via, { cost? }) -> { ids: [[edge, backwards]], log } }
-//     via: [[x, z, along?], ...] junctions the closed route passes in this order (each snapped to the nearest vertex; the
+//   makeRouter({ V, E }) -> { nearest(x, z) -> [vertex, distance], route(via, { cost?, open? }) -> { ids: [[edge, backwards]], log } }
+//     via: [[x, z, along?], ...] junctions the closed route passes in this order (open: from the first to the last one; each snapped to the nearest vertex; the
 //     cheapest way between two, never turning round at a via point); along: true – a spot on a street to drive along
 //     (which way round a circle)
 //   polylineOf(E, ids) -> { P (flat points of the closed line, the first not repeated), W, N, O, B, X } per segment: road
@@ -112,14 +112,14 @@ export function makeRouter({ V, E }) {
     const ids = []; for (let n = b; n !== a;) { const [p, ei, back] = from.get(n); ids.push([ei, back]); n = p; }
     return { cost: best.get(b), ids: ids.reverse() };
   }
-  function route(via, { cost = COST } = {}) {
+  function route(via, { cost = COST, open = false } = {}) {
     const ids = [], log = [];
     const at = via.map(([x, z, along], i) => {
       const [v, d] = along ? nearestEdge(x, z) : nearest(x, z);
       if (d > 6) log.push(`via ${i} (${x}, ${z}) is ${d.toFixed(0)} m off ${along ? 'a street' : 'a junction'}`);
       return along ? { e: v } : { v };
     });
-    const first = at.findIndex((q) => q.v !== undefined), order = [...at.slice(first), ...at.slice(0, first), at[first]];
+    const first = at.findIndex((q) => q.v !== undefined), order = open ? at : [...at.slice(first), ...at.slice(0, first), at[first]];
     let here = order[0].v;
     for (let k = 1; k < order.length; k++) {
       const q = order[k], last = ids.at(-1)?.[0];

@@ -1,20 +1,23 @@
-// The city races: the ten circuits (public/assets/cherkasy/map_races.json), what the menu says of them, the lap logic and
+// The city races: the ten circuits, the three hidden ones with a flight (public/assets/cherkasy/map_races.json), what the menu says of them, the lap logic and
 // the player's own times.   node tests/races.test.mjs
 import fs from 'node:fs';
+import * as THREE from 'three';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TRACKS, LAPS, joinTracks } from '../src/game/races/tracks.js';
-import { at, project, delta, gapTo, footprint, nextTurn, CARS_P } from '../src/game/races/line.js';
-import { createRun, createRecords, gateSpot, clock, signed, START_BACK, TOP } from '../src/game/races/run.js';
+import { TRACKS, BONUS, LAPS, joinTracks } from '../src/game/races/tracks.js';
+import { at, project, delta, gapTo, footprint, nextTurn, flown, ringAt, CARS_P, FLY } from '../src/game/races/line.js';
+import { createRun, createRecords, gateSpot, clock, signed, START_BACK, TOP, RING, PENALTY } from '../src/game/races/run.js';
 import { Shape } from '../src/game/races/props.js';
 import { snake, bend } from '../src/ui/racehud.js';
 import { TRACKS as ROUTES } from '../tools/cherkasy/tracks.mjs';
+import { FLIGHTS } from '../tools/cherkasy/flights.mjs';
+import { loadCity } from '../tools/cherkasy/build_tracks.mjs';
 import { createPolyMask } from '../src/npc/people/mask.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 let bad = 0;
 const ok = (c, name, info = '') => { console.log(`${c ? 'ok  ' : 'FAIL'} ${name}${info ? ` (${info})` : ''}`); if (!c) bad += 1; };
-const map = JSON.parse(read('public/assets/cherkasy/map.json')), data = JSON.parse(read('public/assets/cherkasy/map_races.json')), list = joinTracks(data);
+const map = JSON.parse(read('public/assets/cherkasy/map.json')), data = JSON.parse(read('public/assets/cherkasy/map_races.json')), every = joinTracks(data), list = every.filter((T) => !T.bonus), sky = every.filter((T) => T.bonus);
 
 // ---- the circuits
 ok(list.length === 10 && list.every((T) => T.n > 100), 'ten circuits');
@@ -131,6 +134,43 @@ function drive(T, laps, { v = 40, dt = 1 / 60, ref = null, from = T.len - START_
 }
 ok(list.every((T) => { const g = gateSpot(T, 0), P = project(T, g.x, g.z); return Math.abs(delta(T, P.s, T.gates[0])) < 4; }), 'a checkpoint stands where its number says');
 
+// ---- the three hidden ones: up from the street, through rings over the town, down on another street
+ok(sky.length === 3 && FLIGHTS.every((F, i) => F.id === BONUS[i].id && F.id === sky[i].id && F.rev === sky[i].rev && data.tracks[10 + i].id === F.id), 'three circuits with a flight, behind the ten');
+{
+  const C = loadCity(), R = map.region; let steep = 0, hug = 0, tight = Infinity, off = 0, out = 0, down = 0, jump = 0;
+  for (const T of sky) {
+    const L = gapTo(T, T.air.s0, T.air.s1), Q = Array.from({ length: T.n }, (_, i) => [T.X[i], T.Z[i]]);
+    for (let i = 0; i < T.n; i++) {
+      const j = (i + 1) % T.n, s = i * T.step, up = Math.min(gapTo(T, T.air.s0, s), gapTo(T, s, T.air.s1)), h = (Q[(i - 8 + T.n) % T.n]), k = Q[(i + 8) % T.n], q = Q[i];
+      if (q[0] < R.x0 || q[0] > R.x1 || q[1] < R.z0 || q[1] > R.z1) out += 1;
+      if (!flown(T, s)) { if (!C.asphalt(...q)) off += 1; continue; }
+      if (flown(T, j * T.step)) { steep = Math.max(steep, Math.abs(T.Y[j] - T.Y[i]) / T.step); const w = 6, a = T.Y[(i - w + T.n) % T.n], b = T.Y[(i + w) % T.n]; if (up > w * T.step + 1) jump = Math.max(jump, Math.abs(b - 2 * T.Y[i] + a) / (w * T.step) ** 2); }
+      if (up > 500 && T.Y[i] < C.topAt(...q)) hug += 1; // 14 m over a roof's storeys, within 12 m of the line (nearer the ends it follows a street)
+      const a = Math.hypot(h[0] - q[0], h[1] - q[1]), b = Math.hypot(k[0] - q[0], k[1] - q[1]), c = Math.hypot(k[0] - h[0], k[1] - h[1]), area = Math.abs((q[0] - h[0]) * (k[1] - h[1]) - (q[1] - h[1]) * (k[0] - h[0])); if (area > 1) tight = Math.min(tight, a * b * c / (2 * area));
+    }
+    for (const s of [T.air.s0 + 1, T.air.s1 - 1]) down = Math.max(down, Math.abs(T.Y[Math.round(s / T.step)] - C.heightAt(at(T, s).x, at(T, s).z)));
+    if (L < 0.6 * T.len || gapTo(T, 0, T.air.s0) < 400 || gapTo(T, T.air.s1, T.len) < 250) out += 1000;
+  }
+  ok(!off && !out, 'it begins and ends on the asphalt, with a street to gather speed and one to brake on; most of the lap is flown', `${off} off, ${out} outside`);
+  ok(steep < 0.17 && jump < 0.003 && down < 1.5, 'no lift from the spot: a gentle way up and down that leaves the road and meets it', `slope ${steep.toFixed(2)}, bend ${jump.toFixed(4)}, ${down.toFixed(1)} m at the ends`);
+  ok(sky.every((T) => T.air.run >= 150 && T.air.run <= 300 && T.turns.every((t) => Math.abs(t.ang) <= 40 || gapTo(T, t.s1, T.air.s0) >= T.air.run)), 'the runway begins behind the last real turn', sky.map((T) => Math.round(T.air.run)).join(' '));
+  ok(!hug, 'clear of the roofs all the way');
+  ok(tight > 1.05 * FLY.cruise / (FLY.turn / (1 + FLY.cruise / FLY.turnV)), 'both cars can turn as the way does, at the cruising speed', `the tightest bend ${tight.toFixed(0)} m`);
+  ok(sky.every((T) => { const g = T.gates.filter((_, i) => ringAt(T, i)); return g.length >= 12 && T.gates.every((s, i) => !!T.ringY[i] === ringAt(T, i)) && g.every((s, i) => !i || (s - g[i - 1] > 200 && s - g[i - 1] < 400)); }), 'rings all along', sky.map((T) => T.ringY.filter(Boolean).length).join(' '));
+  const all = BONUS.flatMap((T) => [T.name, T.area, T.about, T.story, ...T.streets]); ok(all.every((t) => t && !/[—"]|'/.test(t)) && BONUS.every((T) => T.name.length <= 26 && T.about.length <= 150 && T.story.length <= 150), 'their texts: the same rules');
+}
+{ // a flight through the rings, and past one
+  const fly = (T, laps, over = () => 0) => { const run = createRun(T, laps), log = [], put = (s) => { const q = at(T, s), u = ((s % T.len) + T.len) % T.len; return { x: q.x, z: q.z, y: T.Y[Math.round(u / T.step) % T.n] + over(u) }; }; let s = -START_BACK, a = put(s); for (let k = 0; k < 1e6 && !run.done && s < T.len * (laps + 1); k++) { s += 1; const b = put(s); for (const e of run.step(1 / 60, a.x, a.z, b.x, b.z, a.y, b.y)) log.push(e); a = b; } return { run, log }; };
+  ok(sky.every((T) => { const { run, log } = fly(T, T.laps); return run.done && !run.late && log.filter((e) => e.type === 'gate').length === T.laps * T.gates.length; }), 'a race flown along the line: every ring taken, no penalty', sky.map((T) => T.laps).join('/'));
+  const T = sky[0], i = T.ringY.findIndex((y) => y) + 3, g = T.gates[i], a = fly(T, 1), b = fly(T, 1, (u) => (Math.abs(u - g) < 40 ? RING + 6 : 0));
+  ok(b.run.done && b.run.late === PENALTY && b.log.filter((e) => e.miss).map((e) => e.i).join() === String(i) && Math.abs(b.run.time - a.run.time - PENALTY) < 1e-6 && Math.abs(b.run.laps[0] - a.run.laps[0] - PENALTY) < 1e-6, 'over a ring: five seconds, and on', `${a.run.time.toFixed(2)} / ${b.run.time.toFixed(2)}`);
+}
+{ // hidden until the ten are done, then all three at once
+  const mem = new Map(), storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) }, Q = createRecords({ storage, tracks: every }), add = (i) => Q.add(every[i].id, 'cybertruck', { time: 300, laps: [60] }), shut = () => [10, 11, 12].map((i) => (Q.open(i) ? 1 : 0)).join('');
+  for (let i = 0; i < 9; i++) add(i); const before = shut(), ten = add(9), after = shut(), one = add(10), two = add(11), three = add(12);
+  ok(before === '000' && ten.all && ten.opened === every[10].id && after === '111' && !one.all && !one.crown && !two.crown && three.crown && !add(12).crown, 'the flights open together behind the tenth race; the last one is said once');
+}
+
 // ---- the player's own times
 {
   const mem = new Map(), storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
@@ -165,6 +205,25 @@ ok(clock(83.456) === '1:23,46' && clock(59.996) === '1:00,00' && clock(605, 0) =
   ok(!turned, 'the shapes face outward', `${turned} of ${S.i.length / 3} triangles turned, ${tube} in an arch`);
 }
 ok([[2, -1], [3, 1]].every(([n, side]) => { const p = snake({ n, side }), x = p.line.match(/-?[\d.]+ -?[\d.]+/g).map((q) => +q.split(' ')[0]); return Math.sign(x[3]) === -side && x.at(-1) === 0; }) && bend(90).line !== bend(-90).line, 'the sign winds away from the first barrier');
+
+// ---- the flight itself, in both cars
+{
+  const c2 = new Proxy({}, { get: (t, k) => (k in t ? t[k] : /Gradient$/.test(k) ? () => ({ addColorStop() {} }) : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+  globalThis.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => c2, style: {} }) }; globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
+  const { createTestWorld } = await import('../src/game/testworld.js'), { createCar } = await import('../src/game/car/car.js');
+  const f = { move: { x: 0, y: 1 }, look: { dx: 0, dy: 0 }, throttle: 1, pitch: 0, jump: false, drop: false, sprint: false }, scene = new THREE.Scene(), car = createCar({ scene, world: createTestWorld({ scene }), camera: new THREE.PerspectiveCamera(60, 1.6, 0.3, 5000), input: { poll: () => f } }), s = car.state;
+  const way = (z) => { const u = z - 200, k = u < 0 ? 0 : u < 130 ? u * u * 0.13 / 260 : 0.13 * (u - 65); return Math.min(40, k); }; // a street, a slope of 13 %, level at 40 m
+  for (const kind of ['cybertruck', 'roadster']) {
+    if (car.kind !== kind) car.swap(kind); car.teleport(new THREE.Vector3(3, 0, 12), 0); Object.assign(f, { throttle: 1, sprint: false }); f.move.x = 0; f.move.y = 1;
+    const guide = {}; car.setFlight((p) => Object.assign(guide, { run: p.z < 200, air: p.z >= 200 && !(s.grounded && p.z > 900), y: way(p.z), dy: (way(p.z + 6) - way(p.z - 6)) / 12, up: way(p.z), pull: 0 }));
+    let lift = null, sink = 0, most = 0, jolt = 0, vy = 0, was = true; const go = (sec) => { for (let t = 0; t < sec; t += 1 / 60) { car.update(1 / 60); if (!s.grounded) { lift ??= { z: s.p.z, v: Math.hypot(s.v.x, s.v.z) }; sink = Math.max(sink, way(s.p.z) - s.p.y); most = Math.max(most, s.v.y); if (!was) jolt = Math.max(jolt, Math.abs(s.v.y - vy) * 60); } was = s.grounded; vy = s.v.y; } };
+    go(16); const v1 = Math.hypot(s.v.x, s.v.z), h1 = s.p.y; ok(lift && lift.z > 198 && lift.z < 280 && lift.v > 29, `${kind}: runs down the street and lifts off at speed`, `${Math.round(lift?.v * 3.6)} km/h`);
+    ok(Math.abs(h1 - 40) < 1.5 && most < 13 && jolt < 25 && sink < 6, '  a smooth way up to the line', `${h1.toFixed(1)} m, climbs ${most.toFixed(1)} m/s, no more than ${jolt.toFixed(0)} m/s²`); ok(Math.abs(v1 - FLY.cruise) < 4, '  the cruising speed', `${(v1 * 3.6).toFixed(0)} km/h`);
+    f.sprint = true; go(6); ok(Math.abs(Math.hypot(s.v.x, s.v.z) - CARS_P[kind].fly) < 4, '  and Shift is faster', `${(Math.hypot(s.v.x, s.v.z) * 3.6).toFixed(0)} km/h`); f.sprint = false; f.move.y = 0; f.throttle = 0; go(8); ok(!s.grounded && Math.hypot(s.v.x, s.v.z) > FLY.slow - 2, '  no key held: it flies on');
+    const home = s.safe.clone(); car.teleport(new THREE.Vector3(3, 40, 500), 0, 50); ok(!s.grounded && s.p.y === 40 && s.safe.equals(home), '  put back into the air, its last spot on a road stays the one it knows');
+    car.setFlight(null); for (let k = 0; k < 60; k++) car.update(1 / 60); ok(Number.isFinite(s.p.y) && s.p.y > -5, '  the race over in the air: the car is its own again');
+  }
+}
 
 // ---- the game's side
 {

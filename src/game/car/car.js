@@ -4,6 +4,8 @@
 //     kind ('cybertruck' | 'roadster'), gas (true for the Roadster), swap(kind) -> bool (the other car in place:
 //     position, velocity and heading kept; each model built once), teleport(pos, yaw), reset(toSafe?), home() (back to
 //     the start), setControlOverride(fn),
+//     setFlight(fn | null) (a race with a flight, game/races.js: fn(position, velocity) -> null, or { run (the runway: the kit comes out and pushes), air (the
+//     way is in the air here), y (its height), dy (its slope), up (about how high over the street, m), pull (-1 .. 1: a hand on the wheel where the way is narrow, while the driver steers nothing) }, asked once a frame: both cars lift off by themselves there and hold that height),
 //     setDetail(level) (the graphics level: 'low' and 'min' draw the cabin only from the seat and through open doors),
 //     frozen, onEvents (set by missions: fn(events[]) with { type: 'crash' | 'land' | 'splat' | 'takeoff' | 'splash', severity, ram? }),
 //     onSound (set by src/audio/game.js: the same events, first; the motor sound reads `state` itself),
@@ -36,12 +38,16 @@
 // fall at a 5 m/s sink (glide) and cushion the touchdown; Shift / Space climb slowly (hover), arrow up / Ctrl / X sink
 // faster, W thrusts forward on the rear nozzles (to 45 m/s), S brakes, A / D turn. state.gasDown / gasRear drive the
 // jets, the puffs and the hiss. Its ram box carries wedge: 1, so struck cars fly up and over it (npc/wrecks.js).
+// A race's flight (setFlight, stepRaceAir) is one for both cars: on the runway the wings or the jets come out, the wheels leave the ground
+// where the line does, and the car keeps to the line's height by itself: Space and Ctrl / X take it a few metres off and it comes
+// back. W cruises at 62 m/s, Shift goes up to the car's top speed, S brakes, A / D turn (the slower, the tighter).
 // state.parkT: seconds standing still with no input (the Roadster opens its doors after 4 s in the chase view).
 import * as THREE from 'three';
 import { buildCarModel, DIM as CT_DIM } from './model.js';
 import { buildRoadsterModel, RDIM } from './roadster.js';
 import { createCarCollider, pushOutCapsule } from './collide.js';
 import { nightK } from '../../render/daylight.js';
+import { FLY, CARS_P } from '../races/line.js';
 
 const { clamp, lerp } = THREE.MathUtils;
 // exponential approach of a toward b at rate r (frame-rate independent)
@@ -79,6 +85,7 @@ export const CARS = {
   roadster: { kind: 'roadster', P: P_RD, DIM: RDIM, build: buildRoadsterModel, gas: true, offs: [1.35, 0.45, -0.45, -1.35], col: { r: 1.0, h: 1.3, dynH: 1.15 }, ramH: 1.15, wedge: 1, cam: { dist: 6.2, tgt: 1.1, look: 1.15 } },
 };
 export const jumpHeight = (charge, P = P_RD) => P.gas.hop + (P.gas.high - P.gas.hop) * clamp(charge, 0, 1);
+const LIFT_V = 30;  // m/s: a race's flight begins with it at the least
 const STALL_VN = 6; // m/s into a wall while flying: above it the wings stall and the car drops
 const STEP = 0.5; // big tyres: kerbs and steps up to half a metre
 const CAM_KEY = 'cd.carCam';
@@ -97,7 +104,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
     wing: 0, turb: 0, thrust: 0, jetK: 0, gear: 1, rpm: 900, wheelA: 0,
     charge: 0, chargeT: 0, charging: false, jumpH: 0, burst: 0, gasDown: 0, gasRear: 0, parkT: 0,
     pitch: 0, roll: 0, bank: 0, susP: 0, susR: 0, heave: 0, heaveV: 0, slip: 0, brake: false, hb: false,
-    airT: 0, fpa: 0, stall: 0, airbrake: false, drift: 0, safe: new THREE.Vector3(), safeYaw: 0, safeT: 0, sinkT: 0, throttle: 0, lastA: 0, alt: 0, horn: false,
+    airT: 0, trim: 0, trimT: 0, fpa: 0, stall: 0, airbrake: false, drift: 0, safe: new THREE.Vector3(), safeYaw: 0, safeT: 0, sinkT: 0, throttle: 0, lastA: 0, alt: 0, horn: false,
   };
   const pos = new THREE.Vector3(); // body centre (API position)
   const cam = createCarCamera(camera, world, model, K);
@@ -164,7 +171,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
       const along = Math.atan2(s.v.x, s.v.z);
       if (sp > 3 && s.grounded) s.yawRate += angWrap(along - s.yaw) * clamp(k * 2, 0, 1) * 3;
       // a solid hit in flight stalls the wings: the car loses its speed and drops, level, instead of sliding on
-      if (!s.grounded && s.wing > 0.5 && !best.dyn && -vn > STALL_VN) { // wings out: a plain jump off a kerb only slides
+      if (!s.grounded && (s.wing > 0.5 || guide?.air) && !best.dyn && -vn > STALL_VN) { // wings out: a plain jump off a kerb only slides
         s.stall = Math.max(s.stall, 1.2); s.fpa = 0; s.yawRate = 0;
         s.v.x = _n.x * 2.5; s.v.z = _n.z * 2.5; s.v.y = Math.min(s.v.y, 0); // a small kick off the wall
       }
@@ -194,6 +201,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
       else if (vF > -P.vRev) a -= P.aRev * brk;
     }
     if (jetOn) a += P.aJet * s.turb;
+    else if (guide?.run && thr > 0 && vF < FLY.cruise) a += 7 * (K.gas ? 1 : s.turb); // a race's runway
     if (hb) { a -= Math.sign(vF) * 3.5; s.brake = true; }
     const drag = P.cd * vF * Math.abs(vF) + Math.sign(vF) * (P.roll + (thr || jetOn ? 0 : P.engBrake * Math.min(1, Math.abs(vF) / 3)));
     const vF0 = vF;
@@ -201,7 +209,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
     if ((s.brake || !thr) && !jetOn && Math.sign(vF) !== Math.sign(vF0) && vF0 !== 0 && !(brk > 0 && vF0 <= 0.8)) vF = 0;
     autoGear(vF, h);
     // lift: the wings unload the tyres (grip fades), full lift = take-off
-    const lift = s.wing * clamp((Math.max(0, vF) / P.vLift) ** 2, 0, 1.4);
+    const lift = guide ? 0 : s.wing * clamp((Math.max(0, vF) / P.vLift) ** 2, 0, 1.4); // (a race's car keeps its grip until it lifts off)
     const gripK = clamp(1 - 0.85 * Math.min(1, lift), 0.12, 1);
     // steering: lock falls with speed; the yaw rate is capped by the grip (a heavy, low car: ~1.2 g). Cranked past the
     // cap at speed the nose gets a little more than the tyres hold and the car slides a touch (a light power drift)
@@ -249,6 +257,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
     if (lift >= 1 && jetOn && s.wing > 0.95) {
       s.grounded = false; s.airT = 0; s.v.y = Math.max(s.v.y, 3.5); s.fpa = 0.14; events.push({ type: 'takeoff' });
     }
+    if (guide?.air && vF > LIFT_V && guide.y > s.p.y + 0.12) { s.grounded = false; s.airT = 0; s.trim = 0; s.trimT = 0; s.v.y = Math.max(s.v.y, 0); events.push({ type: 'takeoff', severity: 0.2, gas: K.gas }); }
     // longitudinal / lateral load for the body pose
     s.lastA = (vF - vF0) / h; s.latA = s.yawRate * vF;
     if (!hb && g.y > WATER_Y && sp < 30) { s.safeT += h; if (s.safeT > 0.5 && world.streetsAt?.(s.p.x, s.p.z)?.type === 'street') { s.safe.copy(s.p); s.safeYaw = s.yaw; s.safeT = 0; } }
@@ -290,8 +299,8 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
     const pIn = clamp((I.pitch || 0) + (I.drop ? 1 : 0) - (I.jump ? 1 : 0), -1, 1);
     if (pIn) s.fpa = clamp(s.fpa - pIn * 0.55 * h, -0.75, 0.55);
     else s.fpa -= Math.sign(s.fpa) * Math.min(Math.abs(s.fpa), 0.06 * h);
-    const sink = -(1.8 + 12 * (1 - Math.min(1, lf))) + (jetOn ? 1.8 : 0);
-    let vyT = sink + Math.max(hs, 12) * Math.sin(s.fpa);
+    const sag = -(1.8 + 12 * (1 - Math.min(1, lf))) + (jetOn ? 1.8 : 0); // (not `sink`: that is the way into the river, called below)
+    let vyT = sag + Math.max(hs, 12) * Math.sin(s.fpa);
     vyT = Math.min(vyT, (jetOn ? A.climbJet : A.climb) * clamp(lf, 0.15, 1.1));
     if (lf < 0.6 && s.fpa > 0) s.fpa -= 0.5 * h; // too slow to hold the nose up: it drops (stall)
     const flareH = 6 + Math.max(0, -s.v.y) * 0.9; // flare: round out over the ground (earlier the faster it sinks)
@@ -321,6 +330,38 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
     s.pitch = damp(s.pitch, pitchT, 3, h);
     s.bank = damp(s.bank, stalled ? 0 : clamp(s.yawRate * hs / G * 0.5, -0.6, 0.6), stalled ? 6 : 3, h);
     s.roll = -s.bank;
+  }
+
+  // ---------------------------------------------------------------- air, in a race
+  // The race's way through the air (guide): its height is held like a rail with some give, so what is left to the driver is the way
+  // through the rings and the speed. No stall, no sinking: it is a race track.
+  function stepRaceAir(h, I) {
+    s.airT += h; const ws = I.throttle ?? I.move.y, top = I.sprint && ws > -0.1 ? CARS_P[K.kind].fly : ws > 0.1 ? FLY.cruise : 0;
+    s.throttle = 0; s.hb = s.brake = false; s.airbrake = ws < -0.1; s.stall = 0; s.fpa = 0;
+    let hs = Math.hypot(s.v.x, s.v.z);
+    if (top > hs) hs = Math.min(top, hs + FLY.thrust * clamp((top - hs) / 12, 0.15, 1) * h); else hs *= Math.exp(-(top ? 0.12 : 0.05) * h);
+    if (ws < -0.1) hs *= Math.exp(-FLY.brake * -ws * h);
+    hs = Math.max(hs, Math.min(FLY.slow, hs + 12 * h));
+    const x = Math.abs(I.move.x) > 0.12 ? I.move.x : guide.pull ?? 0;
+    s.yawRate = damp(s.yawRate, -x * FLY.turn / (1 + hs / FLY.turnV), 4.5, h); s.yaw += s.yawRate * h;
+    const cur = hs > 0.1 ? Math.atan2(s.v.x, s.v.z) : s.yaw, along = cur + angWrap(s.yaw - cur) * (1 - Math.exp(-4 * h));
+    // the driver's own height over the line's: it stays a moment after the key, then goes
+    const pIn = clamp((I.pitch || 0) + (I.drop ? 1 : 0) - (I.jump ? 1 : 0), -1, 1), near = clamp((guide.up ?? 99) / 25, 0, 1);
+    if (pIn) { s.trim = clamp(s.trim - pIn * 13 * h, -8 * near, 16 * near); s.trimT = 1.2; } else if ((s.trimT -= h) < 0) s.trim -= Math.sign(s.trim) * Math.min(Math.abs(s.trim), 5 * h);
+    s.trim = clamp(s.trim, -8 * near, 16 * near);
+    let vyT = clamp(guide.dy * hs + (guide.y + s.trim - s.p.y) * 1.3, -14, 18); if (s.alt < 4) vyT = Math.max(vyT, -0.9 - 0.8 * s.alt); // a soft touchdown
+    s.v.y += clamp((vyT - s.v.y) * 3.2, -12, 12) * h;
+    s.v.x = Math.sin(along) * hs; s.v.z = Math.cos(along) * hs; s.rpm = damp(s.rpm, 1100, 2, h); s.gear = 1;
+    s.p.addScaledVector(s.v, h); collide(h);
+    if (K.gas) { s.gasDown = damp(s.gasDown, 0.42 + clamp((vyT - s.v.y) * 0.1, -0.2, 0.4), 8, h); s.gasRear = damp(s.gasRear, top ? (I.sprint ? 1 : 0.6) : 0, 6, h); }
+    const f = floorAt(s.p.x, s.p.z, s.p.y + 0.6), fy = Math.max(f, WATER_Y); s.alt = s.p.y - fy;
+    if (s.p.y <= fy && s.airT < 1.2 && guide.dy > 0) { s.p.y = fy; s.v.y = Math.max(0, s.v.y); } // the road still rises under the lift-off
+    else if (s.p.y <= fy) {
+      s.p.y = fy; const sev = clamp(-s.v.y / 14, 0, 1); s.v.y = 0; s.grounded = true; s.airT = 0; s.trim = 0; guide.air = false; // (asked again next frame)
+      events.push({ type: 'land', severity: sev }); const g = probeGround(); s.pitch = g.pitch; s.roll = g.roll;
+    }
+    s.pitch = damp(s.pitch, clamp(Math.atan2(s.v.y, Math.max(8, hs)) * 0.9, -0.5, 0.5), 3.5, h);
+    s.bank = damp(s.bank, clamp(s.yawRate * hs / G * 0.42, -0.75, 0.75), 4, h); s.roll = -s.bank;
   }
 
   // ---------------------------------------------------------------- air, gas (the Roadster: no wings, cold-gas jets)
@@ -383,7 +424,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
     } else if (ground && s.charging) jump();
     else if (bump) { /* let go mid-bump: the jump waits for the wheels */ }
     else { s.charging = false; s.chargeT = 0; s.charge = Math.max(0, s.charge - dt * 4); }
-    if (s.grounded) { s.gasDown = damp(s.gasDown, 0, 8, dt); s.gasRear = damp(s.gasRear, 0, 8, dt); }
+    if (s.grounded) { s.gasDown = damp(s.gasDown, guide?.run ? 0.25 : 0, 8, dt); s.gasRear = damp(s.gasRear, guide?.run && I.move.y > 0 ? 1 : 0, 8, dt); }
   }
   function jump() {
     const c = s.charge, H = jumpHeight(c, P);
@@ -395,16 +436,16 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
   // ---------------------------------------------------------------- flight kit animation
   function stepKit(h, I) {
     const hs = Math.hypot(s.v.x, s.v.z);
-    const want = !!I.sprint || (!s.grounded && (s.wing > 0.02 || s.airT > 0.8)) || (s.wing > 0.5 && hs > 30);
+    const want = guide ? guide.run || (!s.grounded && (guide.air || s.wing > 0.02)) : !!I.sprint || (!s.grounded && (s.wing > 0.02 || s.airT > 0.8)) || (s.wing > 0.5 && hs > 30);
     if (want) { s.wing = Math.min(1, s.wing + h / 0.85); if (s.wing > 0.35) s.turb = Math.min(1, s.turb + h / 0.75); }
     else { s.turb = Math.max(0, s.turb - h / 0.6); if (s.turb < 0.45) s.wing = Math.max(0, s.wing - h / 0.8); }
     const jetOn = !!I.sprint && s.turb > 0.85;
-    const tT = jetOn ? 1 : !s.grounded && (I.throttle ?? I.move.y) > 0.1 && s.turb > 0.85 ? 0.35 : !s.grounded ? 0.08 : 0;
+    const tT = jetOn || (guide?.run && s.turb > 0.85 && I.move.y > 0) ? 1 : !s.grounded && (I.throttle ?? I.move.y) > 0.1 && s.turb > 0.85 ? 0.35 : !s.grounded ? 0.08 : 0;
     s.thrust = damp(s.thrust, tT, tT > s.thrust ? 6 : 3, h);
   }
 
   // ---------------------------------------------------------------- frame
-  let override = null, frozen = false, camKey = false, resetKey = false, honkT = 0;
+  let override = null, flight = null, guide = null, frozen = false, camKey = false, resetKey = false, honkT = 0;
   s.time = 0;
   const _held = { move: { x: 0, y: 0 }, look: { dx: 0, dy: 0 } };
   const neutral = (I) => { // every control released (a modal card is up): the car rolls to a stop, the camera still follows
@@ -419,6 +460,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
     if (override) { // missions / cut-scenes may rewrite the controls; a throwing override is ignored
       try { I = override(I, dt, api) || I; } catch { /* keep the raw input */ }
     }
+    guide = flight?.(s.p, s.v) ?? null;
     if (I.cameraPressed) cam.toggle();
     if (I.resetPressed) reset();
     s.horn = !!I.horn;
@@ -435,7 +477,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
       if (K.gas) stepGas(dt, I); else stepKit(dt, I);
       // sub-steps of at most ~0.45 m of travel (1..10 per frame)
       const steps = Math.min(10, Math.max(1, Math.ceil(s.v.length() * dt / 0.45))), h = dt / steps, air = K.gas ? stepAirGas : stepAir;
-      for (let k = 0; k < steps && !(s.sinkT > 0); k++) (s.grounded ? stepDrive : air)(h, I);
+      for (let k = 0; k < steps && !(s.sinkT > 0); k++) { (s.grounded ? stepDrive : guide?.air ? stepRaceAir : air)(h, I); if (guide?.air) guide.y += guide.dy * Math.hypot(s.v.x, s.v.z) * h; }
     }
     // body pose: squat / dive on accel, lean on corners, heave spring on bumps / landings
     const fwdA = s.grounded ? clamp(s.lastA || 0, -16, 16) : 0, latA = s.grounded ? clamp(s.latA || 0, -14, 14) : 0;
@@ -468,12 +510,13 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
     const p = toSafe && s.safe.lengthSq() > 0 ? s.safe : s.p;
     teleport(new THREE.Vector3(p.x, p.y, p.z), toSafe ? s.safeYaw : s.yaw);
   }
-  function teleport(p, yaw = 0) {
+  function teleport(p, yaw = 0, fly = 0) { // fly: into the air at p.y, at this speed (a race's flight)
     frozen = false;
-    s.p.set(p.x, floorAt(p.x, p.z, p.y + 2), p.z);
+    s.p.set(p.x, fly ? p.y : floorAt(p.x, p.z, p.y + 2), p.z);
     s.v.set(0, 0, 0); s.yaw = yaw; s.yawRate = 0; s.steer = 0; s.grounded = true; s.sinkT = 0; s.wing = 0; s.turb = 0; s.thrust = 0;
     s.charge = s.chargeT = s.gasDown = s.gasRear = 0; s.charging = false;
-    s.pitch = s.roll = s.bank = s.fpa = s.stall = s.drift = 0; s.safe.copy(s.p); s.safeYaw = yaw;
+    s.pitch = s.roll = s.bank = s.fpa = s.stall = s.drift = 0; if (!fly) { s.safe.copy(s.p); s.safeYaw = yaw; } // (in the air it may be the river that lies below)
+    s.trim = s.trimT = 0; if (fly) { s.grounded = false; s.airT = 1; s.v.set(Math.sin(yaw) * fly, 0, Math.cos(yaw) * fly); if (!K.gas) s.wing = s.turb = 1; }
     object.position.copy(s.p); pos.set(s.p.x, s.p.y + 0.95, s.p.z);
     cam.reset(s);
   }
@@ -509,6 +552,7 @@ export function createCar({ scene, world, camera, input, kind = 'cybertruck' }) 
     update, teleport, reset, hud: null,
     home: () => teleport(spawn.clone(), spawnYaw), // the world's start spot, whatever the saved position
     setControlOverride(fn) { override = fn instanceof Function ? fn : null; },
+    setFlight(fn) { flight = fn instanceof Function ? fn : null; guide = null; },
     setDetail(q) { cam.cabin = q === 'low' || q === 'min' ? 0 : 45; }, // the cabin and driver behind the dark glass are half of the car's ~50 draw calls
     get frozen() { return frozen; },
     set frozen(v) { frozen = Boolean(v); },

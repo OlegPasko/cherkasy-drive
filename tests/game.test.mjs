@@ -68,6 +68,16 @@ input.set({ throttle: 0 }); car.onEvents = null;
 car.cam.update(1 / 60, S, [{ type: 'splat', n: 2 }, { type: 'takeoff' }, { type: 'crash', severity: 0.4 }]);
 check('camera stays finite through events without a severity', [camera.position.x, camera.position.y, camera.quaternion.w].every(Number.isFinite));
 
+// slowly down onto the river, with either car: a splash, and back to the last spot on a road (the Cybertruck threw there and hung for good)
+for (const kind of ['cybertruck', 'roadster']) {
+  if (car.kind !== kind) car.swap(kind);
+  input.set({ throttle: 0, sprint: false, jump: false, drop: false }); car.teleport(V(3, 0, 12), 0); run(1); const home = S.safe.clone();
+  car.teleport(V(3, 9, 1400), 0, 18); input.set({ throttle: -1 }); let splashes = 0, threw = ''; const was = car.onEvents; car.onEvents = (ev) => { for (const e of ev) if (e.type === 'splash') { splashes += 1; input.set({ throttle: 0 }); } };
+  try { run(12); } catch (e) { threw = e.message; } car.onEvents = was;
+  check(`${kind}: a slow landing on the river sinks it, and it is back on the road`, !threw && splashes === 1 && S.grounded && S.p.distanceTo(home) < 12, threw || `${splashes} splash, ${S.p.distanceTo(home).toFixed(1)} m from the spot`);
+}
+if (car.kind !== 'cybertruck') car.swap('cybertruck'); input.set({ throttle: 0 }); car.teleport(V(3, 0, 12), 0);
+
 // ---------------------------------------------------------------- missions (no HUD, no traffic / people)
 store.set('cherkasy.money', '100');
 { // off until the player asks for them: somebody new just drives

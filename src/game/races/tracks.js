@@ -2,7 +2,9 @@
 // (public/assets/cherkasy/map_races.json, compiled by tools/cherkasy/build_tracks.mjs) go with them.
 //   LAPS: a race is this long; TRIAL_LAPS: the trial run on the first circuit, a newcomer's first step
 //   TRACKS: [{ id, name, area (the district), streets [the way round, from the start line on], about (how it drives), story (a line on the place) }]
-//   loadTracks() -> Promise<[{ ...TRACKS[i], i, ...decodeTrack() }]>   the circuits, fetched at the first call and kept
+//   BONUS: three more, with a flight over the city (tools/cherkasy/flights.mjs), each with its own number of laps; nobody is told of them until
+//     all of TRACKS are raced (records.open), then all three are there
+//   loadTracks() -> Promise<[{ ...TRACKS[i] | BONUS[i - 10], i, laps, bonus, ...decodeTrack() }]>   the circuits, fetched at the first call and kept
 import { decodeTrack } from './line.js';
 
 export const LAPS = 5, TRIAL_LAPS = 1;
@@ -48,6 +50,20 @@ export const TRACKS = [
     about: 'Угору від Дніпра, колом по старому місту й стрімко вниз: 28 метрів перепаду та шістнадцять поворотів. Найважча траса.',
     story: 'Остріжний узвіз веде від краєзнавчого музею до Долини троянд.' },
 ];
+export const BONUS = [
+  { id: 'fly-centre', name: 'Над старим містом', area: 'Центр', laps: 3,
+    streets: ['Байди Вишневецького', 'Надпільна', 'Смілянська', 'небо над старим містом', 'Дніпро', 'Долина троянд', 'Пагорб Слави'],
+    about: 'Розженися на Смілянській і злітай! Петляй над дахами, розвернися над Дніпром і сідай на Байди Вишневецького.',
+    story: 'Пролетиш над краєзнавчим музеєм і Свято-Троїцьким собором. Далі – Долина троянд і Замкова гора.' },
+  { id: 'fly-dnipro', name: 'Уздовж Дніпра', area: 'Дніпро', laps: 2,
+    streets: ['Героїв Дніпра', 'Долина троянд', 'храм «Білий Лотос»', 'Дніпро', 'річковий порт'],
+    about: 'Туди лети вздовж берега, назад – низько над Дніпром. Перед крутими поворотами відпускай Shift.',
+    story: 'Ще до зльоту проїдеш повз храм Андрія Первозванного. А біля порту шукай Митницьку трубу.' },
+  { id: 'fly-city', name: 'Велике коло над Черкасами', area: 'Усе місто', laps: 2,
+    streets: ['Смілянська', 'проспект Хіміків', 'Гіперболоїдна вежа', 'пам’ятник Богдану Хмельницькому', 'Митниця', 'Дніпро', 'драмтеатр'],
+    about: 'Коло – 15 км. Проїдь мостом над коліями, злітай із проспекту Хіміків, лети через Митницю до Дніпра й сідай на Смілянській.',
+    story: 'Ліворуч побачиш водонапірну вежу Шухова. Її збудували 1914 року.' },
+];
 
 let job = null;
 export function loadTracks(url = `${import.meta.env?.BASE_URL ?? '/'}assets/cherkasy/map_races.json`) {
@@ -55,4 +71,4 @@ export function loadTracks(url = `${import.meta.env?.BASE_URL ?? '/'}assets/cher
     .then((d) => joinTracks(d)).catch((e) => { job = null; throw e; }); // (a lost connection: the next call tries again)
   return job;
 }
-export const joinTracks = (data) => TRACKS.map((T, i) => ({ ...T, i, ...decodeTrack(data.tracks.find((t) => t.id === T.id)) }));
+export const joinTracks = (data) => [...TRACKS, ...BONUS].map((T, i) => ({ laps: LAPS, ...T, i, bonus: i >= TRACKS.length, ...decodeTrack(data.tracks.find((t) => t.id === T.id)) }));

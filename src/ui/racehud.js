@@ -5,8 +5,9 @@
 //   createRaceHud({ hud, container = document.body }) -> view     hud: src/ui/hud.js (root, mission.banner)
 //     view.show({ name, laps, trial, best (lap s | null), record (race s | null), keys }), view.hide()
 //     view.set({ time, lap, lapTime, best, way })   per frame
-//     view.turn({ dist, ang, to, weave } | null, k)   the next turn, or the chicane { n, side }; k: the car's speed over what the road ahead allows
+//     view.turn({ dist, ang, to, weave, word } | null, k)   the next turn, or the chicane { n, side }, or in a flight what `word` says (the arrow toward it); k: the car's speed over what the road ahead allows
 //     view.lap(i, time, best)   a finished lap in the list;   view.split(d | null, text?)   the gap at a checkpoint
+//     view.keys(html)   the keys at the bottom
 //     view.warn(text | null, strong?), view.count(3 | 2 | 1 | 'go' | null), view.cover(null | { title, sub })
 //     view.result(data | null, on)   the card at the finish: data as races.js makes it (see below), on(action) 'again' | 'next' | 'menu' | 'free'
 //     view.invite({ onGo, onClose } | null)   view.cardOpen
@@ -71,10 +72,10 @@ export function createRaceHud({ hud, container = globalThis.document?.body }) {
     },
     turn(t, k = 0) {
       cls(el.turn, 'off', !t); if (!t) { turnKey = ''; return; }
-      const far = t.dist > 330, wind = !far && t.weave, ang = far || wind ? 0 : Math.round(t.ang / 15) * 15 || (t.ang < 0 ? -15 : 15), key = wind ? `z${wind.n}${wind.side}` : `${ang}`;
+      const far = !t.word && t.dist > 330, wind = !far && t.weave, ang = far || wind ? 0 : Math.round(t.ang / 15) * 15 || (t.word ? 0 : t.ang < 0 ? -15 : 15), key = wind ? `z${wind.n}${wind.side}` : `${ang}`;
       if (key !== turnKey) { turnKey = key; const p = wind ? snake(wind) : bend(ang); el.tl.setAttribute('d', p.line); el.th.setAttribute('d', p.head); }
       cls(el.turn, 'far', far); cls(el.turn, 'warm', !far && k > 0.98 && k <= 1.12); cls(el.turn, 'hot', !far && k > 1.12);
-      text(el.td, t.dist < 8 ? (wind ? 'змійка' : 'поворот') : `${Math.round(t.dist / 10) * 10} м`); text(el.ts, far ? '' : wind ? (t.dist < 8 ? '' : 'змійка') : shortStreet(t.to));
+      text(el.td, t.word ? `${Math.round(t.dist / 10) * 10} м` : t.dist < 8 ? (wind ? 'змійка' : 'поворот') : `${Math.round(t.dist / 10) * 10} м`); text(el.ts, t.word ? t.word : far ? '' : wind ? (t.dist < 8 ? '' : 'змійка') : shortStreet(t.to));
     },
     lap(i, time, best) {
       if (best) { bestLap = time; for (const li of el.laps.children) li.classList.remove('best'); }
@@ -84,13 +85,14 @@ export function createRaceHud({ hud, container = globalThis.document?.body }) {
       cls(el.split, 'on', d !== null || !!label); splitT = 0; if (d === null && !label) return;
       el.split.innerHTML = `${label ? `<small>${esc(label)}</small>` : ''}${d === null ? '' : `<b class="${d <= 0 ? 'good' : 'bad'}">${signed(d)}</b>`}`; splitT = performance.now() + 2600;
     },
+    keys(html) { el.keys.innerHTML = html; },
     warn(t, strong = false) { cls(el.warn, 'on', !!t); cls(el.warn, 'strong', !!t && strong); if (t) text(el.warn, t); },
     count(n) {
       count.classList.remove('on', 'go'); if (n === null) return;
       count.textContent = n === 'go' ? 'ГАЗ!' : String(n); void count.offsetWidth; count.classList.add('on'); if (n === 'go') count.classList.add('go');
     },
     cover(v) { if (v) { cover.querySelector('b').textContent = v.title ?? ''; cover.querySelector('small').textContent = v.sub ?? ''; } cover.classList.toggle('on', !!v); },
-    // data: { trial, title, car, time, laps [s], best (index of the best lap), place, record, before, lapRecord, opened (the circuit this finish has opened | null), all (the last one is raced), reward, list [{ t, lap }], next (name | null), number (its number) }
+    // data: { trial, title, car, time, laps [s], best (index of the best lap), place, record, before, lapRecord, opened (the circuit this finish has opened | null), all (the last of the ten is raced: the hidden ones are open), crown (and those too), bonus (it is one of those), reward, list [{ t, lap }], next (name | null), number (its number) }
     result(d, on = null) {
       onCard = d ? on : null; card.classList.toggle('on', !!d); if (!d) return;
       view.split(null); born = performance.now(); card.dataset.enter = d.trial ? 'next' : '';
@@ -102,7 +104,7 @@ export function createRaceHud({ hud, container = globalThis.document?.body }) {
         const off = d.time - d.list[0].t, sec = (v) => `${Math.abs(v).toFixed(2).replace('.', ',')} с`; // (the list has this race in it)
         const say = d.record ? (d.before === null ? 'Твій перший рекорд на цій трасі' : `Новий рекорд! Швидше на ${sec(d.before - d.time)}`) : clock(d.time) === clock(d.before) ? 'Повтор рекорду. Сота в соту' : d.place ? `${d.place}-й результат · до рекорду ${sec(off)}` : `До рекорду ${sec(off)}`;
         card.innerHTML = `<div class="rr-box" role="dialog" aria-label="Фініш"><div class="rr-tag">ФІНІШ · ${esc(d.title)} · ${esc(CAR_NAMES[d.car])}</div><div class="rr-time ${d.record ? 'rec' : ''}">${clock(d.time)}</div>
-          <p class="rr-say">${esc(say)}${d.lapRecord && !(d.record && d.before === null) ? ' · найшвидше коло!' : ''}${d.reward ? ` · +${d.reward} ₴` : ''}</p>${d.opened ? `<p class="rr-open">🔓 Відкрито трасу № ${d.number} – ${esc(d.next)}</p>` : d.all ? '<p class="rr-open">🏆 Усі 10 трас пройдено!</p>' : ''}
+          <p class="rr-say">${esc(say)}${d.lapRecord && !(d.record && d.before === null) ? ' · найшвидше коло!' : ''}${d.reward ? ` · +${d.reward} ₴` : ''}</p>${d.all ? '<p class="rr-open">🏆 Усі 10 трас пройдено!</p><p class="rr-open sky">✈️ Сюрприз! На тебе чекають ще 3 гонки – з польотом над містом</p>' : d.crown ? '<p class="rr-open">🏆 Усі 13 трас позаду. Черкаси твої!</p>' : d.opened ? `<p class="rr-open">🔓 Відкрито трасу № ${d.number} – ${esc(d.next)}</p>` : ''}
           <div class="rr-cols"><div><h4>Кола</h4><ol>${d.laps.map((t, i) => `<li class="${i === d.best ? 'best' : ''}"><span>${i + 1}</span><b>${clock(t)}</b></li>`).join('')}</ol></div>
             <div><h4>Твій рейтинг · ${esc(CAR_NAMES[d.car])}</h4><ol>${d.list.slice(0, 5).map((r, i) => `<li class="${i + 1 === d.place ? 'me' : ''}"><span>${i + 1}</span><b>${clock(r.t)}</b><em>найшвидше коло ${clock(r.lap)}</em></li>`).join('')}</ol></div></div>
           <div class="rr-btns">${btn('again', 'Enter', 'Ще раз', true)}${d.next ? btn('next', 'N', `Далі: ${d.next}`) : ''}${btn('menu', 'L', 'Усі траси')}${btn('free', 'Esc', 'Вільна їзда')}</div></div>`;
