@@ -7,7 +7,8 @@
 // of play, fps, low – the slowest tenth of frames –, js_ms, quality, dpr, cpu_bound, gpu, software, screen: how it really runs
 // there; render/perfsample.js), quality (quality, by: user | auto: a graphics level change, by the graphics panel / F9 or by the slow-frame watch), graphics (group, quality, level: one group of
 // settings set apart in the panel), context_lost (gpu, quality, again, s – seconds of play: the card dropped the game, ui/contextlost.js), software_warn (gpu: the
-// "no graphics card" card was shown), mission_start / mission_end (mission_type, ok), partner_open
+// "no graphics card" card was shown), mission_start / mission_end (mission_type, ok), race_start (track, car, trial) / race_end (track, car, trial, result: finish | quit, lap,
+// time, best_lap, record: a city race, game/races.js), partner_open
 // (partner, via: key | card | map), sight_visited (sight), adaptive_res (dpr, step, reason, quality: the adaptive
 // resolution changed the render pixel ratio on a slow machine), teleport (place: the big map moved the car there), photo (action: capture | save | share: the photo mode, ui/photomode.js). Outbound link clicks (the Telegram bot) come from GA's own
 // enhanced measurement.

@@ -9,7 +9,7 @@
 // Progress lives in localStorage ('cherkasy.quests': { active, found: [card ids] }). The game pauses while the book is
 // open (main.js reads quests.isOpen, like the big map).
 //   createQuests({ world, player, scene, hud?, reward?(n), quests? (QUESTS), storage?, container? })
-//     -> { update(dt), open(), close(), toggle(), isOpen, shown (the story card's card | null), active: quest | null, setActive(id | null),
+//     -> { update(dt), open(), close(), toggle(), isOpen, shown (the story card's card | null), hideCard(), active: quest | null, setActive(id | null),
 //          zones() -> [{ x, z, r, label, found? }] (the active quest for the big map: open cards' circles, found cards' spots with r 0), find(cardId) (debug),
 //          reset() (debug), list: [{ quest, cards: [{ ..., x, z, spot: { x, y, z }, zone: { x, z, r }, found }] }], dispose() }
 //   curbSpot(map, x, z, maxR?) -> { x, z, d } | null: the point on the nearest motor road's edge toward (x, z)
@@ -206,6 +206,7 @@ export function createQuests({ world, player, scene, hud = null, reward = null, 
     open() { if (!book) return; isOpen = true; pick = active; renderBook(); book.classList.add('on'); showCard(null); },
     close() { if (!book) return; isOpen = false; book.classList.remove('on'); },
     toggle() { if (isOpen) api.close(); else api.open(); },
+    hideCard() { showCard(null); }, // a street race starts: update() waits then, and the card would stay
     setActive(id) {
       const q = list.find((l) => l.quest.id === id) || null;
       if (q === active) return;

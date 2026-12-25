@@ -11,8 +11,8 @@
 //   Обліт (tour)           fly through rings over Cherkasy's monuments against the clock
 // A call stands as a coloured light pillar (minimap: a coloured disc with a letter); drive into it to start. Backspace
 // abandons the running mission, N skips a call, Enter retries after a failure. Fines only for the player's own fault.
-// J (or the HUD's "Місії" chip, hud.onMissions) turns the dispatcher off and on: off, the running mission and the call
-// are dropped quietly and no new call comes until it is on again; the choice is kept in localStorage ('cherkasy.missions').
+// J (or the HUD's "Місії" chip, hud.onMissions) turns the dispatcher on and off; it is off until the player asks for it. Off, the
+// running mission and the call are dropped quietly and no new call comes; the choice is kept in localStorage ('cherkasy.missions').
 // Money (₴) is kept in localStorage ('cherkasy.money').
 //
 //   createMissions({ world, player, hud?, scene, input? }) -> api
@@ -28,7 +28,7 @@
 //   under 10) | ram (the getaway car hit, pos); vo names a line in tools/audio/sounds.json (groups vo / pax).
 //   api: { update(dt), start(type) (debug: a call of `type` right here, started at once), abandon(), skip(), retry(),
 //          offers, active, money, addMoney(n), available() -> types that can run here, TYPES,
-//          enabled, setEnabled(on), toggle() }
+//          enabled, setEnabled(on), toggle(), setHold(on) (a street race is on: no calls, no keys, the running mission is dropped) }
 import * as THREE from 'three';
 import { cue } from '../audio/cue.js';
 import { track } from '../analytics.js';
@@ -699,17 +699,21 @@ export function createMissions({ world, player, hud = null, scene, input = null 
     keyQ.length = 0;
   }
   // the on / off switch: off drops everything without a fine or a failure banner
-  let enabled = true;
-  try { enabled = localStorage.getItem(ON_KEY) !== 'off'; } catch { /* storage off */ }
+  let enabled = false, held = false;
+  try { enabled = localStorage.getItem(ON_KEY) === 'on'; } catch { /* storage off */ }
+  function dropAll() {
+    const m = active; active = null; endInfo = null; retryT = 0;
+    try { m?.cleanup?.(false); } catch (e) { console.error('[missions] cleanup', e); }
+    for (const o of offers.slice()) dropOffer(o);
+    ui.setPanel(false); setObj('', null); ui.setHint(null); hintO = null; hud?.setMarkers?.([]);
+  }
+  const setHold = (on) => { if (held === !!on) return; held = !!on; if (held) dropAll(); else { cool = 6; spawnT = 0; } };
   const setEnabled = (on) => {
     on = !!on; if (on === enabled) return enabled;
     enabled = on;
     try { localStorage.setItem(ON_KEY, on ? 'on' : 'off'); } catch { /* storage off */ }
     if (!on) {
-      const m = active; active = null; endInfo = null; retryT = 0;
-      try { m?.cleanup?.(false); } catch (e) { console.error('[missions] cleanup', e); }
-      for (const o of offers.slice()) dropOffer(o);
-      ui.setPanel(false); setObj('', null); ui.setHint(null); hintO = null; hud?.setMarkers?.([]);
+      dropAll();
       banner('Місії вимкнено', 'Виклики не надходитимуть · J – увімкнути', '#9aa4b8');
     } else { cool = 3; spawnT = 0; banner('Місії увімкнено', 'Новий виклик за мить · J – вимкнути', '#6ee08a'); }
     hud?.setMissionsOn?.(enabled);
@@ -723,7 +727,7 @@ export function createMissions({ world, player, hud = null, scene, input = null 
   const api = {
     get offers() { return offers; }, get active() { return active; }, get money() { return money; },
     TYPES, addMoney, abandon, skip, retry, available,
-    get enabled() { return enabled; }, setEnabled, toggle: () => setEnabled(!enabled),
+    get enabled() { return enabled; }, setEnabled, toggle: () => setEnabled(!enabled), setHold,
     start(type) { // debug: a call of `type` right here, started at once
       if (!enabled || !available().includes(type)) return false;
       for (const o of offers.slice()) dropOffer(o);
@@ -735,6 +739,7 @@ export function createMissions({ world, player, hud = null, scene, input = null 
       linkT -= dt; retryT -= dt;
       clock += dt;
       for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].at <= clock) { const j = jobs.splice(i, 1)[0]; try { j.fn(); } catch (e) { console.error('[missions] job', e); } }
+      if (held) { keyQ.length = 0; return; }
       pollKeys();
       if (!enabled) return;
       const p = P();

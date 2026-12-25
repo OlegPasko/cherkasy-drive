@@ -1,6 +1,6 @@
 // The player's two cars: the Cybertruck and the Roadster, both open from the start. V (or the HUD chip) switches
 // between them. The choice is kept in localStorage ('cherkasy.car') and restored on the next start.
-//   createGarage({ car, hud?, storage? (localStorage) }) -> { kind, toggle() -> bool (switched), onSwap: fn(kind) | null }
+//   createGarage({ car, hud?, storage? (localStorage) }) -> { kind, toggle({ quiet }?) -> bool (switched; quiet: no banner), onSwap: fn(kind) | null }
 //   car: game/car/car.js (swap(kind), kind)
 //   hud: setGarage({ kind }) (the chip), mission.banner(title, sub, color)
 //   CAR_KEY
@@ -17,12 +17,12 @@ export function createGarage({ car, hud = null, storage }) {
   const g = {
     get kind() { return car.kind; },
     onSwap: null,
-    toggle() {
+    toggle({ quiet = false } = {}) {
       const next = car.kind === 'roadster' ? 'cybertruck' : 'roadster';
       if (!car.swap(next)) return false;
       try { storage?.setItem(CAR_KEY, next); } catch { /* storage off */ }
       chip();
-      hud?.mission?.banner?.(next === 'roadster' ? '🚀 Roadster' : 'Cybertruck', next === 'roadster'
+      if (!quiet) hud?.mission?.banner?.(next === 'roadster' ? '🚀 Roadster' : 'Cybertruck', next === 'roadster'
         ? 'Тримай Shift – тиск газу, відпусти – стрибок' : 'Тримай Shift – крила і тяга', '#f2c14e');
       g.onSwap?.(next);
       return true;

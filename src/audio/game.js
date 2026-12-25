@@ -15,7 +15,7 @@
 //       only right next to it – full within PLANE_NEAR, gone by PLANE_FAR (it flies ~150-190 m up, so never from the
 //       ground), panned left / right
 //   planeGain(d) -> 0..1   that distance curve (exported for the tests)
-//   Sounds come from src/audio/cue.js too (wrecks, trees, people, birds, missions). The mix is kept low on purpose:
+//   Sounds come from src/audio/cue.js too (wrecks, trees, people, birds, missions, races). The mix is kept low on purpose:
 //   the car is electric, the city is a bed, the voice sits on top. setPaused (the city map is open) fades the world
 //   out; the map's own paper swish and a running radio line stay audible.
 import { createAudioEngine } from './engine.js';
@@ -102,6 +102,7 @@ export function createGameAudio({ car, camera, world, daylight, silent = false }
     }
   }
 
+  const RACE_SFX = { count: ['tick', { vol: 1.6, jitter: 0 }], go: ['start'], gate: ['ring'], lap: ['call'], best: ['partner', { bus: 'ui' }], finish: ['success'], back: ['call', { rate: 0.8 }], wrong: ['fine'] }; // (game/races.js)
   const MISSION_SFX = { call: 'call', start: 'start', ring: 'ring', tick: 'tick' };
   function onMission(d) {
     if (d.kind === 'end') {
@@ -146,6 +147,7 @@ export function createGameAudio({ car, camera, world, daylight, silent = false }
       case 'birds': if (ready('birds', 2)) E.play('pigeons', { pos: d, ref: 10 }); break;
       case 'mission': onMission(d); break;
       case 'partner': E.play('partner', { bus: 'ui' }); break;
+      case 'race': { const c = RACE_SFX[d.kind]; if (c) E.play(c[0], c[1]); if (d.kind === 'finish' && d.record) setTimeout(() => E.play('coins'), 800); break; }
     }
   });
   car.onSound = (ev) => { if (!paused && E.ac) onCar(ev); };

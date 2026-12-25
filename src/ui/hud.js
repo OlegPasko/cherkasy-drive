@@ -8,8 +8,8 @@
 // (the car switch, game/garage.js), the "🔔 Оновлення" chip opens the bot's daily updates
 // subscription (t.me/…?start=sub), the "Q – Радіо" chip after that calls hud.onRadio and
 // shows what plays (hud.setRadio), and while it plays an "E – Далі" chip next to it calls hud.onRadioNext; an "M – Велика мапа"
-// chip over the minimap opens the big map, and the "J – Місії" chip beside it calls hud.onMissions and shows whether
-// calls come in (hud.setMissionsOn)) and the full-screen
+// chip over the minimap opens the big map, the "J – Місії" chip beside it calls hud.onMissions and shows whether
+// calls come in (hud.setMissionsOn), and the "L – Гонки" chip before them calls hud.onRaces (the race menu, game/races.js)) and the full-screen
 // city map (bigmap.js). Both maps share one painter (mapdraw.js):
 // tiles with the sight / partner footprints highlighted, the world.places badges and street names (on the minimap: the few
 // nearest, anchored to their streets).
@@ -35,7 +35,7 @@
 //   hud.setExplore(n, total, flash?)       the "📍 n / total пам’яток" counter under the money (a click opens the map)
 //   hud.setVisible(bool), hud.showHelp(bool), hud.toggleHelp() (also un-hides the HUD), hud.objective (read-only copy or null), hud.visible
 //   hud.mission = { setPanel(on, color?, title?), setText(s), setBar(f | null, label, dmg), setTimer(sec | null),
-//                   banner(title, sub?, color?), setMoney(n), flashMoney(), setHint(text | null) }
+//                   banner(title | null, sub?, color?), setMoney(n), flashMoney(), setHint(text | null) }
 //   hud.map = { open(), close(), toggle(), isOpen }   the full-screen map (M in main.js; Esc closes it too)
 //   hud.onHome = fn                      set by main: the "На старт" chip calls it
 //   hud.onPhoto = fn                     set by main: the camera chip opens the photo mode
@@ -44,6 +44,8 @@
 //   hud.onGo = fn(place)                 set by main: the big map's "Переміститись сюди?" – move the car beside that place
 //   hud.getZones = fn -> [{ x, z, r, label }]   set by main: the active quest's search circles on the big map (game/quests.js)
 //   hud.onMissions = fn, hud.setMissionsOn(on)   the missions on / off chip over the minimap
+//   hud.onRaces = fn, hud.setRacing(on)  the races chip; while a race is on the chips and counters it has no use for are hidden
+//   hud.setTrack(track | null, gate)     a race circuit (races/line.js) on the minimap with its next checkpoint
 //   hud.onRadio = fn, hud.onRadioNext = fn, hud.setRadio({ on, loading, title, artist, empty })   the radio chips
 //                                        (src/audio/radio.js state)
 //   hud.root (the HUD layer, hidden by F2), hud.stats() -> { tilesPending, mapMs, features, places }, hud.dispose()
@@ -55,6 +57,7 @@ import { createBigMap } from './bigmap.js';
 import { botLink, BOT_NAME } from './botlink.js';
 import { CAMERA_ICON } from './photomode.js';
 import './hud.css';
+import './races.css'; // the race menu, the race's own readouts and cards (racemenu.js, racehud.js)
 import './quests.css'; // the quest chip, card and book (game/quests.js builds them; node tests import it without css)
 
 const VIEW_M = 300;                         // metres across the minimap's width
@@ -67,12 +70,13 @@ const STREET_FONT = '600 9.5px system-ui, -apple-system, "Segoe UI", sans-serif'
 const WAYPOINT_REACH = 25; // m: the mark is reached and cleared
 const HELP = [
   ['Їзда', [['W / S', 'газ / гальмо, задній хід'], ['A / D', 'кермо'], ['Space', 'ручник'], ['F', 'сигнал: люди попереду розбігаються'], ['R', 'поставити авто на дорогу'], ['B / Home', 'застряг? повернутись на старт']]],
+  ['Гонки', [['L', 'меню гонок: 10 трас, твої рекорди (гра на паузі)'], ['', 'їдь за стрілками на асфальті: зелені – газуй, червоні – гальмуй'], ['R', 'назад до останнього чекпойнта'], ['Backspace', 'двічі – вийти з гонки']]],
   ['Політ', [['Shift', 'тримай: крила + реактивна тяга, відрив ~150 км/год'], ['W', 'крейсерська тяга'], ['S', 'повітряне гальмо'],
     ['↑ / ↓', 'ніс вниз / вгору'], ['Space / Ctrl', 'набір висоти / пікірування'], ['A / D', 'віраж']]],
   ['Roadster', [['V', 'пересісти: Cybertruck / Roadster'], ['Shift', 'на землі тримай – тиск газу (до 10 с), відпусти – стрибок: повний заряд ≈ 48 м, над 15-поверхівкою'],
     ['Shift / Space', 'у повітрі: газові струмені тримають авто, повільний набір'], ['W', 'тяга вперед (задні сопла)'], ['S', 'гальмо, швидше вниз'], ['↑ / Ctrl', 'вниз швидше'], ['A / D', 'поворот']]],
   ['Камера', [['C', 'кабіна / вид ззаду'], ['Миша', 'огляд (клік по грі захоплює курсор)'], ['Esc', 'відпустити курсор']]],
-  ['Місії', [['', 'заїдь у стовп світла, щоб узяти виклик'], ['J', 'приймати виклики / вимкнути місії (просто кататись)'], ['N', 'інший виклик'], ['Backspace', 'скасувати місію'], ['Enter', 'ще раз після невдачі']]],
+  ['Місії', [['J', 'увімкнути / вимкнути місії (спершу вимкнені)'], ['', 'заїдь у стовп світла, щоб узяти виклик'], ['N', 'інший виклик'], ['Backspace', 'скасувати місію'], ['Enter', 'ще раз після невдачі']]],
   ['Мапа', [['M', 'карта міста (гра на паузі)'], ['M / Esc', 'закрити карту'], ['Колесо / + −', 'масштаб'], ['Тягни / ←↑→↓ / WASD', 'рух карти'],
     ['Space', 'до авто'], ['Клік', 'по мапі – поставити мітку (жовта стрілка на мінікарті), ще клік по ній – прибрати'], ['', 'наведи на значок – опис місця і відстань'], ['', 'під’їдь до кожної пам’ятки: відвідані на мапі з ✓, решта бліді'], ['Клік', 'по рожевому значку – сайт партнера']]],
   ['Квести', [['K', 'книга квестів: обрати квест, підказки, знайдені картки (гра на паузі)'], ['', 'сірі кола на мапі – десь там таємниця; зблизька вона ледь світиться сірим – заїдь у світло']]],
@@ -98,7 +102,7 @@ export function createHud({ player, world, camera, container = globalThis.docume
   root.className = 'hud';
   root.innerHTML = `
     <div class="hud-speed"><div class="v">0</div><div class="u">КМ/ГОД</div></div>
-    <div class="hud-nav"><div class="hud-navkeys"><button class="hud-mapkey hud-misskey act" type="button" title="Приймати виклики на місії чи ні (J)"><kbd>J</kbd><i></i><span>Місії: увімк.</span></button><button class="hud-mapkey" type="button" title="Карта міста (M)"><kbd>M</kbd><span>Велика мапа</span></button></div><canvas class="hud-compass"></canvas><canvas class="hud-map"></canvas></div>
+    <div class="hud-nav"><div class="hud-navkeys"><button class="hud-mapkey hud-racekey" type="button" title="Гонки містом (L)"><kbd>L</kbd><span>🏁 Гонки</span></button><button class="hud-mapkey hud-misskey" type="button" title="Приймати виклики на місії чи ні (J)"><kbd>J</kbd><i></i><span>Місії: вимк.</span></button><button class="hud-mapkey" type="button" title="Карта міста (M)"><kbd>M</kbd><span>Велика мапа</span></button></div><canvas class="hud-compass"></canvas><canvas class="hud-map"></canvas></div>
     <div class="hud-pin off"><div class="mk"></div><div class="d"></div></div>
     <div class="hud-money"><b>₴</b><span>0</span></div>
     <button class="hud-explore off" type="button" title="Пам’ятки Черкас: під’їдь до кожної (M – мапа)"><i>📍</i><b>0</b><span>/ 0 пам’яток</span></button>
@@ -129,7 +133,7 @@ export function createHud({ player, world, camera, container = globalThis.docume
     compass: $('.hud-compass'), map: $('.hud-map'), pin: $('.hud-pin'), pinMk: $('.hud-pin .mk'), pinD: $('.hud-pin .d'),
     money: $('.hud-money'), moneyV: $('.hud-money span'), panel: $('.hud-panel'), ttl: $('.hud-panel .ttl'), obj: $('.hud-panel .obj'),
     bl: $('.hud-panel .bl'), bar: $('.hud-panel .bar'), barI: $('.hud-panel .bar i'), tm: $('.hud-panel .tm'),
-    toast: $('.hud-toast'), banner: $('.hud-banner'), hint: $('.hud-hint'), fly: $('.hud-fly:not(.hud-turbo)'), turbo: $('.hud-turbo'), help: $('.hud-help'), helpKey: $('.hud-helpkey'), botKey: $('.hud-botkey'), photoKey: $('.hud-photokey'), newsKey: $('.hud-newskey'), gfxKey: $('.hud-gfxkey'), homeKey: $('.hud-homekey'), radioKey: $('.hud-radiokey'), radioT: $('.hud-radiokey span'), radioNext: $('.hud-radionext'), mapKey: $('.hud-mapkey:not(.hud-misskey)'), missKey: $('.hud-misskey'), missT: $('.hud-misskey span'),
+    toast: $('.hud-toast'), banner: $('.hud-banner'), hint: $('.hud-hint'), fly: $('.hud-fly:not(.hud-turbo)'), turbo: $('.hud-turbo'), help: $('.hud-help'), helpKey: $('.hud-helpkey'), botKey: $('.hud-botkey'), photoKey: $('.hud-photokey'), newsKey: $('.hud-newskey'), gfxKey: $('.hud-gfxkey'), homeKey: $('.hud-homekey'), radioKey: $('.hud-radiokey'), radioT: $('.hud-radiokey span'), radioNext: $('.hud-radionext'), mapKey: $('.hud-mapkey:not(.hud-misskey):not(.hud-racekey)'), raceKey: $('.hud-racekey'), missKey: $('.hud-misskey'), missT: $('.hud-misskey span'),
     explore: $('.hud-explore'), exploreN: $('.hud-explore b'), exploreT: $('.hud-explore span'),
     carKey: $('.hud-carkey'), carT: $('.hud-carkey span'), gasFly: $('.hud-gasfly'), gas: $('.hud-gas'), gasI: $('.hud-gas i'), gasB: $('.hud-gas b'), gasH: $('.hud-gas .h'),
   };
@@ -137,7 +141,7 @@ export function createHud({ player, world, camera, container = globalThis.docume
 
   // ---------------------------------------------------------------- state
   let visible = true, helpOn = false; // the card opens on H only: the consent card on the loading screen already names H
-  let objective = null, markers = [];
+  let objective = null, markers = [], raceTrack = null, raceGate = 0;
   let waypoint = (() => { try { const w = JSON.parse(localStorage.getItem('cherkasy.mark') || 'null'); return w && Number.isFinite(w.x) && Number.isFinite(w.z) ? w : null; } catch { return null; } })();
   const setWaypoint = (w) => {
     waypoint = w && Number.isFinite(w.x) && Number.isFinite(w.z) ? { x: w.x, z: w.z } : null;
@@ -161,21 +165,11 @@ export function createHud({ player, world, camera, container = globalThis.docume
       c.width = Math.round(cw * dpr); c.height = Math.round(chh * dpr);
     }
     mapAcc = 1;
-    el.botKey.style.left = `${el.helpKey.offsetLeft + el.helpKey.offsetWidth + 8}px`; // right next to the H chip
-    el.photoKey.style.left = `${el.botKey.offsetLeft + el.botKey.offsetWidth + 8}px`;
-    el.homeKey.style.left = `${el.photoKey.offsetLeft + el.photoKey.offsetWidth + 8}px`;
-    placeCar();
-    placeRadio();
+    placeRow();
   }
-  function placeCar() { // the car chip's text changes length with the car: the chips after it follow
-    el.carKey.style.left = `${el.homeKey.offsetLeft + el.homeKey.offsetWidth + 8}px`;
-    el.newsKey.style.left = `${el.carKey.offsetLeft + el.carKey.offsetWidth + 8}px`;
-    placeRadio();
-  }
-  function placeRadio() { // last in the row: the radio chip grows with the track name and the "next" chip follows it
-    el.gfxKey.style.left = `${el.newsKey.offsetLeft + el.newsKey.offsetWidth + 8}px`;
-    el.radioKey.style.left = `${el.gfxKey.offsetLeft + el.gfxKey.offsetWidth + 8}px`;
-    el.radioNext.style.left = `${el.radioKey.offsetLeft + el.radioKey.offsetWidth + 6}px`;
+  function placeRow() { // the chips along the top, one after another: their texts change length (the car, the radio's track), a race hides some
+    let x = el.helpKey.offsetLeft + el.helpKey.offsetWidth + 8;
+    for (const k of [el.botKey, el.photoKey, el.homeKey, el.carKey, el.newsKey, el.gfxKey, el.radioKey, el.radioNext]) if (k.offsetWidth) { k.style.left = `${x}px`; x += k.offsetWidth + 8; }
   }
   const onResize = () => measure();
   globalThis.addEventListener?.('resize', onResize);
@@ -225,6 +219,7 @@ export function createHud({ player, world, camera, container = globalThis.docume
       return out;
     };
     const q = { x: 0, y: 0, clamped: false };
+    if (raceTrack) drawTrack(g, toMap, q);
     drawStreetNames(g, toMap, scale, cx, cy);
     // sights and partners in view: small upright badges (partners a bit bigger), never pinned to the rim
     for (const p of painter.places) {
@@ -273,6 +268,25 @@ export function createHud({ player, world, camera, container = globalThis.docume
     g.fillStyle = '#ffffff'; g.fill(); g.lineWidth = 1.2; g.strokeStyle = '#0d1117'; g.stroke();
     g.restore();
     g.strokeStyle = COL.edge; g.lineWidth = 1; g.strokeRect(0.5, 0.5, mw - 1, mh - 1);
+  }
+
+  // the race circuit under the car and its next checkpoint: a bar across the road (chequered: the finish)
+  function drawTrack(g, toMap, q) {
+    const T = raceTrack, P = player.position, near = VIEW_M * 0.75; let on = false;
+    g.beginPath();
+    for (let i = 0; i <= T.n; i++) {
+      const k = i % T.n; if (Math.abs(T.X[k] - P.x) > near || Math.abs(T.Z[k] - P.z) > near) { on = false; continue; }
+      toMap(T.X[k], T.Z[k], q, -1e9); if (on) g.lineTo(q.x, q.y); else g.moveTo(q.x, q.y); on = true;
+    }
+    g.lineJoin = 'round'; g.lineWidth = 7; g.strokeStyle = 'rgba(10,14,22,.8)'; g.stroke(); g.lineWidth = 4; g.strokeStyle = '#f2c14e'; g.stroke();
+    const last = raceGate >= T.gates.length, s = last ? 0 : T.gates[raceGate], i = Math.floor(s / T.step) % T.n, j = (i + 1) % T.n;
+    toMap(T.X[i], T.Z[i], q, 8); const x = q.x, y = q.y, far = q.clamped; toMap(T.X[j], T.Z[j], q, -1e9);
+    g.save(); g.translate(x, y);
+    if (far) { g.beginPath(); g.arc(0, 0, 5, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 1.5; g.strokeStyle = '#0d1117'; g.stroke(); } else {
+      g.rotate(Math.atan2(q.y - y, q.x - x)); g.fillStyle = '#0d1117'; g.fillRect(-4, -10, 8, 20);
+      if (last) for (let a = 0; a < 2; a++) for (let b = 0; b < 6; b++) { g.fillStyle = (a + b) % 2 ? '#fff' : '#0d1117'; g.fillRect(-3 + 3 * a, -9 + 3 * b, 3, 3); } else { g.fillStyle = '#fff'; g.fillRect(-2.5, -8.5, 5, 17); }
+    }
+    g.restore();
   }
 
   // street names along the streets under the minimap, upright and clear of each other (the arrow and badges draw on top);
@@ -436,6 +450,7 @@ export function createHud({ player, world, camera, container = globalThis.docume
       setClass(el.tm, 'low', s < 10);
     },
     banner(title, sub = '', color = '#fff') {
+      if (!title) { banT = Math.min(banT, 0); return; }
       el.banner.replaceChildren(doc.createTextNode(title));
       if (sub) { const sm = doc.createElement('small'); sm.textContent = sub; el.banner.appendChild(sm); }
       el.banner.style.color = color; el.banner.classList.add('on'); banT = 3.2;
@@ -486,26 +501,29 @@ export function createHud({ player, world, camera, container = globalThis.docume
   el.radioKey.addEventListener('click', (e) => { e.preventDefault(); el.radioKey.blur(); hud.onRadio?.(); });
   el.radioNext.addEventListener('click', (e) => { e.preventDefault(); el.radioNext.blur(); hud.onRadioNext?.(); });
   el.missKey.addEventListener('click', (e) => { e.preventDefault(); el.missKey.blur(); hud.onMissions?.(); });
+  el.raceKey.addEventListener('click', (e) => { e.preventDefault(); el.raceKey.blur(); hud.onRaces?.(); });
   el.mapKey.addEventListener('click', (e) => { e.preventDefault(); el.mapKey.blur(); bigmap.open(); }); // main.js pauses on hud.map.isOpen
   el.explore.addEventListener('click', (e) => { e.preventDefault(); el.explore.blur(); bigmap.open(); });
   let exploreFlip = false;
   applyHelp();
 
   const hud = {
-    mission, setTelemetry, onHome: null, onCar: null, onGo: null, getZones: null, onRadio: null, onRadioNext: null, onMissions: null,
+    mission, setTelemetry, onHome: null, onCar: null, onGo: null, getZones: null, onRadio: null, onRadioNext: null, onMissions: null, onRaces: null,
     setGarage({ kind }) {
       const other = kind === 'roadster' ? 'Cybertruck' : 'Roadster';
       setText(el.carT, other);
       el.carKey.title = `Пересісти в ${other} (V)`;
-      placeCar();
+      placeRow();
     },
+    setTrack(T, gate = 0) { raceTrack = T; raceGate = gate; mapAcc = 1; },
+    setRacing(on) { setClass(root, 'racing', !!on); placeRow(); },
     setMissionsOn(on) { setClass(el.missKey, 'act', !!on); setText(el.missT, on ? 'Місії: увімк.' : 'Місії: вимк.'); },
     setRadio({ on, loading, title, artist, empty }) {
       setClass(el.radioKey, 'act', on);
       setText(el.radioT, empty ? 'Радіо: немає треків' : !on ? 'Радіо' : loading && !title ? 'Радіо…' : `♪ ${title}${loading ? '…' : ''}`);
       el.radioKey.title = on && title ? `${title} – ${artist}\nQ – вимкнути, E – наступний трек` : 'Радіо: Q – увімк. / вимк., E – наступний трек';
       setClass(el.radioNext, 'off', !on);
-      placeRadio();
+      placeRow();
     },
     get visible() { return visible; },
     get objective() { return objective ? objective.clone() : null; },

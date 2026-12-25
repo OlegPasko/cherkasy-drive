@@ -229,6 +229,11 @@ ok(street.stats().checked >= street.stats().cells, 'checkAll covers every cell')
   street.update(1 / 60, cam(-1308, 2117));
   ok(street.stats().refreshes === s1.refreshes, 'and nothing more happens on the next frame');
 }
+{ // a race's barrier stands there for its time only: what it stands on is there after it
+  const near = () => street.props('pole').filter((p) => p.alive && Math.hypot(p.x + 1308, p.z - 2117) < 100), p = near()[0], n = near().length;
+  const id = solids.obox(p.x, p.z, 5, 0.75, 1.1, -2, 1.9, 'race'); street.update(1 / 60, cam(-1308, 2117)); solids.disable(id); street.update(1 / 60, cam(-1308, 2117));
+  ok(n > 0 && near().length === n, `a race barrier over a pole takes nothing away (${near().length} of ${n} poles)`);
+}
 
 console.log(fails ? `\n${fails} FAILED` : '\nall ok');
 process.exit(fails ? 1 : 0);

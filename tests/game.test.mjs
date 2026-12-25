@@ -70,6 +70,12 @@ check('camera stays finite through events without a severity', [camera.position.
 
 // ---------------------------------------------------------------- missions (no HUD, no traffic / people)
 store.set('cherkasy.money', '100');
+{ // off until the player asks for them: somebody new just drives
+  const quiet = createMissions({ world, player: car, scene });
+  for (let t = 0; t < 12; t += 1 / 60) quiet.update(1 / 60);
+  check('missions are off by default: no calls', quiet.enabled === false && !quiet.offers.length && !quiet.start('courier') && !store.has('cherkasy.missions'));
+  check('J switches them on, for good', quiet.toggle() === true && store.get('cherkasy.missions') === 'on' && createMissions({ world, player: car, scene }).enabled);
+}
 const ms = createMissions({ world, player: car, scene });
 car.teleport(V(3, 0, 12), 0);
 check('available types without traffic / people', ms.available().join() === 'courier,tour', ms.available().join());

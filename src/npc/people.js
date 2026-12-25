@@ -15,7 +15,9 @@
 //     removeActor(actor), pedOnRoad(x, z, r) -> bool, setTraffic(t), stats(), root, dispose(),
 //     setDrawDistance(view = 300, k = 1): the graphics quality's draw reach for ambient people (mission actors keep 300 m)
 //       and a factor on the LOD / blob-shadow distances; drawing only, the crowd and its simulation stay the same,
-//     rechart(): look again at what stands on the paths (the fences and slow street furniture land after the start) }
+//     rechart(): look again at what stands on the paths (the fences and slow street furniture land after the start),
+//     closeRoads(test | null): nobody steps onto the carriageway where test(x, z) says so (a street race): a walker
+//       stops at the kerb to watch and turns back, those already there are gone; mission actors are not asked }
 //   hitBox q: { x, z, fx, fz (forward unit), hl, hw (half length / width), y0, y1, vx, vy, vz }
 //   honk q: { x, y, z, fx, fz } – the player's horn: people in a cone ahead dash sideways off the car's line
 //   actor handle: x y z ry dead gone; missions write hx/hz (walk there), goSpeed (> 2.4 runs), hry (face), idleClip
@@ -88,6 +90,7 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
 
   // ------------------------------------------------------------------ people
   const walkers = [], statics = [], actors = [];
+  let closed = null; // the carriageways a race has to itself (closeRoads)
   const cells = new Map();
   let fillFast = true;
   let nextId = 1, time = 0, frame = 0, hits = 0, spawned = 0;
@@ -214,6 +217,7 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
         if (r() > P.w / 1.8 + 0.2) { c.n++; continue; }
         const u = Math.min(P.n - 1.001, cs.s[w + 1] + r() * 0.9);
         net.place(P, u, 0, tmp);
+        if (closed?.(tmp.x, tmp.z)) { c.n++; continue; }
         if (!first) {
           const d = Math.hypot(tmp.x - cam.x, tmp.z - cam.z);
           sph.center.set(tmp.x, standY(tmp.x, tmp.z, false) + 1, tmp.z); sph.radius = 1;
@@ -277,6 +281,7 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
     const u2 = Math.min(Q.n - 1, Math.max(0, l.u2));
     const dir = u2 < 1 ? 1 : u2 > Q.n - 2 ? -1 : w.rng() < 0.5 ? 1 : -1;
     net.place(Q, u2, 0, tmp);
+    if (closed && [0.25, 0.5, 0.75, 1].some((k) => closed(p.x + (tmp.x - p.x) * k, p.z + (tmp.z - p.z) * k))) return false;
     w.prev = w.path.id; w.prevT = time; w.path = Q; w.u = u2; w.dir = dir;
     w.lat = dir > 0 ? w.side * tmp.hi : w.side * tmp.lo; w.lat = way.lane(w, w.lat);
     net.place(Q, u2, w.lat, tmp);
@@ -315,7 +320,8 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
       w.u += w.dir * w.cur * dt / P.seg[i];
       // about to step onto the carriageway: look for traffic, sometimes pause at the kerb
       const iu = Math.round(w.u), ia = w.dir > 0 ? Math.min(n - 1, Math.floor(w.u) + 1) : Math.max(0, Math.ceil(w.u) - 1);
-      if (w.react <= 0 && w.wait <= 0 && !P.road[iu] && P.road[ia] && w.crossKey !== P.id * 4096 + ia) {
+      if (closed && P.road[ia] && !p.road && closed(P.x[ia], P.z[ia])) { w.u = u0; w.dir = -w.dir; w.react = Math.min(w.react, 0); w.wait = 3 + w.rng() * 9; const k = w.rng(); w.waitClip = k < 0.35 ? CLIP.cheer : k < 0.55 ? CLIP.wave : k < 0.7 ? CLIP.phone : CLIP.idle; w.cross = false; } // a race goes there: they stop at the kerb to watch
+      else if (w.react <= 0 && w.wait <= 0 && !P.road[iu] && P.road[ia] && w.crossKey !== P.id * 4096 + ia) {
         w.crossKey = P.id * 4096 + ia; w.cross = true; w.waited = 0;
         if (carNear(p.x, p.z, 22)) { w.wait = 0.4; w.waitClip = CLIP.idle; }
         else if (w.rng() < 0.25) { w.wait = 0.4 + w.rng() * 1.8; w.waitClip = CLIP.idle; }
@@ -371,6 +377,7 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
     const runW = dashing ? 1 : Math.min(1, Math.max(0, (w.cur - 2) / 1.5));
     p.phase = (p.phase + moved / ((WALK_STRIDE + (RUN_STRIDE - WALK_STRIDE) * runW) * p.look.sH)) % 1;
     p.y = standY(p.x, p.z, p.road);
+    if (p.road && !w.dash && closed?.(p.x, p.z)) p._drop = true;
     if (w.cur < 0.15 && want === 0) setClip(p, clip);
     else setClip(p, clip === CLIP.flee ? CLIP.flee : runW > 0.5 ? CLIP.run : CLIP.walk);
     fade(p, dt);
@@ -631,6 +638,7 @@ export function createPeople({ scene, map, ground, buildings = null, traffic = n
       return n;
     },
     alarm, honk,
+    closeRoads(test = null) { closed = test; if (test) for (const list of [walkers, statics]) for (const p of list) if (p.kind !== 2 && test(p.x, p.z)) p._drop = true; },
     spawnActor({ x, z, ry = 0, clip = 'idle', seed, kind } = {}) {
       const s = (seed ?? Math.floor(Math.random() * 1e9)) >>> 0, p = person(makeLook(s, kind || null), s, 2);
       p.x = x; p.z = z; p.ry = ry; p.clip = clip; p.idleClip = clip; p.clipA = clipId(clip);

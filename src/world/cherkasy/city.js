@@ -21,6 +21,8 @@
 //   ram(q) -> { dv, push, hits, knocked, severity, trees?, fences?, people }
 //     q: the player's box { x, y (bottom), z, fx, fz, hl, hw, h, v: Vector3, mass }; rams traffic / wrecks, snaps trees
 //     (treebreak.js), breaks fences (fencebreak.js) and runs people over (people.hitBox) when |v| > 3 m/s
+//   barriers   null, or what a street race has put up for its time (game/races/props.js): { hit(q) -> { n, keep, severity } },
+//     asked by ram like the fences
 //   spawn, spawnYaw (on foot: the kerb across from the "pixel" tower on vul. Serzhanta Zhuzhomy), carSpawn, carSpawnYaw
 //     (the right-hand lane next to it), viewpoints { street: { pos, target, subject } }
 //   streetsAt(x, z) -> { type: 'street' | 'sidewalk' }
@@ -483,7 +485,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   }
 
   const world = {
-    lampLight,
+    lampLight, barriers: null,
     // the player's headlights: where the car stands, its heading (rad) and how high it flies (their light is lost up there)
     setHeadlights(p, yaw, alt = 0) { const s = Math.sin(yaw), c = Math.cos(yaw); Object.assign(own, { x: p.x + s * 2.6, y: p.y, z: p.z + c * 2.6, fx: s, fz: c, power: BEAM * Math.max(0, 1 - alt / 18) }); },
     raycast: (o, d, max) => collision.raycast(o, d, max),
@@ -497,8 +499,8 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
       const r = traffic?.sim?.ram ? traffic.sim.ram(q) : ramZero();
       const tb = treeBreak.hit(q);
       if (tb.n) { r.dv.x -= q.v.x * (1 - tb.keep); r.dv.z -= q.v.z * (1 - tb.keep); r.trees = tb.n; r.severity = Math.max(r.severity, 0.35); }
-      const fb = fences?.hit(q);
-      if (fb?.n) { r.dv.x -= q.v.x * (1 - fb.keep); r.dv.z -= q.v.z * (1 - fb.keep); r.fences = fb.n; r.severity = Math.max(r.severity, fb.severity); }
+      const bar = (b) => { if (b?.n) { r.dv.x -= q.v.x * (1 - b.keep); r.dv.z -= q.v.z * (1 - b.keep); r.fences = (r.fences ?? 0) + b.n; r.severity = Math.max(r.severity, b.severity); } };
+      bar(fences?.hit(q)); bar(world.barriers?.hit(q));
       // a car standing next to someone never runs them over
       r.people = people?.hitBox && Math.hypot(q.v.x, q.v.y, q.v.z) > 3
         ? people.hitBox({ x: q.x, z: q.z, fx: q.fx, fz: q.fz, hl: q.hl, hw: q.hw, y0: q.y, y1: q.y + q.h, vx: q.v.x, vy: q.v.y, vz: q.v.z }) : 0;

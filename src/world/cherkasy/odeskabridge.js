@@ -15,14 +15,15 @@
 //     The deck spans the OSM bridge ways (the cross road's br chain) between the terrain heights at its ends:
 //     carriageway and walks in the ground material, lane paint, fascia beams, girders, piers between the streets and
 //     the track, blue railings, lamps. Collision as overpass.js (OVERHANG deck, kerbs, parapets, cap beams, columns).
-//     Under the deck the cross road's own ground strip turns to lawn (the two streets keep theirs) and its paint goes.
+//     Under the deck the cross road's own ground strip turns to lawn (the two streets keep theirs) and its paint goes;
+//     the streets' pavements, which its asphalt had covered there, go on as flush paved strips.
 //     deckAt(x, z) -> deck top | null for the lane network: the cross road's lanes ride the deck, none cross the
 //     track at grade (the rails draw no level crossing under an OSM bridge either).
 import * as THREE from 'three';
 import { MB } from '../../kit/mesh.js';
 import { DP } from '../materials.js';
 import { OVERHANG } from '../collision.js';
-import { ease, fin, along, crossing, frame, resurface, dropPaint, sboxer, barTex, topMesh, groundMat } from './bridgekit.js';
+import { ease, fin, along, crossing, frame, resurface, dropPaint, sboxer, barTex, topMesh, groundMat, cumulate, pointAt } from './bridgekit.js';
 import { SURF } from './ground.js';
 
 // the deck: the OSM bridge chain's ends (south-west, north-east), map metres; the south-west abutment stands 12 m
@@ -180,6 +181,19 @@ export function buildOdeskaBridge({ root, solids: S, heightAt, ground, detailMat
   const strip = (ta, tb, o, hw) => paint.face([P3(ta, o - hw, 0.012), P3(tb, o - hw, 0.012), P3(tb, o + hw, 0.012), P3(ta, o + hw, 0.012)], nUp);
   strip(tS + 0.5, tN - 0.5, 0, 0.075);
   for (const o of [-3.5, 3.5]) for (let t = tS + 1; t + 3 < tN; t += 9) strip(t, t + 3, o, 0.06);
+
+  // ---- the streets' pavements under it: the cross road's asphalt (7 m each side of the axis) lay over them there. Flush
+  // with the road, as the car drives there, and up to the real ones at either end; they cover the ragged edge of the lawn
+  for (const u of s.under) {
+    const cum = cumulate(u.L), s0 = crossing(u.L, D.P, D.at(D.L, 0)).s, STEP = 0.8;
+    for (const sg of [-1, 1]) {
+      const spot = (q, w) => { const [x, z, dx, dz] = pointAt(u.L, cum, q), o = sg * (u.hw + w), X = x - dz * o, Z = z + dx * o; return [X, g(X, Z) + 0.025 + 0.18 * ease(5.4, 7, Math.abs(D.to(X, Z)[1])), Z]; };
+      for (let q = s0 - 40; q < s0 + 40; q += STEP) {
+        const [x, , z] = spot(q + STEP / 2, 2); if (Math.abs(D.to(x, z)[1]) > 7.6) continue;
+        for (const [a, b, sf] of [[-0.1, 0.12, SURF.CURB], [0.12, 2.2, SURF.PAVERS], [2.2, 4.4, SURF.PAVERS]]) tq([spot(q, a), spot(q + STEP, a), spot(q + STEP, b), spot(q, b)], [0, 1, 0], sf);
+      }
+    }
+  }
 
   // ---- the ground under it: the cross road's own strip turns to lawn, the streets keep theirs
   const ROADS = new Set([SURF.ASPHALT, SURF.PAVERS, SURF.CURB]);

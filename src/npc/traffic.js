@@ -14,6 +14,12 @@
 //   sim.setDensity(k), sim.setPlayer(pos, vel|null, groundY), sim.setPeds(api with walkers[{ x, z, road }])
 //   sim.keepClear({ x, z, r } | null)   takes the moving cars within r of a spot off the road and starts none there until
 //     null (the opening flight: no queue behind the standing car when the camera lands)
+//   sim.closeRoads(test | null)   streets shut to the traffic (a race): test(x, z) -> bool, is the spot closed ground. No car
+//     starts, drives, turns or parks at the kerb where it is, nor on a lane that leads nowhere else; those there now are
+//     taken away, the rest of the street life goes on round them. null opens them again
+//   sim.setBlockers([{ x, z, ry, type, color? (0xrrggbb), seed? }] | null) -> records   vehicles put across a street (the
+//     race's barriers): parked ones that stand until the next call, hit and knocked like any other
+//   sim.clearWrecks()   takes the wrecks off the streets
 //   sim.addParkingSpots([[x, z, ry, y?], ...]) cars standing on the sites' car parks; grouped into 96 m cells, they
 //     stream in and out like the lots below
 //   sim.addParkingLots([{ x, z, r, spots: [[x, z, ry, y?], ...] | () => that }]) car parks streamed by distance: a lot
@@ -158,13 +164,33 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
   for (const L of links) { L.inRes = 0; for (const mv of L.out) { mv.cars = []; mv.res = 0; } }
 
   // ---- route choice: weighted pick over the lane's legal moves
+  let shut = null; // the lanes and turns closed for a race (closeRoads): a Set of both, null when all are open
   function choose(c, L) {
-    if (!L.out.length) return null;
-    let tot = 0;
-    for (const mv of L.out) tot += Math.max(0, route(c, L, mv));
+    let tot = 0, last = null;
+    for (const mv of L.out) if (!shut?.has(mv)) tot += Math.max(0, route(c, L, mv));
     let r = c.rng() * tot;
-    for (const mv of L.out) { r -= Math.max(0, route(c, L, mv)); if (r <= 0) return mv; }
-    return L.out[L.out.length - 1];
+    for (const mv of L.out) { if (shut?.has(mv)) continue; last = mv; r -= Math.max(0, route(c, L, mv)); if (r <= 0) return mv; }
+    return last;
+  }
+  function closeRoads(test = null) {
+    shut = null;
+    if (test) {
+      const S = new Set(), pt = {}, queue = [];
+      const touches = (len, at) => { for (let s = 0; ; s = Math.min(len, s + 3)) { at(s); if (test(pt.x, pt.z)) return true; if (s >= len) return false; } };
+      const shutLane = (L) => { S.add(L); queue.push(L); };
+      for (const L of links) if (touches(L.len, (s) => { pt.x = L.ax + L.dx * s; pt.z = L.az + L.dz * s; })) shutLane(L);
+      for (const L of links) for (const mv of L.out) if (!S.has(mv.link) && touches(mv.path.len, (s) => pathAt(mv.path, s, pt))) S.add(mv);
+      const noWay = (L) => !S.has(L) && L.out.length > 0 && L.out.every((mv) => S.has(mv) || S.has(mv.link));
+      for (const L of links) if (noWay(L)) shutLane(L);
+      while (queue.length) for (const mv of nodes[queue.pop().from].moves) { if (noWay(mv.from)) shutLane(mv.from); } // and the lanes that only led there
+      for (const L of S) if (L.out) for (const mv of nodes[L.from].moves) if (mv.link === L) S.add(mv);
+      shut = S;
+      for (const c of live.slice()) {
+        if (shut.has(c.L) || c.mv && shut.has(c.mv)) retire(c, false);
+        else if (c.next && shut.has(c.next)) { release(c); c.next = choose(c, c.L); }
+      }
+    }
+    refreshT = 0;
   }
 
   // ---- streaming
@@ -175,6 +201,7 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
   const tmpLinks = [];
   function refreshActive(cx, cz) {
     net.linksNear(cx, cz, radius, tmpLinks);
+    if (shut) { let w = 0; for (const L of tmpLinks) if (!shut.has(L)) tmpLinks[w++] = L; tmpLinks.length = w; }
     const next = new Set(tmpLinks);
     for (const L of active) if (!next.has(L) && L.parked) dropParked(L);
     active = tmpLinks.slice(); activeW.length = 0; activeSum = 0;
@@ -334,6 +361,22 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
         if (!wreckOn(sp)) fillSpot(sp); // counts itself in parkedLot
       }
     }
+  }
+
+  // ---- vehicles that bar a street (setBlockers)
+  let blockers = [];
+  function setBlockers(list = null) {
+    for (const c of blockers) if (!c._gone) { c._gone = true; removeFrom(parkedCars, c); }
+    blockers = (list ?? []).map((b, i) => {
+      const c = makeCar(lotLink, 0, b.seed ?? 77003 + i * 131), T = VTYPES[b.type] ?? VTYPES.sedan;
+      Object.assign(c, { L: null, parked: true, v: 0, tag: 0, type: VTYPES[b.type] ? b.type : 'sedan', len: T.len, wid: T.wid, h: T.h, x: b.x, z: b.z, ry: b.ry, fx: Math.cos(b.ry), fz: -Math.sin(b.ry) });
+      if (b.color !== undefined) c.color = lin(b.color);
+      const hb = c.len * 0.36, yf = heightAt(c.x + c.fx * hb, c.z + c.fz * hb), yr = heightAt(c.x - c.fx * hb, c.z - c.fz * hb); // (they stand on slopes too)
+      c.y = (yf + yr) / 2 || 0; c.pitch = Math.atan2(yf - yr, 2 * hb) || 0;
+      parkedCars.push(c);
+      return c;
+    });
+    return blockers;
   }
 
   // ---- junction entry (and two lanes becoming one): conflicts, priority (main roads and straight moves first, then first
@@ -656,6 +699,7 @@ export function createTrafficSimulation({ scene = null, net, models = null, phas
       if (Number.isFinite(gy)) player.gy = gy;
     },
     setPeds(p) { peds = p || null; },
+    closeRoads, setBlockers, clearWrecks: () => W.clear(),
     collideDynamic,
     ram: (q) => W.ram(q),
     knock: (c, dv, spin) => W.knock(c, dv, spin),

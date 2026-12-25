@@ -24,13 +24,13 @@
 //     pick is the game's (qualityBy 'auto') ui/perfhint.js steps it down by itself when the game stays slow.
 //   startGame({ container, overlay? }) -> Promise<ctx>   the game page: world (Cherkasy, or the test world with ?testworld
 //     or when src/world/cherkasy/city.js is absent), the car, HUD and missions as systems (car -> traffic player sync ->
-//     world.update(dt, camera) -> missions -> partners -> explore -> quests -> audio -> perf -> hud -> photo). ctx gains { world, car, hud, missions, partners, explore, garage, quests, audio, perf, photo, fly }.
+//     world.update(dt, camera) -> missions -> races -> partners -> explore + quests -> audio -> perf -> hud -> photo). ctx gains { world, car, hud, missions, partners, explore, garage, quests, races, audio, perf, photo, fly }.
 //     In the photographic look the start is a flight from the loading screen's still of the city down to the car
 //     (ui/flyin.js; ?nofly: none): the car, the missions and the HUD wait for it.
 //     P (or the HUD's camera chip) opens the photo mode (ui/photomode.js: ctx.frozen, a free camera, the HUD hidden,
 //     a watermarked PNG to save or share); not over the map, the quest book or the Roadster's news card.
 //     V switches the car (game/garage.js: the Cybertruck or the Roadster, both from the start); the Roadster's one-time news card (ui/roadsternews.js) follows the consent card. M opens the city map
-//     (hud.map) and K the quest book (game/quests.js); either pauses the game until it closes. The loading screen carries the consent card (ui/consent.js): the
+//     (hud.map), K the quest book (game/quests.js) and L the race menu (game/races.js); each pauses the game until it closes. The loading screen carries the consent card (ui/consent.js): the
 //     loop starts once it is accepted, at once for a returning player. window.__game = ctx;
 //     window.tick(n, dt = 1/60) steps n fixed frames with the real-time loop paused (ctx.start() resumes). ?paused
 //     starts without the loop. In the city the car's last safe spot (on a street) is saved to localStorage every 10 s
@@ -69,6 +69,7 @@ import { showRoadsterNews } from './ui/roadsternews.js';
 import { showSoftwareWarning } from './ui/softwarewarn.js';
 import './ui/softwarewarn.css'; // here, not in softwarewarn.js: node tests import the module without a css loader
 import { createQuests } from './game/quests.js';
+import { createRaces } from './game/races.js';
 import { roadSpotNear } from './game/placeat.js';
 import { botLink, worldXZ } from './ui/botlink.js';
 import { createTestWorld } from './game/testworld.js';
@@ -304,14 +305,18 @@ export async function startGame({ container = document.getElementById('app') || 
   const carQuality = () => car.setDetail(ctx.graphics.of('detail'));
   carQuality(); ctx.events.on('quality', carQuality);
   const missions = createMissions({ world, player: car, hud, scene, input });
-  const partners = createPartners({ world, player: car, scene, isBlocked: () => hud.map.isOpen });
+  const partners = createPartners({ world, player: car, scene, isBlocked: () => hud.map.isOpen || !!ctx.races?.active });
   const explore = createExplore({ world, player: car, hud, reward: (n) => missions.addMoney(n) });
   const garage = createGarage({ car, hud });
-  hud.onCar = () => garage.toggle();
+  hud.onCar = () => { if (!racing()) garage.toggle(); };
   const quests = createQuests({ world, player: car, scene, hud, reward: (n) => missions.addMoney(n) });
   hud.getZones = () => quests.zones();
   const audio = createGameAudio({ car, camera, world, daylight: ctx.daylight, silent: params.has('nosound') });
-  Object.assign(ctx, { car, player: car, hud, missions, partners, explore, garage, quests, audio }); // player: the name the city polls for the traffic
+  // the city races (L): the menu pauses the game like the map; a race has the streets, V, B and the missions' keys to itself
+  const races = createRaces({ world, player: car, hud, input, scene, renderer, camera, garage, missions, reward: (n) => missions.addMoney(n),
+    isBlocked: () => !!news?.isOpen || !!warn?.isOpen || fly.active || !!missions.active || !!partners.near, cut: () => ctx.post.resetHistory(), onStart: () => quests.hideCard() });
+  const racing = () => !!races?.active;
+  Object.assign(ctx, { car, player: car, hud, missions, partners, explore, garage, quests, races, audio }); // player: the name the city polls for the traffic
 
   // resume where the last session ended. The saved spot is the car's last safe point (on a street, slow, dry), not the
   // raw position, so a save taken mid-flight or in the river still restarts on a road.
@@ -349,11 +354,12 @@ export async function startGame({ container = document.getElementById('app') || 
   input.bind('home', ['KeyB', 'Home']);
   input.bind('car', ['KeyV']);
   // a stuck car: back to the city's start spot (the saved position moves with it, so a reload does not undo it)
-  const goHome = () => { car.home(); if (inCity) savePos(); };
+  const goHome = () => { if (racing()) { races.respawn(); return; } car.home(); if (inCity) savePos(); };
   hud.onHome = goHome;
   // the big map's teleport (paying partners only): the road beside it, the building on the passenger side; a
   // running mission carries on. The street from the note ("вул. Хрещатик, 235", "Оренда офісів · Надпільна, 252").
   hud.onGo = (p) => {
+    if (racing()) { hud.map.close(); return; } // not out of a race
     const road = String(p.note || '').split('·').pop().split(',')[0].trim();
     const spot = map && roadSpotNear(map, p.x, p.z, { road });
     if (!spot) { console.warn('[main] teleport: no road near', p.id); return; }
@@ -363,7 +369,7 @@ export async function startGame({ container = document.getElementById('app') || 
   input.bind('radio', ['KeyQ']);
   input.bind('radioNext', ['KeyE']);
   audio.radio.onChange = (st) => hud.setRadio(st);
-  hud.onMissions = () => missions.toggle();
+  hud.onMissions = () => { if (!racing()) missions.toggle(); };
   hud.onRadio = () => audio.radio.toggle();
   hud.onRadioNext = () => audio.radio.next();
   // a sustained low frame rate offers G (simpler graphics) at the bottom; while it does, G takes that step, otherwise it opens the graphics panel
@@ -388,7 +394,7 @@ export async function startGame({ container = document.getElementById('app') || 
   ctx.events.on('graphics', () => gfx.refresh()); // a group that waits for the next load
   // the photo mode (P): the world freezes, the HUD hides, a free camera; Esc / P back to the car's camera
   const photo = createPhotoMode({ ctx, world, camera, input, renderer, post: ctx.post,
-    canOpen: () => !hud.map.isOpen && !quests.isOpen && !news?.isOpen && !warn?.isOpen && !fly.active });
+    canOpen: () => !hud.map.isOpen && !quests.isOpen && !news?.isOpen && !warn?.isOpen && !fly.active && !races?.busy });
   ctx.photo = photo;
   hud.onPhoto = () => photo.open();
   const sim = () => world.life?.traffic;
@@ -408,22 +414,22 @@ export async function startGame({ container = document.getElementById('app') || 
   }, 'trafficPlayer');
   ctx.addSystem((dt) => world.update?.(dt, camera), 'world');
   ctx.addSystem((dt) => { if (!news?.isOpen && !warn?.isOpen && !fly.active) missions.update(dt); }, 'missions'); // (no call, and no countdown, while a card or the opening flight holds the car)
+  ctx.addSystem((dt) => { if (!fly.active) races?.update(dt); }, 'races');
   ctx.addSystem((dt) => partners.update(dt), 'partners');
-  ctx.addSystem((dt) => explore.update(dt), 'explore');
-  ctx.addSystem((dt) => quests.update(dt), 'quests');
+  ctx.addSystem((dt) => { if (racing()) return; explore.update(dt); quests.update(dt); }, 'quests'); // (nothing to find while a race is on)
   ctx.addSystem((dt) => audio.update(dt), 'audio');
   ctx.addSystem(() => { if (fly.active) return; if (input.pressed('simpler')) { if (perf.shown === 'offer') perf.cycle(); else gfx.toggle(); } perf.update(); gfx.update(); }, 'perf');
   let quiet = false;
   ctx.addSystem((dt) => {
     if (fly.active) return; // the opening flight: the HUD is hidden and any key only hurries it
     const shooting = photo.isOpen; // the photo mode has its own keys (photo.update, the next system)
-    if (input.pressed('quests') && !hud.map.isOpen && !shooting) { quests.toggle(); if (quests.isOpen) input.unlock(); } // the quest book wants the mouse
+    if (input.pressed('quests') && !hud.map.isOpen && !shooting && !racing()) { quests.toggle(); if (quests.isOpen) input.unlock(); } // the quest book wants the mouse
     if (input.pressed('map') && !quests.isOpen && !shooting) { hud.map.toggle(); if (hud.map.isOpen) input.unlock(); } // the map wants the mouse
     if (!hud.map.isOpen && !quests.isOpen && !shooting) {
       if (input.pressed('help')) hud.toggleHelp();
       if (input.pressed('hudToggle')) hud.setVisible(!hud.visible);
       if (input.pressed('home')) goHome();
-      if (input.pressed('car')) garage.toggle();
+      if (input.pressed('car')) hud.onCar();
       if (input.pressed('radio')) audio.radio.toggle();
       if (input.pressed('radioNext')) audio.radio.next();
     }

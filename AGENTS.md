@@ -2,7 +2,7 @@
 
 Cherkasy Drive is an open-world driving and flying game set in the real city of Cherkasy, Ukraine. You drive a
 Cybertruck-style car that can also fly (or, switched with V at any time, a Roadster that leaps on cold gas). The city has traffic, pedestrians, landmarks along the Dnipro, and
-missions: couriers, taxi, chases and muggings. It is built with three.js r186 and Vite, as plain ES modules
+street races on ten circuits, a quest book, and missions a player can switch on: couriers, taxi, chases and muggings. It is built with three.js r186 and Vite, as plain ES modules
 without a framework. The code is open source under the GNU AGPL-3.0 (see `LICENSE`).
 
 ## Run
@@ -628,7 +628,8 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     way (`tests/traffic.test.mjs` checks every frame of two unseeded minutes): a new one starts only where everybody can
     still brake (`fits`), a car looks ahead through the bends to the next stop line (`leaderOf`), and two lanes becoming one
     give way as at a junction (`node.merge`). The car rams through `ram(q)`; car-park cars stream by lot through a
-    128 m grid at each 0.5 s refresh (`addParkingLots`, `setParkReach`). The signal posts step off the asphalt and clear of
+    128 m grid at each 0.5 s refresh (`addParkingLots`, `setParkReach`). A race shuts its streets with `closeRoads(test)` (the lanes and the
+    turns on them, and the lanes that only led there) and parks vehicles across others with `setBlockers(list)`. The signal posts step off the asphalt and clear of
     anything solid (`settlePosts` in `world/cherkasy/traffic.js`);
   - `people.js` and `people/` – procedural, GPU-animated pedestrians and pigeons; `people/area.js` keeps them inside
     `map.region`, near buildings or in parks (map.json's ways run on into the fields past the region);
@@ -680,8 +681,42 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     Черкас»: 20 lesser-known places with their stories). Progress lives in localStorage under `cherkasy.quests`;
     `tests/quests.test.mjs` checks the data (inside the map, near a road, a source, no em-dashes) and the logic.
     `tools/cherkasy/inregion.mjs lat lon` tells whether a point is inside the map and its nearest named road;
-  - `missions.js` – the dispatcher and the five mission types; fines; money is stored in localStorage under
-    `cherkasy.money`;
+  - `races.js` + `races/` – the city races (L, or the «🏁 Гонки» chip over the minimap): ten circuits on real streets, the
+    easiest first, five laps against the clock, the player's own ten best times per circuit and per car (localStorage
+    `cherkasy.races`: nothing goes online, no names). The circuits open one after another: a finished race, with either
+    car, opens the next one (`records.open(i)`; `passed` in the storage keeps it when a circuit is laid anew). Somebody
+    who has never raced gets a side card (on three starts at most) and begins with one trial lap on the first circuit.
+    `window.__races`; `tests/races.test.mjs`.
+    - `races/tracks.js` – what the player reads: the name (tied to the district), the streets in driving order from the
+      start line (the test holds them against the circuit), `about` how it drives, `story` a line on the place (from
+      research with sources: no claim without one, nothing tragic, no war).
+    - `races/line.js` – the circuit's geometry and the speed profile, pure functions the compiler, the game and the tests
+      share; `races/run.js` – the run (checkpoints in order, gaps to the best lap, missed / wrong way / off the road) and the
+      records, no three.js either.
+    - `races/props.js` – what stands on the streets for the race: the gantry with its lights, fences, flags and cheering
+      people at the start, an inflatable arch per checkpoint (it steps along the road where a leg would meet a tree or a pole)
+      with a curtain of light in the next one, arrow boards round the outside of a sharp turn, 150 / 100 / 50 m boards
+      before it, and what bars the side streets: a tyre wall with arrows straight on at a turn (the one solid), plastic
+      blocks, banner fences, cars, trucks and buses parked across. Up to a third of the side streets stay open, never one at
+      a turn. Because the city's streets are straight, chicanes stand on the long ones: two or three tyre walls from the left
+      and the right kerb by turns, a flag at each open end, a «змійка» sign before them. The driving line on the asphalt is green / yellow / red by the car's speed against the profile. Two merged
+      meshes and a few planes, built under the veil at the start and disposed after: a race costs the frame nothing
+      measurable. All but the tyre walls and the vehicles breaks (`world.barriers`, asked by `world.ram` like the fences).
+    - The controller's phases: `cover` (the veil comes down) → `settle` (`sim.closeRoads`, `people.closeRoads`, the props, the
+      car on the grid) → `grid` → `race` → `done` (the card) → `leave` (the veil again). A control override keeps the car on
+      the ground; R or B puts it back at the last checkpoint, so does the river; Backspace twice leaves. Missions, the
+      sights, the quest cards and the partners' rings wait (`missions.setHold`, `racing()` in `main.js`). The clock stands
+      while a menu or the map is open (the game is paused then).
+    - The circuits are `public/assets/cherkasy/map_races.json`, compiled by `node tools/cherkasy/build_tracks.mjs` from the
+      junction lists in `tools/cherkasy/tracks.mjs` (`streetgraph.mjs`: the street graph and the way between them). It
+      places the chicanes (`weave` there: a chicane per so many metres of straight, its barriers, the speed it asks for),
+      bends a racing line through the way and round them, places checkpoints (one behind every real turn and every chicane,
+      none farther than 330 m), chooses the barriers and scores the difficulty; `TRACKS` there and in `races/tracks.js` keep
+      that order. A changed line needs
+      a new `rev`: the old times of that circuit are dropped. Check a new circuit by driving it: `__races.start(id)` and an
+      autopilot through `input.poll`, one picture before and in every turn (what the ten went through).
+  - `missions.js` – the dispatcher and the five mission types; fines; off until the player switches them on (J, kept as
+    `cherkasy.missions`); money is stored in localStorage under `cherkasy.money`;
   - `testworld.js` – a small flat world for car tests.
 - `src/ui/flyin.js` – the opening of the photographic look (the painted one starts at the car): the loading screen shows a still of the city from the air (`public/assets/look/opening.webp`, shot
   in the game at `fly.pose(0)`; `index.html #loading .open`, plain CSS), then the live camera takes the same framing over and
@@ -727,7 +762,13 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     yellow arrow on its rim. A click on a paying partner asks
     "Переміститись сюди?" and moves the car to the road beside it (`hud.onGo` in `main.js`, missions carry on; the
     site stays in its ring in the world); only paid placements are teleport targets – sights and improved objects are reached by driving.
+    A 🏁 marks each race circuit's start line (the «Гонки» layer; hovering shows the circuit, a click opens the race menu), and
+    `open({ race, pad })` is that menu's own map: streets and circuits only.
     The game pauses while it is open (`ctx.paused`: only systems added with `{ always: true }` run, nothing renders).
+- `src/ui/racemenu.js`, `racehud.js` and `races.css` – the race menu (the list by difficulty, the circuit's card with the
+  car switch and the player's times, the big map between them), the race's readouts (lap, clock, gap at a checkpoint, the
+  next turn with its street, warnings, countdown), the finish card, the veil and the invitation. The cards own the keys
+  while they are up; `.hud.racing` hides the chips a race has no use for.
 - `src/ui/photomode.js` and `photomode.css` – the photo mode (P, or the camera chip after "Бот"; not over the big map,
   the quest book or the news card): `ctx.frozen` stops every system but the `always` ones and the clock (no daylight,
   traffic, people, car, wrecks, movers, water or fountains; the clouds hold), yet the frame keeps rendering; the world
@@ -786,6 +827,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   - Three more data files hang off the map and are not rebuilt by `build_map.mjs`. After a map rebuild run them in this
     order, each reads the one before: `build_fences.mjs` (`map_fences.json`), `build_street.mjs` (`map_street.json`;
     needs `raw/street.json` from `fetch_osm.mjs street`), `build_hedges.mjs` (`src/world/cherkasy/hedges_data.js`).
+    `build_tracks.mjs` (`map_races.json`, the race circuits) reads only the map: run it too, then `tests/races.test.mjs`.
 - `public/assets/vehicles/*.glb` – generated by `tools/blender/cars_small.py` and `cars_big.py`.
   - Mesh naming is `type`, `type_l1`, `type_l2`.
   - `uv1.x` holds the part id and `COLOR_0` holds the baked AO.
@@ -831,13 +873,13 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   - `?mobile` / `?desktop` – force the phone map page or the game (`src/mapview.js`).
   - `?softwarn` – dev builds only: shows the software-rendering card (`ui/softwarewarn.js`).
 - Handles: `window.__game` (ctx with `world`, `car`, `hud` (`hud.map`, `hud.painter`), `missions`, `garage`, `perf`, `photo`), `window.__car`,
-  `window.__missions`, `window.__cherkasyTraffic`, `window.__cherkasyPeds`.
+  `window.__missions`, `window.__races`, `window.__cherkasyTraffic`, `window.__cherkasyPeds`.
 - `window.tick(n, dt)` pauses the loop, steps n frames deterministically and returns a snapshot.
   `__game.start()` resumes the loop. Use this for scripted checks.
 - In the game: M opens the city map (Esc or M closes it), H (or the always-visible H chip) shows the controls card –
   every key, grouped; add new keys to `HELP` in `hud.js` –, F2 hides the HUD, T jumps to a time of day (morning, midday, evening – the clock runs on from there, a day per hour, and skips the night; the evening has the lights on: windows, lamps, signs, car lights, from `daylight.state.lamps`),
   V switches between the Cybertruck and the Roadster (any time; `cherkasy.car` keeps the choice), Q turns the radio on / off and E skips a track, F honks the horn (people in a cone ahead dash off to the sides), G (or the «Графіка» chip) opens the graphics panel
-  (four levels, eight groups of settings, the frame rate), F9 cycles the levels, B (or Home, or the "На старт" chip) takes a stuck car back to the start, N skips a mission call, J (or the «Місії» chip over the minimap) turns the missions off and on – just driving, no calls; kept as `cherkasy.missions` –, K opens the quest book, O opens a partner's site inside its ring, P opens the photo mode (a frozen world, a free camera, Enter shoots, P / Esc back), Enter retries after a failure, and Backspace abandons a mission.
+  (four levels, eight groups of settings, the frame rate), F9 cycles the levels, B (or Home, or the "На старт" chip) takes a stuck car back to the start, N skips a mission call, L (or the «🏁 Гонки» chip) opens the race menu – in a race it pauses –, J (or the «Місії» chip over the minimap) turns the missions on and off (off by default: just driving, no calls; kept as `cherkasy.missions`), K opens the quest book, O opens a partner's site inside its ring, P opens the photo mode (a frozen world, a free camera, Enter shoots, P / Esc back), Enter retries after a failure, and Backspace abandons a mission.
 - Chrome gives hidden tabs no animation frames, so a background tab looks frozen. Keep the tab in front, or use
   `tick()`.
 - Reversed depth buffer: use `decalBias()` from `render/renderer.js` for decals and road markings, never

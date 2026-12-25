@@ -585,12 +585,12 @@ export function buildStreet({ scene, data, map, heightAt, ground = null, solids 
     cache[0].delete(cell); cache[1].delete(cell); // (a cell's arrays are rebuilt without it, if they were made already)
     if (hs) { const a = glowGeo.attributes.size; for (const h of hs) { a.array[h] = 0; lampLight?.setPower(h, 0); poolCache.delete(cellOf(H[h * 5], H[h * 5 + 2])); } a.needsUpdate = true; }
   }
-  // inside a static solid that is not a pole of ours or a tree trunk
-  const inSolid = solids?.solidAt ? (x, y, z) => { const id = solids.solidAt(x, y, z); if (id < 0) return false; const k = solids.kindOf(id); return k !== 'pole' && k !== 'tree'; } : null;
+  // inside a static solid that is not a pole of ours, a tree trunk or a barrier of a street race (game/races/props.js: gone after it)
+  const inSolid = solids?.solidAt ? (x, y, z) => { const id = solids.solidAt(x, y, z); if (id < 0) return false; const k = solids.kindOf(id); return k !== 'pole' && k !== 'tree' && k !== 'race'; } : null;
   // which solid of somebody else's a point is in: 'fence' for a wall (a fence, a site's wall), 'solid' for anything
   // else, null for none – our poles, shelters and container sites and the tree trunks do not count
   const ownWalls = new Set(); for (let i = 0; i < N; i++) if (P.kind[i] >= 6 && P.solid[i] >= 0) ownWalls.add(P.solid[i]);
-  const foreign = (x, y, z) => { const id = solids.solidAt(x, y, z); if (id < 0) return null; const k = solids.kindOf(id); return k === 'pole' || k === 'tree' || ownWalls.has(id) ? null : k === 'wall' ? 'fence' : 'solid'; };
+  const foreign = (x, y, z) => { const id = solids.solidAt(x, y, z); if (id < 0) return null; const k = solids.kindOf(id); return k === 'pole' || k === 'tree' || k === 'race' || ownWalls.has(id) ? null : k === 'wall' ? 'fence' : 'solid'; };
   // does one cross what the prop stands on: its outline on the ground (0.06 m out, so its own box is not asked), a
   // point every 0.15 m – a fence is 0.18 m thick. Near the ground (knee and waist height) only a wall counts: kerbs,
   // steps and a site's paved terrace are solids too, and a prop may stand on those. At 1.5 m up a post is asked for
