@@ -384,10 +384,10 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
     assert.match((await news.daily({ now: at(21, '2026-10-01') })).skip, /nothing for players in 2 commits \(openai\)/);
     assert.equal(JSON.parse(f.files.get('news/cursor.json')).sha, 'b2');
     head = 'c1'; commits = [{ sha: 'c1', message: 'Hand-build the market' }];
-    answers = [new Error('HTTP 500'), '🗞 <b>Що нового</b>\n\n🏛 Ринок — як справжній, і з\'явився дах.'];
+    answers = [new Error('HTTP 500'), '🗞 <b>Що нового</b>\n\n🏛 Ри\u0301нок — як справжній, і з\'явився дах.'];
     const r = await news.daily({ now: at(21, '2026-10-02') });
     assert.deepEqual([r.writer, r.sent, r.dropped, r.sha], ['deepseek', 2, 1, 'c1']);
-    assert.equal(r.text, '🗞 <b>Що нового</b>\n\n🏛 Ринок – як справжній, і з’явився дах.'); // no em-dash, a real apostrophe
+    assert.equal(r.text, '🗞 <b>Що нового</b>\n\n🏛 Ринок – як справжній, і з’явився дах.'); // no em-dash, no stress mark, a real apostrophe
     assert.deepEqual(asked, ['u1/chat/completions', 'u1/chat/completions', 'u2/chat/completions']); // the NONE run, then u1 fails, u2 writes
     assert.ok(!f.files.has('subs/13.json')); // blocked the bot: unsubscribed
     assert.equal(JSON.parse(f.files.get('news/last.json')).day, '2026-10-02');
