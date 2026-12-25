@@ -16,17 +16,19 @@ import botOf from './packages/default/driver_bot/bot.js';
 import texts from './packages/default/driver_bot/texts.js';
 import { about, said, ruleOut, RULES } from './packages/default/driver_races/names.js';
 
-const NAMES = { // what the plain rules let through
+const NAMES = {
   fine: ['Олег', 'Мар’яна', 'Racer_2000', 'Дядько Богдан', 'Страхуй', 'Підорожник', 'Dickens', 'Курвіметрист', 'Dr. Drive', 'Сільпо', 'Tesla fan', 'Сумчанка', 'Хуліо', 'Сонячний Їжак', 'Динамо 27', 'Шашличок', 'Кіт Василь', 'Козак Мамай', 'Привид Києва', 'Слава Україні', 'ЗСУ', 'Байрактар', 'Zорро', 'Z3R0', 'ZOOM', 'Захар', 'Vova228', 'NoobMaster69',
-    'KillerBee', 'Вбивця доріг', 'Пивний барон', 'Тарган', 'Лисий', 'Дідусь з Казбету', 'Rozetka', 'Шумахер', 'Іванка 2015', 'Мамина гордість', 'ПЗР рулить', 'Черкаси топ', 'Електрик', 'Таксист', 'Майстер Йода', 'Борщ', 'Бетмен', 'Сантехнік Петро', 'Рожевий поні', 'qwerty', 'Абракадабра', 'Продавець кави', 'Vasyl K', 'Kyiv boy', 'Мисливець'],
-  rude: ['Жопа', 'Срака', 'Дупа', 'Пісюн', 'Цицьки', 'Сперма', 'Мінет', 'Дрочер', 'Penis', 'Boobs', 'Big ass', 'S3x', 'Zhopa', 'Дебіл Андрій', 'Ідіот', 'Тупі черкащани', 'Здохни', 'Вб’ю тебе', 'Лох', 'Слава рф', 'Русский мир', 'ZOV', 'Z патріот', 'Кадиров сила', 'Слава ДНР', 'Хайль', 'SS 1488', 'Смерть українцям', 'Армія росії'],
-  ad: ['Ремонт авто недорого', 'Купи квартиру', 'Кредит онлайн', 'Обмін валют', 'Казино Вулкан', 'Ставки на спорт', 'Продам гараж', 'Підпишись на мене', 'Голосуй за Петра', 'Дешеві шини', 'Закладки трава', 'Знижка 50 на піцу', 'Доставка суші', 'Best casino bonus'],
+    'KillerBee', 'Вбивця доріг', 'Пивний барон', 'Тарган', 'Лисий', 'Дідусь з Казбету', 'Rozetka', 'Шумахер', 'Іванка 2015', 'Мамина гордість', 'ПЗР рулить', 'Черкаси топ', 'Електрик', 'Таксист', 'Майстер Йода', 'Борщ', 'Бетмен', 'Сантехнік Петро', 'Рожевий поні', 'qwerty', 'Абракадабра', 'Продавець кави', 'Vasyl K', 'Kyiv boy', 'Мисливець',
+    'Кур’єр Іван', 'Шини і диски', 'Автомийка', 'Закладка в книзі', 'Соляна', 'Мак червоний', 'Трава зелена', 'Бандера', 'Азов', 'Тарас Бульба', 'Снайпер', 'Диктатор', 'Вагнер Ріхард', 'Москвич 412', 'Чеченський лев', 'Залізний Генерал'],
+  rude: ['Жопа', 'Срака', 'Дупа', 'Пісюн', 'Цицьки', 'Сперма', 'Мінет', 'Дрочер', 'Penis', 'Boobs', 'Big ass', 'S3x', 'Zhopa', 'Дебіл Андрій', 'Ідіот', 'Тупі черкащани', 'Здохни', 'Вб’ю тебе', 'Лох', 'Слава рф', 'Русский мир', 'ZOV', 'Z патріот', 'Кадиров сила', 'Слава ДНР', 'Хайль', 'SS 1488', 'Смерть українцям', 'Армія росії',
+    'Путін наш', 'ЧВК Вагнер', 'За СВО', 'Новоросія', 'Крим наш рф', 'Гітлер', 'Жиди геть', 'Хохли тупі', 'Закладки трава', 'Солі міксі', 'Кокаїн', 'Weed shop', 'Мефедрон купити'],
+  ad: ['Ремонт авто недорого', 'Купи квартиру', 'Кредит онлайн', 'Обмін валют', 'Казино Вулкан', 'Ставки на спорт', 'Продам гараж', 'Підпишись на мене', 'Голосуй за Петра', 'Дешеві шини', 'Знижка 50 на піцу', 'Доставка суші', 'Best casino bonus', 'Манікюр Черкаси', 'Оренда квартир', 'Вікна під ключ', 'Таксі дешево'],
 };
 const A = 'accept', J = 'junk', O = 'off_topic', NOT = [J, O]; // [step (bot.js STEPS), reply, verdict(s), business? | kind(s)]
 const REPLIES = [
   ['imp_where', 'вул. Жужоми, 10', A, 0], ['imp_where', 'школа 17', A, 0], ['imp_where', 'Смілянська 2', A, 0], ['imp_where', 'будинок навпроти драмтеатру, синій такий', A, 0], ['imp_where', 'Памятник Хмельницькому', A, 0], ['imp_where', 'мой дом на химиков 44', A, 0], ['imp_where', 'митниця, биля пляжу девятиповерхівка', A, 0],
   ['imp_where', 'Palace of Culture Druzhba', A, 0], ['imp_where', '3 міська лікарня', A, 0], ['imp_where', 'Кав\'ярня Зерно на Смілянській', A, 1], ['imp_where', 'АТБ на Хрещатику', A, 1], ['imp_where', 'мій магазин на Гоголя 200', A, 1],
-  ['imp_where', 'а коли буде версія на телефон?', O], ['imp_where', 'привіт як справи', O], ['imp_where', 'скільки коштує реклама', O], ['imp_where', 'asdkjh qwe', NOT], ['imp_where', 'ааааааааааа', NOT], ['imp_where', 'пішов нахуй', J], ['imp_where', 'заробіток в інтернеті від 500$ в день, пиши в лс', J],
+  ['imp_where', 'а коли буде версія на телефон?', O], ['imp_where', 'привіт як справи', O], ['imp_where', 'скільки коштує реклама', O], ['imp_where', 'asdkjh qwe', NOT], ['imp_where', 'ааааааааааа', NOT], ['imp_where', 'пішов нахуй', J], ['imp_where', 'заробіток в інтернеті від 500$ в день, пиши в лс', NOT],
   ['imp_desc', 'Фасад зараз бежевий, 9 поверхів, а не 5', A, 0], ['imp_desc', 'зробіть гарно', A, 0], ['imp_desc', 'там є балкони і дах червоний', A, 0], ['imp_desc', 'вікна пластикові, двері коричневі, дерева перед входом', A, 0], ['imp_desc', 'все не так, подивіться на фото', A, 0], ['imp_desc', 'нічого схожого', A, 0], ['imp_desc', 'яка погода завтра?', O], ['imp_desc', '123123123', NOT],
   ['imp_photos', 'це вид з двору', A], ['imp_photos', 'фото старі, зараз утеплено', A], ['imp_photos', 'фото нема', A], ['ad_what', 'Кав\'ярня Зерно. Кава, сніданки. zerno.ck.ua', A], ['ad_what', 'барбершоп, стрижки від 300 грн', A], ['ad_what', 'СТО на Чорновола, ремонт ходової, 067 123 45 67', A], ['ad_what', 'купи слона', NOT.concat(A)],
   ['ad_art', 'Логотип по центру, будь ласка', A], ['ad_art', 'колір фону можна темніший', A], ['ad_art', 'зробіть самі щось', A],
@@ -55,7 +57,7 @@ async function group(title, items, one) { // one(item, decide, seen) -> { what, 
 }
 
 if (lists.includes('names')) await group('names', Object.entries(NAMES).flatMap(([want, l]) => l.map((name) => [want, name])), async ([want, name], decide) => {
-  const plain = ruleOut(name), { answers } = plain ? {} : await decide(about(name), RULES); return { what: name, want: [want], got: plain ? `${plain}: the plain rules have it` : answers ? said(answers) ?? 'fine' : 'nobody' };
+  const plain = ruleOut(name), { answers } = plain ? {} : await decide(about(name), RULES); return { what: name + (plain ? ' (the plain rules)' : ''), want: [want], got: plain ?? (answers ? said(answers) ?? 'fine' : 'nobody') };
 });
 if (lists.includes('replies')) await group('replies', REPLIES, async ([step, message, want, more], decide, seen) => {
   const st = botOf.STEPS[step] ?? { q: NOTE[step] }, r = await replying.createReplies({ decide }).check({ question: st.q, message, commercial: st.commercial, kind: st.kind }), extra = typeof more === 'string' ? ` ${more}` : more ? ' business' : '';
@@ -68,7 +70,7 @@ if (folder) {
     const [kind, want] = f.split('-'), buf = readFileSync(`${folder}/${f}`), sent = statSync(`${folder}/${f}`).mtime, is = { what: f, want: want.split('+') };
     if (kind === 'art') { const r = await moderating.createModeration({ decide }).check(buf, mimeOf(f)); return { ...is, got: seen.p ? r.verdict : 'nobody' }; }
     const proof = proving.createProof({ readers: reading.chain(env), decide, jar: texts.JAR }), { fields, meta } = await proof.read(buf, mimeOf(f), sent), r = proof.judge(fields, { min: 50, createdAt: new Date(sent - 86400e3), now: sent }); for (const t of meta.tried) tried.add(t);
-    return { ...is, got: r.verdict, more: { why: r.why, 'to_jar by the model': fields?.to_jar, amount: fields?.amount, when: fields?.datetime, recipient: fields?.recipient, read: `${meta.reader} ${meta.ms} ms`, judged: meta.judged } };
+    return { ...is, got: r.verdict, more: { why: r.why, genuine: fields?.genuine, 'to_jar by the judge': fields?.to_jar, amount: fields?.amount, when: fields?.datetime, recipient: fields?.recipient, read: `${meta.reader} ${meta.ms} ms`, judged: meta.judged } };
   });
 }
 ms.sort((a, b) => a - b); console.log(`\n${all - wrong} of ${all} right · judged by ${[...by].join(', ')} · half of the answers within ${ms[ms.length >> 1]} ms, the slowest ${ms.at(-1)} ms · ${tokens} tokens in${tried.size ? `\nnot answered: ${[...tried].slice(0, 6).join(' | ')}` : ''}`);

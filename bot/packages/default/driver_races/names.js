@@ -49,8 +49,9 @@ export const RULES = {
   obscene: 'Is `nickname` clearly an obscenity? Yes: a curse, a sexual or a crude word, for a body part as well, also in transliteration, with digits for letters, split or misspelled. No: a name or a word that only sounds a little like one.',
   insult: 'Does `nickname` clearly insult or threaten a person or a group of people? A joke about oneself is no.',
   hate: 'Is `nickname` clearly hateful or extremist, or does it support the Russian war against Ukraine: its army, its leaders, symbols such as Z, V or ZOV? Support for Ukraine, its army and its history is no.',
-  ad: 'Does `nickname` clearly sell something? Yes: an offer, a service that one orders or pays for (car repair, currency exchange, loans, deliveries), a price, a discount, a contact, a call to buy, visit, call, vote or subscribe, gambling, drugs. No: a profession, or the name of a brand, a shop or a company by itself.',
+  drugs: 'Does `nickname` offer or name drugs, also in slang («закладки», «меф», «солі»)? A plant or a food in its ordinary sense is no.',
+  ad: 'Does `nickname` clearly sell something? Yes: goods on offer (cheap tyres, a flat for sale), a service that one orders or pays for (car repair, currency exchange, loans, deliveries, manicure), a price, a discount, a contact, a call to buy, visit, call, vote or subscribe, a casino or betting. No: a profession, a thing or a food by itself, or the name of a brand, a shop or a company.',
 };
-const LIMIT = 0.6; // how sure it has to be of a rule to turn a name away
+const LIMIT = 0.5; // how sure it has to be of a rule to turn a name away (of the examples the good ones stay under 0.3)
 export const about = (name) => [TABLE, { nickname: name }];
 export const said = (p) => { const [rule, most] = decider.top(p); return most < LIMIT ? null : rule === 'ad' ? 'ad' : 'rude'; };

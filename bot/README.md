@@ -38,19 +38,18 @@ There is no payment processing.
      - Images go in as images. For a PDF, its text layer is pulled out in the function (`unpdf`) and sent as text.
      - The issue comment records which model read it, the time, the tokens, the reasoning tokens, who judged it and the
        failed attempts.
-   - Then **a second look at the same picture judges what was read** (`decide.js`): is it a completed payment (not a form,
-     a jar page or a shop order), is it one payment (not the sum of one operation of a list with the recipient of
-     another), and is it to our jar? Our jar is recognised by title, owner, or the IBAN
-     `UA74 3220 0100 0002 6209 3293 6892 8`, which also works for PrivatBank and other banks. The IBAN, or the exact title
-     in «quotes» beside the word "банка" (all that monobank's own operation screen shows), settles the jar in code when it
-     stands as the recipient; in a comment it proves nothing.
+   - At the same time **another look at the same picture judges it** (`decide.js`): did a payment go through (not a form, a
+     jar page or a shop order), is it one payment (not a list of operations), is it to our jar?
+   - Code settles the jar when the recipient is, to the letter, its title in «quotes» (all that monobank's own operation
+     screen shows), its owner, or the IBAN `UA74 3220 0100 0002 6209 3293 6892 8`, which also works for PrivatBank and other
+     banks. In a comment they prove nothing. When none of them could be read, the judge's word on the jar counts.
    - Code checks the plain facts:
      - the sum ≥ the minimum; partial donations add up;
      - the time is not before the request, compared as Kyiv wall clock with 3 h of slack (a phone shows its own zone);
      - the same receipt is never counted twice (`proofs/<key>.json`).
 3. The outcome:
-   - **Sure (genuine and to our jar ≥ 0.9, ≥ 0.8 "genuine" once the jar is settled by IBAN or title; one payment ≥ 0.7)**: `donation-ok`, a comment with the facts, and the player is thanked.
-   - **Unsure** (e.g. only the "Банку поповнено" screen, where the title is generic): the bot asks for the bank
+   - **Sure (≥ 0.8 on all three)**: `donation-ok`, a comment with the facts, and the player is thanked.
+   - **Unsure** (e.g. a list of operations, or a screen that does not say where the money went): the bot asks for the bank
      **receipt** (квитанція).
    - **Still unsure, unreadable twice, or no model could read it**: `donation-review`, a comment, the proof is copied
      to Oleg in Telegram, and the player gets "перевіримо вручну, питання – @olegpasko".

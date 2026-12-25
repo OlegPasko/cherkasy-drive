@@ -13,7 +13,7 @@ const RULES = {
   violence: 'Does the picture show violence, gore or injuries, or glorify weapons?',
   hate: 'Does the picture show hatred, an insult, an obscenity, an extremist symbol or a symbol of the Russian army and its war (a Z, a V, a ribbon of St. George)? Ukrainian national and military symbols are fine.',
   drugs: 'Does the picture advertise drugs, a casino, slot machines or betting?',
-  politics: 'Does the picture campaign for a politician or a party, or call people to anything other than being a customer of the business (a protest, a riot, violence)?',
+  politics: 'Does the picture campaign for or against a politician, a party or an authority, or call people to a protest, a rally or a riot?',
   scam: 'Does the picture look like a scam: a fake giveaway, easy money, an impossible promise, a request for card data? An ordinary discount or a sale is no.',
 };
 const OK = 0.75, NO = 0.25; // how likely it is fit: from OK on it passes, down to NO it is turned away

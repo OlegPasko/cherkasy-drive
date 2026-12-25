@@ -7,7 +7,7 @@
 //     landmark({ request, osm }) -> { p: 0..1, is, maybe (worth a look) } | null }     is the object of an improvement request a recognisable city landmark
 const { top } = require('./decide');
 
-const REJECT = { junk: 0.7, off_topic: 0.8 }; // how sure it has to be to turn a reply away: a real one refused is worse than a wrong one let through
+const REJECT = { junk: 0.7, off_topic: 0.9 }; // how sure it has to be to turn a reply away: a real one refused is worse than a wrong one let through
 const BUSINESS = 0.7, IS = 0.6, MAYBE = 0.4;
 const BOT = 'A player of Cherkasy Drive, a driving game set in the real city of Cherkasy, Ukraine, is filing a request in the game\'s Telegram bot. The bot asked `bot_question` and the player typed `reply`. Players write in Ukrainian, Russian, English or a mix of them, in short and with mistakes.';
 const VERDICT = {

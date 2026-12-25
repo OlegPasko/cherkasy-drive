@@ -1,16 +1,15 @@
 // Donation proofs: a screenshot or a receipt (PDF) of a donation to the jar. One model reads it (amount, date and time, recipient, receipt id, a transcription:
-// readers.js), then a second look at the same picture judges what was read (decide.js): did this payment go through, is it one payment and not the sum of one with
-// the recipient of another, did it go to our jar? Code checks what is plain arithmetic: the amount against the minimum, the time against the request's creation.
+// readers.js) while another look at the same picture judges it (decide.js): did a payment go through, is it one and not a list of them, is it to our jar? Code
+// checks what has to match to the letter: the recipient against the jar, the amount against the minimum, the time against the request's creation.
 //   createProof({ readers, decide, jar }) -> {
 //     read(buf, mime, now?) -> { fields, meta } (fields null when nothing could read it),
 //     judge(fields, { min, createdAt, now? }) -> { verdict: 'ok' | 'low' | 'old' | 'unreadable' | 'wrong_jar' | 'unsure', amount, when, key, why } }
-//   Images go in as images; a PDF's text layer is pulled out here (unpdf) and sent as text, since the chat endpoints take no files.
-//   meta: the reader's { reader, model, ms, tokens: { in, out, reasoning }, pdf, tried: ['openai: timeout', …] } (a judge that failed is there as 'judge openai: …') and judged: who judged it, or null – logged on the issue
-//   'ok' / 'low' need ~90% certainty (genuine and to our jar); anything between is 'unsure' – the bot then asks for a bank
-//   receipt, and after that a person decides. Any Ukrainian bank counts: the jar is recognised by title, owner or IBAN.
-//   Our IBAN, or the jar's exact title in «quotes» next to the word "банка" (monobank's own operation screen shows only
-//   that), settles the jar in code – as the recipient only: anybody can write it into a comment. With the jar settled, 80% is enough for "genuine".
-//   fields: { is_payment, amount, datetime ('YYYY-MM-DD HH:MM'), date_known, recipient, comment, receipt_id, text; genuine, same, to_jar: 0..1, null when nobody judged }
+//   Images go in as images; a PDF's text layer is pulled out here (unpdf) and sent as text, since the endpoints take no files.
+//   fields: { is_payment, amount, datetime ('YYYY-MM-DD HH:MM'), date_known, recipient, comment, receipt_id, text; genuine, single, to_jar: 0..1, null when nobody judged }
+//   meta: the reader's { reader, model, ms, tokens: { in, out, reasoning }, tried: ['openai: timeout', 'judge openai: …', …] }, pdf, judged (who did, or null) – logged on the issue
+//   'ok' / 'low' need every answer to be SURE; anything between is 'unsure' – the bot then asks for a bank receipt, and after that a person decides. Any
+//   Ukrainian bank counts. The jar's title in «quotes» (all that monobank's own screen shows), its owner or its IBAN settles the jar in code – as the recipient
+//   only: anybody can write it into a comment. The judge's word on it counts when none of them could be read.
 //   times are compared as Kyiv wall clock with 3 h of slack each way: phone screenshots show the device's own zone, and a
 //   "jar topped up" screen has only the status-bar clock (today's date is assumed, sent right after paying)
 const crypto = require('node:crypto');
@@ -33,13 +32,14 @@ const kyivNow = (d = new Date()) => { // Kyiv wall clock as "YYYY-MM-DD HH:MM"
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 };
 const minutes = (s) => Date.parse(s.replace(' ', 'T') + ':00Z') / 60000; // wall clock -> comparable minutes
-const SLACK = 180, SURE = 0.9, SURE_KNOWN_JAR = 0.8, ONE = 0.7;
+const SLACK = 180, SURE = 0.8;
 
-const ABOUT = 'A player sent this as the proof of a donation: a screenshot of a bank\'s app or a receipt, from any Ukrainian bank. `payment` is what was read from it, `expected_jar` is the monobank jar the donation has to go to.';
+// about the picture itself, never about what was read: a glance knows what a screen is, but it cannot compare two sums or two IBANs
+const ABOUT = 'A player sent this as the proof of a donation: a screenshot of a bank\'s app or a receipt, from any Ukrainian bank. `expected_jar` is the monobank jar the donation has to go to.';
 const QUESTIONS = {
-  genuine: 'Does it confirm that `payment` has already gone through? Yes: a success screen («поповнено», «успішно», «готово»), an operation from the history with a date, a debited sum («-50.00 ₴») and actions such as «Повторити платіж» or «Квитанція», or a receipt (квитанція). No: a payment form still waiting for a sum or a button press, a jar\'s own page with its goal and total, a shop order, or something unrelated.',
-  same: 'Do the amount, the recipient and the time of `payment` belong to one and the same payment? No: the sum of one payment stands with the recipient of another, as in a list of operations, or the amount is a balance, a goal or a total. A date or a recipient that is not shown is no mistake.',
-  to_jar: 'Did `payment` go to the jar in `expected_jar`, recognisable by its title, its owner\'s name or its IBAN, from monobank or from another bank? Only the recipient counts, not the comment: that is whatever the payer has typed.',
+  genuine: 'Does it confirm a payment that has already gone through? Yes: a success screen («поповнено», «успішно», «готово»), an operation from the history with a date, a debited sum («-50.00 ₴») and actions such as «Повторити платіж» or «Квитанція», or a receipt (квитанція). No: a payment form still waiting for a sum or a button press, a jar\'s own page with its goal and total, a shop order, a payment that was declined, or something unrelated.',
+  single: 'Does it show one single payment? Yes: the screen or the receipt of one operation. No: a list of several operations, as in the history of a card or in a statement.',
+  to_jar: 'Is the recipient of the payment shown here the jar in `expected_jar`? Its title, its owner\'s name or its IBAN is enough, from monobank or from another bank. The comment does not count: that is whatever the payer has typed.',
 };
 
 async function pdfText(buf) {
@@ -52,11 +52,8 @@ function createProof({ readers = [], decide, jar }) {
   async function read(buf, mime, now = new Date()) {
     const pdf = mime === 'application/pdf'; let it;
     try { it = pdf ? { receipt_text: (await pdfText(buf)).slice(0, 6000) } : { image: buf, mime }; } catch (e) { return { fields: null, meta: { pdf, tried: [`pdf: ${e.message}`] } }; }
-    const out = await askReaders(readers, [it, PROMPT.replace('TODAY', kyivNow(now).slice(0, 10))]), f = out.fields; let said = { meta: { tried: [] } };
-    if (f) {
-      said = await decide([ABOUT, it, { payment: { amount: f.amount, time: f.datetime, recipient: f.recipient, comment: f.comment }, expected_jar: { title: jar.title, owner: jar.owner, iban: jar.iban } }], QUESTIONS);
-      for (const k of Object.keys(QUESTIONS)) f[k] = said.answers?.[k] ?? null;
-    }
+    const [out, said] = await Promise.all([askReaders(readers, [it, PROMPT.replace('TODAY', kyivNow(now).slice(0, 10))]), decide([ABOUT, it, { expected_jar: { title: jar.title, owner: jar.owner, iban: jar.iban } }], QUESTIONS)]);
+    if (out.fields) for (const k of Object.keys(QUESTIONS)) out.fields[k] = said.answers?.[k] ?? null;
     Object.assign(out.meta, { pdf, judged: said.answers ? said.meta.reader : null, tried: [...out.meta.tried, ...said.meta.tried.map((s) => `judge ${s}`)] });
     return out;
   }
@@ -68,12 +65,11 @@ function createProof({ readers = [], decide, jar }) {
     const key = crypto.createHash('sha256').update(f.receipt_id ? `id:${f.receipt_id}` : `${amount}|${when}|${f.comment || ''}`).digest('hex').slice(0, 24);
     const t = minutes(when), t0 = minutes(kyivNow(new Date(createdAt))), t1 = minutes(kyivNow(now));
     if (t < t0 - SLACK) return { verdict: 'old', amount, when, key, why: 'before the request' };
-    const to = `${f.recipient || ''}`, ibanHit = !!jar.iban && to.replace(/\s/g, '').includes(jar.iban), titleHit = !!jar.title && to.includes(`«${jar.title}»`) && /банк[аиу]/i.test(`${to} ${f.text || ''}`);
-    const g = f.genuine ?? 0.5, one = f.same ?? 0.5, j = ibanHit ? 1 : titleHit ? Math.max(0.95, f.to_jar ?? 0) : f.to_jar ?? 0.5; // (nobody judged: unsure)
-    const why = `genuine ${g.toFixed(2)}, one payment ${one.toFixed(2)}, jar ${j.toFixed(2)}${ibanHit ? ' (IBAN)' : titleHit ? ' (title)' : ''}${f.date_known === false ? ', date guessed' : ''}`;
+    const to = `${f.recipient || ''}`, ours = to.includes(`«${jar.title}»`) ? 'title' : to.replace(/\s/g, '').includes(jar.iban) ? 'IBAN' : to.includes(jar.owner) ? 'owner' : null;
+    const [g, one, j] = [f.genuine, f.single, ours ? 1 : f.to_jar].map((p) => p ?? 0.5), why = `genuine ${g.toFixed(2)}, one payment ${one.toFixed(2)}, our jar ${j.toFixed(2)}${ours ? ` (${ours})` : ''}${f.date_known === false ? ', date guessed' : ''}`; // (nobody judged: unsure)
     if (g < 0.2) return { verdict: 'unreadable', amount, when, key, why };
-    if (g >= SURE && one >= ONE && j < 0.25) return { verdict: 'wrong_jar', amount, when, key, why };
-    if (g < (ibanHit || titleHit ? SURE_KNOWN_JAR : SURE) || one < ONE || j < SURE || t > t1 + SLACK) return { verdict: 'unsure', amount, when, key, why };
+    if (Math.min(g, one) >= SURE && j < 0.2) return { verdict: 'wrong_jar', amount, when, key, why };
+    if (Math.min(g, one, j) < SURE || t > t1 + SLACK) return { verdict: 'unsure', amount, when, key, why };
     return { verdict: amount >= min ? 'ok' : 'low', amount, when, key, why };
   }
 

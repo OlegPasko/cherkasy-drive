@@ -6,8 +6,10 @@
 //     questions: { [name]: 'a question of yes or no' | { ask: 'which one?', of: { [value]: 'what it means' } } }
 //     answers: { [name]: 0..1, how likely a yes is | { [value]: 0..1 } }, or null when nobody answered;  meta: { reader, model, ms, tokens: { in }, tried }
 //   top(p) -> [value, probability]      the likeliest of { [value]: probability }
-// Ask yes or no wherever a limit decides: those numbers mean what they say. Of a list the likeliest is right more often than it claims, and the order of the list
-// moves its numbers. The limits stand where the answers are used; `node bot/examples.mjs` shows how the examples come out after a question or a model has changed.
+// How to ask (tried on some 400 examples): yes or no wherever a limit decides, a list only to sort. Say what a yes is and what a no is; with nothing but the no
+// described the answer turned round. A glance knows what a picture is, a name means or a message wants (right and wrong stand at 0.9 and 0.1), but it cannot
+// compare: two sums, two IBANs, two titles that differ by a letter are for code. The limits stand where the answers are used. After a change to a question or a
+// model `node bot/examples.mjs` shows what comes out.
 const { askReaders, chain, dataUrl } = require('./readers');
 
 const MODEL = 'gpt-6-luna'; // the only one the API takes
@@ -32,8 +34,8 @@ function numbers(said, questions) { // what a model said as { [name]: 0..1 | { [
   const ok = (v) => typeof v === 'number' && v >= 0 && v <= 1, answers = {};
   for (const [name, q] of Object.entries(questions)) {
     const a = said[name]; if (typeof q === 'string') { if (!ok(a)) return null; answers[name] = a; continue; }
-    const p = Object.keys(q.of).map((v) => [v, a === v ? 1 : a?.[v] ?? 0]), sum = p.reduce((n, [, v]) => n + v, 0); if (!p.every(([, v]) => ok(v)) || !(sum > 0)) return null;
-    answers[name] = Object.fromEntries(p.map(([v, n]) => [v, n / sum]));
+    const p = Object.keys(q.of).map((v) => [v, a === v ? 1 : a?.[v] ?? 0]), sum = p.reduce((n, [, v]) => n + v, 0); if (!p.some(([v]) => a === v || a?.[v] != null) || !p.every(([, v]) => ok(v))) return null;
+    answers[name] = Object.fromEntries(p.map(([v, n]) => [v, sum ? n / sum : 1 / p.length])); // (all zeros: none of them, so any)
   }
   return answers;
 }

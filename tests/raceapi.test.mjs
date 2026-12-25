@@ -16,7 +16,7 @@ import { corner, drive, stepped, stray } from './lib/racedrive.mjs';
 import { createTrace, readTrace, STEP } from '../src/game/races/trace.js';
 
 const text = readFileSync(new URL('../public/assets/cherkasy/map_races.json', import.meta.url), 'utf8'), L = joinTracks(JSON.parse(text)), [A, B] = L, sky = L.find((t) => t.air);
-const who = (k) => ({ id: String(k).padStart(12, '0'), token: String(k).padStart(32, 'x') }), FINE = { obscene: 0.01, insult: 0.04, hate: 0, ad: 0.03 }; // what a model says of a good name (names.js RULES)
+const who = (k) => ({ id: String(k).padStart(12, '0'), token: String(k).padStart(32, 'x') }), FINE = { obscene: 0.01, insult: 0.04, hate: 0, drugs: 0, ad: 0.03 }; // what a model says of a good name (names.js RULES)
 function world({ say = () => FINE, at = Date.UTC(2026, 11, 26, 10, 20) } = {}) {
   const w = { t: at, asked: [], laid: [L] }; w.store = memoryStore(() => w.t); // laid: the circuits as the site has them, the newest last
   w.api = createApi({ store: w.store, circuits: async (fresh) => (fresh ? w.laid.at(-1) : w.laid[0]), now: () => w.t, rnd: Math.random, salt: 's', decide: async ([, { nickname }], rules) => { assert.deepEqual(Object.keys(rules), Object.keys(FINE)); w.asked.push(nickname); return { answers: say(nickname), meta: { reader: 'fake' } }; } });
@@ -61,7 +61,7 @@ const loud = console.error;
   assert.equal(MAX, NAME_MAX); assert.equal(tidy('  Дядько   Богдан '), 'Дядько Богдан'); assert.equal(tidy("Мар'яна"), 'Мар’яна'); assert.equal(fold('Олег'), fold('ОЛEГ')); assert.equal(fold('Pavlo-1'), fold('pavlo 1')); assert.notEqual(fold('Іван'), fold('Іванка'));
   for (const n of ['Олег', 'Мар’яна', 'Racer_2000', 'Дядько Богдан', 'Страхуй', 'Підорожник', 'Небалакучий', 'Dickens', 'Scunthorpe', 'Курвіметрист', 'Їжак', 'Dr. Drive', 'Сільпо', 'Tesla fan', 'Ян', 'Сумчанка', 'Хуліо']) assert.equal(ruleOut(n), null, n);
   for (const [n, why] of [['Я', 'short'], ['а'.repeat(21), 'long'], ['<b>x</b>', 'chars'], ['🚗🚗', 'chars'], ['12345', 'chars'], ['www site', 'ad'], ['shop.com', 'ad'], ['Дзвони 0671234567', 'ad'], ['хуйло', 'rude'], ['х.у.й.л.о', 'rude'], ['xyйло', 'rude'], ['blyat', 'rude'], ['п1zда', 'rude'], ['fuck u', 'rude'], ['nхуйло', 'rude'], ['Admin', 'taken'], ['Гравець', 'taken']]) assert.equal(ruleOut(n), why, n);
-  assert.equal(said(FINE), null); assert.equal(said({ ...FINE, hate: 0.55 }), null, 'in doubt it is a good name'); assert.equal(said({ ...FINE, hate: 0.8, ad: 0.7 }), 'rude'); assert.equal(said({ ...FINE, insult: 0.7, ad: 0.8 }), 'ad'); assert.deepEqual(about('Їжак')[1], { nickname: 'Їжак' }); assert.ok(Object.values(RULES).every((q) => q.includes('`nickname`')));
+  assert.equal(said(FINE), null); assert.equal(said({ ...FINE, hate: 0.45 }), null, 'in doubt it is a good name'); assert.equal(said({ ...FINE, drugs: 0.9 }), 'rude'); assert.equal(said({ ...FINE, hate: 0.8, ad: 0.7 }), 'rude'); assert.equal(said({ ...FINE, insult: 0.7, ad: 0.8 }), 'ad'); assert.deepEqual(about('Їжак')[1], { nickname: 'Їжак' }); assert.ok(Object.values(RULES).every((q) => q.includes('`nickname`')));
   for (const n of ['Марічка', 'Олександр з Казбету', 'Ab', 'Абвгдежзийклмнопрсту', 'Racer_2000 Turbo X']) { const v = variants(n); assert.ok(v.length >= 3 && new Set(v).size === v.length && v.every((q) => !ruleOut(q)), n); }
 }
 { // the first race, the same once more, a slower one, a faster one
