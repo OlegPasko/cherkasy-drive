@@ -33,8 +33,8 @@ There is no payment processing.
 2. The player sends a screenshot or a receipt (a PDF or an image).
    - The player first sees "🔎 Аналізуємо платіж…".
    - A model **only reads it** (`proof.js`): sum, date and time, recipient, comment, receipt id, transcription.
-     - **Darkbloom `gemma-4-26b`** runs first, on Oleg's own nodes, so it is free. **DeepSeek `deepseek-flash`** is the
-       fallback on a timeout, an HTTP error or broken JSON.
+     - **OpenAI `gpt-6-luna`** runs first, with little reasoning. **DeepSeek `deepseek-flash`** is the fallback on a
+       timeout, an HTTP error or broken JSON.
      - Images go in as images. For a PDF, its text layer is pulled out in the function (`unpdf`) and sent as text.
      - The issue comment records which model read it, the time, the tokens, the reasoning tokens and the failed
        attempts.
@@ -70,7 +70,7 @@ Flows:
 - **Ad.** A format, then an exact point (with a how-to for copying a Google Maps point), then what is advertised and
   the website, then optional photos and logo, then the customer's own artwork (optional), then confirm.
   - The van and the balloon skip the point (vans drive all over the city).
-  - **Artwork moderation** (`moderate.js`). A vision model (the proof readers: Gemma on Darkbloom, then DeepSeek) only
+  - **Artwork moderation** (`moderate.js`). A vision model (the proof readers: GPT-6 Luna, then DeepSeek) only
     describes the picture: the scene, every piece of text, symbols and people. Jev then judges whether it is fit for a
     family-friendly game:
     - at 0.75 or above it is accepted;
@@ -85,7 +85,7 @@ Flows:
   - Offered right on `/start` (the first button and a line under the welcome), then in the menu ("🔔 Підписатись" /
     "🔕 Відписатись"), by `/news` and `/stop`, and from the game's "🔔 Оновлення" chip (`?start=sub` subscribes at once).
   - A subscriber is `subs/<chat>.json` in Spaces (and `sub: true` in the session, for the menu button).
-  - `news.js` posts it at 21:00 Kyiv from the `daily-news` trigger: GPT-6 Luna (Gemma as the fallback) writes it from
+  - `news.js` posts it at 21:00 Kyiv from the `daily-news` trigger: GPT-6 Luna (DeepSeek as the fallback) writes it from
     `main`'s new commits, and there is no model call and no post when nothing is new (`docs/news.md`; `bot/broadcast.mjs`
     runs the same by hand). Chats that blocked the bot are dropped. Every post and `news/last.json` stay in Spaces.
 
@@ -133,7 +133,7 @@ Code in `packages/default/driver_bot/`:
 - `bot.js` – the step machine, the drafts, issue creation, "my requests" and the GitHub events.
 - `texts.js` – all copy, the prices and the labels.
   - `JAR` and `DONATE` hold the jar link, IBAN and the wording.
-- `proof.js` – donation proofs: the read (Darkbloom → DeepSeek, PDFs via `unpdf`), the Jev judgement, the amount and
+- `proof.js` – donation proofs: the read (GPT-6 Luna → DeepSeek, PDFs via `unpdf`), the Jev judgement, the amount and
   time checks. This is the one npm dependency (`unpdf`); DO installs it on deploy.
 - `jev.js` – the guardrail on typed replies:
   - one Choice decides accept / off_topic / junk;
@@ -144,7 +144,7 @@ Code in `packages/default/driver_bot/`:
 - `place.js` – Google Maps links (including short links), coordinates, the Cherkasy box, and the deep links from the
   game.
 - `spaces.js` – S3 SigV4 without dependencies.
-- `readers.js` – the models that read (Darkbloom, then DeepSeek), shared with `driver_races`.
+- `readers.js` – the models that read (GPT-6 Luna, then DeepSeek), shared with `driver_races`.
 - `tg.js`, `gh.js` – thin API wrappers.
 
 State:
@@ -163,7 +163,7 @@ files under `driver-races/` in the bot's bucket, where a file's name is the inde
 ```
 game ──GET ?me=<id>──────────────────┐                        ┌── Spaces: runs/<circuit>.<rev>.<car>/<ms>.<at>.<id>
      ──POST { a: run|name|forget }───┴─> default/driver_races ─┤            players/<id>.json, names/<name>/<id>.<at>, gone/<id>, verdicts/, banned/, limits/
-                                                               └── a name nobody asked about yet: Darkbloom → DeepSeek
+                                                               └── a name nobody asked about yet: GPT-6 Luna → DeepSeek
 ```
 
 - `packages/default/driver_races/api.js` – the contract: the boards, a finished race, a name, "forget me"; what each
@@ -225,6 +225,6 @@ doctl serverless activations logs --function driver_bot --follow   # live logs
 
 ## TODO
 
-- Proof readers are configured by `DARKBLOOM_API_KEY` and `DEEPSEEK_API_KEY` in `bot/.env` (`none` = unset); the models
-  can be overridden with `DARKBLOOM_MODEL` / `DEEPSEEK_MODEL`.
+- The models are configured by `OPENAI_API_KEY` and `DEEPSEEK_API_KEY` in `bot/.env` (`none` = unset); on this computer
+  (`broadcast.mjs`) others can be tried with `OPENAI_MODEL` / `DEEPSEEK_MODEL`.
 - The balloon and the billboards themselves in the world, with "тут може бути ваша реклама" and a bot link.

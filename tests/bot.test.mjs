@@ -37,7 +37,7 @@ function fakes({ verdict = 'accept', commercial = 0, kind = 'feature', proofs = 
     url: (p) => `https://cdn/${p}`,
   };
   const jev = { check: async () => ({ verdict, commercial, kind }), landmark: async ({ request, osm }) => (/wikidata/.test(osm || '') ? 0.95 : 0.1) };
-  const proof = { read: async () => ({ fields: {}, meta: { reader: 'fake', model: 'm', ms: 1200, tokens: { in: 300, out: 50, reasoning: 20 }, tried: ['darkbloom: timeout'] } }), judge: async () => proofs.shift() }; // each proof sent takes the next verdict
+  const proof = { read: async () => ({ fields: {}, meta: { reader: 'fake', model: 'm', ms: 1200, tokens: { in: 300, out: 50, reasoning: 20 }, tried: ['openai: timeout'] } }), judge: async () => proofs.shift() }; // each proof sent takes the next verdict
   const geo = { ...require(dir + 'geo.js'), geocode: async (t) => (/Хіміків/.test(t) ? { lat: 49.40684, lon: 32.04566, road: 'проспект Хіміків' } : null), reverse: async () => 'бульвар Шевченка',
     feature: async (w) => (/Дружба/.test(w?.text || '') ? { name: 'Палац культури Дружба Народів', kind: 'amenity/community_centre', osm: 'way/104299448', lat: 49.4378, lon: 32.0725, tags: { wikidata: 'Q12137549', wikipedia: 'uk:Палац культури «Дружба народів»' } } : null) };
   const moderate = { check: async () => arts.shift() || { verdict: 'ok', why: 'acceptable 0.97', p: 0.97, desc: 'A bakery logo', meta: { reader: 'fake', model: 'm', ms: 900 } } };
@@ -145,7 +145,7 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
   await f.bot.onUpdate(msg(null, { photo: [{ file_id: 'p', file_unique_id: 'u2' }] }));
   const i = f.issues.get(1);
   assert.ok(i.labels.some((l) => l.name === 'donation-ok') && !i.labels.some((l) => l.name === 'awaiting-donation'));
-  assert.match(i.comments.at(-1), /разом 50 грн/); assert.match(i.comments.at(-1), /fake \(m\) за 1\.2 с.*20 на роздуми.*darkbloom: timeout/);
+  assert.match(i.comments.at(-1), /разом 50 грн/); assert.match(i.comments.at(-1), /fake \(m\) за 1\.2 с.*20 на роздуми.*openai: timeout/);
   assert.ok(f.sent.some((s) => s.chat === 1 && /copyMessage/.test(s.text)), 'proof copied to Oleg');
   await f.bot.onGitHub('issues', { action: 'labeled', label: { name: 'donation-ok' }, issue: i });
   assert.match(last(f).text, /Дякуємо за донат/);
@@ -371,7 +371,7 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
   for (const c of [42, 7, 13]) f.files.set(`subs/${c}.json`, '{}');
   const news = createNews({ tg, gh, store: { ...f.bot && {}, get: async (p) => f.files.get(p) ?? null, getJSON: async (p) => (f.files.has(p) ? JSON.parse(f.files.get(p)) : null),
     put: async (p, b) => { f.files.set(p, b); }, list: async (p) => [...f.files.keys()].filter((k) => k.startsWith(p)), del: async (p) => f.files.delete(p) },
-    writers: [{ name: 'openai', url: 'u1', key: 'k', model: 'm' }, { name: 'gemma', url: 'u2', key: 'k', model: 'g' }, { name: 'off', url: 'u3', key: '', model: 'x' }],
+    writers: [{ name: 'openai', url: 'u1', key: 'k', model: 'm' }, { name: 'deepseek', url: 'u2', key: 'k', model: 'g' }, { name: 'off', url: 'u3', key: '', model: 'x' }],
     adminChat: 1, sleep: async () => {} });
   const at = (h, d = '2026-09-30') => new Date(`${d}T${String(h - 3).padStart(2, '0')}:00:00Z`);
   try {
@@ -386,7 +386,7 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
     head = 'c1'; commits = [{ sha: 'c1', message: 'Hand-build the market' }];
     answers = [new Error('HTTP 500'), '🗞 <b>Що нового</b>\n\n🏛 Ринок — як справжній, і з\'явився дах.'];
     const r = await news.daily({ now: at(21, '2026-10-02') });
-    assert.deepEqual([r.writer, r.sent, r.dropped, r.sha], ['gemma', 2, 1, 'c1']);
+    assert.deepEqual([r.writer, r.sent, r.dropped, r.sha], ['deepseek', 2, 1, 'c1']);
     assert.equal(r.text, '🗞 <b>Що нового</b>\n\n🏛 Ринок – як справжній, і з’явився дах.'); // no em-dash, a real apostrophe
     assert.deepEqual(asked, ['u1/chat/completions', 'u1/chat/completions', 'u2/chat/completions']); // the NONE run, then u1 fails, u2 writes
     assert.ok(!f.files.has('subs/13.json')); // blocked the bot: unsubscribed
@@ -395,13 +395,32 @@ const buttons = (m) => (m.kb || []).flat().map((b) => b.data || b.url);
     assert.deepEqual(sent.filter((m) => m.chat !== 1).map((m) => m.kb.flat().map((b) => b.url || b.data)), [['https://driver.ck.ua/', 'nw:0'], ['https://driver.ck.ua/', 'nw:0']]);
     assert.match(sent.at(-1).text, /надіслано 2, відписались 1/); // the report to Oleg
     head = 'd1'; commits = [{ sha: 'd1', message: 'x' }]; answers = ['<script>x</script>', 'Просто текст'];
-    await assert.rejects(news.daily({ now: at(22, '2026-10-03') }), /no writer: openai: bad shape; gemma: bad shape/);
+    await assert.rejects(news.daily({ now: at(22, '2026-10-03') }), /no writer: openai: bad shape; deepseek: bad shape/);
     assert.equal(sent.at(-1).text.startsWith('📰 Оновлення 2026-10-03 не вийшло'), true); // Oleg hears about it
     assert.equal(sent.filter((m) => m.chat !== 1).length, 2); // nobody else got anything; the cursor stays for a retry
     assert.equal(JSON.parse(f.files.get('news/cursor.json')).sha, 'c1');
     const n = sent.length; answers = ['🗞 ok']; const d = await news.daily({ now: at(23, '2026-10-03'), dry: true });
     assert.deepEqual([d.text, sent.length, JSON.parse(f.files.get('news/cursor.json')).sha], ['🗞 ok', n, 'c1']); // dry: nothing sent or stored
   } finally { globalThis.fetch = realFetch; }
+}
+
+// who reads the pictures and writes the news: GPT-6 Luna, then DeepSeek
+{
+  const { chain, askReaders } = require(dir + 'readers.js'), { buildNews } = require(dir + 'index.js');
+  const realFetch = globalThis.fetch, warn = console.warn, asked = []; let up = true; console.warn = () => {};
+  globalThis.fetch = async (url, { headers, body }) => {
+    const q = JSON.parse(body), luna = url === 'https://api.openai.com/v1/chat/completions'; asked.push([luna ? 'openai' : url, headers.authorization, q]);
+    return luna && !up ? { ok: false, status: 400 } : { ok: true, json: async () => ({ model: q.model, choices: [{ message: { content: typeof q.messages[0].content === 'string' ? '🗞 <b>Що нового</b>' : '{"amount": 50}' } }] }) };
+  };
+  try {
+    const env = { OPENAI_API_KEY: 'o', DEEPSEEK_API_KEY: 'd' }, parts = [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } }, { type: 'text', text: 'read' }];
+    let r = await askReaders(chain(env), parts); assert.deepEqual([r.fields.amount, r.meta.reader, r.meta.model, r.meta.tried, asked.length], [50, 'openai', 'gpt-6-luna', [], 1]);
+    assert.equal(asked[0][1], 'Bearer o'); assert.deepEqual(asked[0][2], { model: 'gpt-6-luna', messages: [{ role: 'user', content: parts }], reasoning_effort: 'low' }); // no temperature: it sets its own
+    up = false; r = await askReaders(chain(env), parts); assert.deepEqual([r.meta.reader, r.meta.tried, asked[2][0], asked[2][1], asked[2][2].temperature], ['deepseek', ['openai: HTTP 400'], 'https://api.deepseek.com/chat/completions', 'Bearer d', 0]);
+    r = await askReaders(chain({ ...env, OPENAI_API_KEY: '' }), parts); assert.deepEqual([r.meta.reader, r.meta.tried, asked.length], ['deepseek', [], 4]); // no key: not even tried
+    const news = buildNews({ ...env, SPACES_KEY: 'none' }); assert.equal((await news.write([{ message: 'x' }])).writer, 'deepseek'); up = true; assert.equal((await news.write([{ message: 'x' }])).writer, 'openai');
+    assert.deepEqual([asked.at(-1)[2].model, asked.at(-1)[2].reasoning_effort, 'temperature' in asked.at(-1)[2]], ['gpt-6-luna', 'high', false]);
+  } finally { globalThis.fetch = realFetch; console.warn = warn; }
 }
 
 // webhook auth in index.js

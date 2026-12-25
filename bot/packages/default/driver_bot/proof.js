@@ -4,10 +4,10 @@
 //   createProof({ readers: [{ name, url, key, model, timeout? }], jev, jar }) -> {
 //     read(buf, mime) -> { fields, meta } (fields null when nothing could read it),
 //     judge(fields, { min, createdAt, now? }) -> { verdict: 'ok' | 'low' | 'old' | 'unreadable' | 'wrong_jar' | 'unsure', amount, when, key, why } }
-//   readers: OpenAI-compatible chat endpoints tried in order (Darkbloom's Gemma on Oleg's machines, then DeepSeek); a
+//   readers: OpenAI-compatible chat endpoints tried in order (GPT-6 Luna, then DeepSeek: readers.js); a
 //     timeout, an HTTP error or unparseable JSON moves on to the next. Images go in as images; a PDF's text layer is
 //     pulled out here (unpdf) and sent as text, since these endpoints take no files.
-//   meta: { reader, model, ms, tokens: { in, out, reasoning }, pdf, tried: ['darkbloom: timeout', …] } – logged on the issue
+//   meta: { reader, model, ms, tokens: { in, out, reasoning }, pdf, tried: ['openai: timeout', …] } – logged on the issue
 //   'ok' / 'low' need ~90% certainty (genuine and to our jar); anything between is 'unsure' – the bot then asks for a bank
 //   receipt, and after that a person decides. Any Ukrainian bank counts: the jar is recognised by title, owner or IBAN.
 //   Our IBAN, or the jar's exact title in «quotes» next to the word "банка" (monobank's own operation screen shows only

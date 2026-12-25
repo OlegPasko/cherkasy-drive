@@ -1,9 +1,9 @@
-// The models that read for the bot and for the races' table: OpenAI-compatible chat endpoints tried in order until one answers with JSON – the one on
-// Oleg's own Darkbloom nodes (free) first, DeepSeek when that fails. A timeout, an HTTP error or an answer without JSON moves on to the next.
+// The models that read for the bot and for the races' table: OpenAI-compatible chat endpoints tried in order until one answers with JSON – GPT-6 Luna
+// first, DeepSeek when that fails. A timeout, an HTTP error or an answer without JSON moves on to the next.
 //   askReaders(readers, content) -> { fields, meta: { reader, model, ms, tokens: { in, out, reasoning }, tried } } | { fields: null, meta: { tried } }
-//     readers: [{ name, url, key, model, timeout?, extra? (more fields of the request, e.g. DeepSeek's thinking) }]; one without a key is skipped
+//     readers: [{ name, url, key, model, timeout?, extra? (more fields of the request, e.g. DeepSeek's thinking; undefined takes one out) }]; one without a key is skipped
 //     content: the text, or the parts of a message with pictures
-//   chain(env, { timeouts?, extra? }) -> readers     from the function's settings: DARKBLOOM_API_KEY / _MODEL, DEEPSEEK_API_KEY / _MODEL; extra: { deepseek: {…} }
+//   chain(env, { timeouts?, extra? }) -> readers     from the function's settings: OPENAI_API_KEY / _MODEL, DEEPSEEK_API_KEY / _MODEL; extra: { openai: {…}, deepseek: {…} }
 function json(s) { const m = /\{[\s\S]*\}/.exec(s || ''); return m ? JSON.parse(m[0]) : null; }
 
 async function askOne(rd, content) {
@@ -29,8 +29,9 @@ async function askReaders(readers, content) {
   return { fields: null, meta: { tried } };
 }
 
-const chain = (env, { timeouts = [15000, 12000], extra = {} } = {}) => [
-  { name: 'darkbloom', url: 'https://api.darkbloom.dev/v1', key: env.DARKBLOOM_API_KEY, model: env.DARKBLOOM_MODEL || 'gemma-4-26b', timeout: timeouts[0], extra: extra.darkbloom },
+const chain = (env, { timeouts = [20000, 12000], extra = {} } = {}) => [
+  // it thinks before it answers: a little is enough to read a picture or judge a name, and it sets its own temperature
+  { name: 'openai', url: 'https://api.openai.com/v1', key: env.OPENAI_API_KEY, model: env.OPENAI_MODEL || 'gpt-6-luna', timeout: timeouts[0], extra: { temperature: undefined, reasoning_effort: 'low', ...extra.openai } },
   { name: 'deepseek', url: 'https://api.deepseek.com', key: env.DEEPSEEK_API_KEY, model: env.DEEPSEEK_MODEL || 'deepseek-flash', timeout: timeouts[1], extra: extra.deepseek },
 ];
 

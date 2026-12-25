@@ -20,7 +20,7 @@ async function circuits(fresh = false) { // from the site itself: what the playe
 }
 export function build(raw, list = null) {
   const env = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, v === 'none' ? '' : v])); // (doctl takes no empty values)
-  const readers = readersOf.chain(env, { timeouts: [6000, 10000], extra: { deepseek: { thinking: { type: 'disabled' } } } }); // (somebody waits for the answer)
+  const readers = readersOf.chain(env, { timeouts: [8000, 10000], extra: { deepseek: { thinking: { type: 'disabled' } } } }); // (somebody waits for the answer)
   return createApi({ circuits: list ? async () => list : circuits, judge: (text) => readersOf.askReaders(readers, text), salt: env.SPACES_SECRET ?? '',
     store: spaces.createSpaces({ key: env.SPACES_KEY, secret: env.SPACES_SECRET, bucket: env.SPACES_BUCKET, region: env.SPACES_REGION || 'fra1', prefix: 'driver-races/' }) });
 }

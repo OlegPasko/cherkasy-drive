@@ -27,11 +27,11 @@ const services = (env) => ({
   adminChat: env.ADMIN_CHAT_ID ? Number(env.ADMIN_CHAT_ID) : null,
   gameUrl: env.GAME_URL || undefined,
 });
-function buildNews(raw) { // the post: GPT-6 Luna, then Gemma on Darkbloom when OpenAI fails
+function buildNews(raw) { // the post: GPT-6 Luna, then DeepSeek when OpenAI fails
   const env = clean(raw);
   return createNews({ ...services(env), writers: [
     { name: 'openai', url: 'https://api.openai.com/v1', key: env.OPENAI_API_KEY, model: env.OPENAI_MODEL || 'gpt-6-luna', effort: 'high', timeout: 90000 },
-    { name: 'darkbloom', url: 'https://api.darkbloom.dev/v1', key: env.DARKBLOOM_API_KEY, model: env.DARKBLOOM_MODEL || 'gemma-4-26b', timeout: 60000 },
+    { name: 'deepseek', url: 'https://api.deepseek.com', key: env.DEEPSEEK_API_KEY, model: env.DEEPSEEK_MODEL || 'deepseek-flash', timeout: 60000 },
   ] });
 }
 function build(raw) {

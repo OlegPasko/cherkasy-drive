@@ -12,7 +12,7 @@ sent. It runs in the cloud, so no Mac has to be awake.
   21:00 Kyiv and does the work, and the other returns at once. A failed summer run is retried by the 22:00 one.
 - `news.js` asks GitHub for `main`'s new commits since `news/cursor.json` (the last day checked and the commit it
   covered). No new commits means no model call and no post. Otherwise the commit messages go to the writer, `gpt-6-luna`
-  on OpenAI (`OPENAI_API_KEY`, `OPENAI_MODEL` overrides). If that fails, Gemma on Darkbloom writes instead. The writer
+  on OpenAI (`OPENAI_API_KEY`, `OPENAI_MODEL` overrides). If that fails, DeepSeek writes instead. The writer
   keeps only what a player can see, or answers `NONE`, and then nothing is sent.
 - A post must start with 🗞 and use only `<b>`, `<i>` and `<a href>`. Em-dashes become en-dashes, and `'` inside a word
   becomes `’`. A post that breaks these goes to the next writer.

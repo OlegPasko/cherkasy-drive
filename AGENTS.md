@@ -834,7 +834,7 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   object joins by a line in `SITES`. `__mapview.peek.tick(n)` steps it by hand (a hidden tab has no frames).
 - `bot/` – `@driver_game_bot`, a DigitalOcean Function (Node 24, one npm dep: `unpdf`) outside the game bundle. It turns
   requests (object improvement, ads, billboard, van livery, balloon – paid as a minimum donation to the 3D forge's monobank jar and proven by a screenshot or receipt; free ideas and feedback) into GitHub issues in
-  this repo and relays comments and statuses back to Telegram. It uses Jev as the guardrail on typed input and to judge donation proofs (read by Gemma on Darkbloom, DeepSeek as the fallback), and
+  this repo and relays comments and statuses back to Telegram. It uses Jev as the guardrail on typed input and to judge donation proofs (read by GPT-6 Luna, DeepSeek as the fallback), and
   Spaces for sessions and photos. Players can subscribe to the game news: the function itself posts what reached the game each day at 21:00 Kyiv (`news.js`, written by GPT-6 Luna from the day's commits; `docs/news.md`). `docs/improve-object.md` is the step-by-step playbook for building a requested object (and adding a landmark to the maps); `docs/agent-brief.md` is the standing prompt for a subagent that builds anything in the city (research order, budgets, verification, when to ask Codex, the report), so a task only needs a short card. `bot/README.md` covers the flows, how to work the issues (`//` = internal comment,
   `in-progress`, closing), deploy and setup. The secrets live only in `bot/.env` (gitignored). Test with
   `node tests/bot.test.mjs`. A second function there, `driver_races`, is the races' table of names and best times (files in Spaces, no
