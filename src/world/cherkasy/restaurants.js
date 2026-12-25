@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { MB, M4 } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { canvasTex, decal } from './sculpt.js';
-import { ringPts, area2, convexParts, rng, centroid, inPoly } from './geo.js'; // rng: textures
+import { ringPts, area2, convexParts, rng, centroid, inAny } from './geo.js'; // rng: textures
 
 const CHAIKA = 169359452, FABRICA = 209647511;
 export const RESTAURANT_SKIP = new Set([CHAIKA, FABRICA]);
@@ -209,7 +209,7 @@ export function buildRestaurants({ root, map, solids: S, zips: Z, heightAt, grou
     if (W.length) { const gW = new THREE.BufferGeometry().setFromPoints(W); const lines = new THREE.LineSegments(gW, new THREE.LineBasicMaterial({ color: 0xd8dde0 })); lines.name = 'restaurant-fabrica-wirefish'; group.add(lines); add(post, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.6, roughness: 0.4 }), 'fabrica-fishposts'); }
   })();
 
-  const clear = (x, z) => polys.some(P => inPoly(P, x, z));
+  const clear = inAny(polys);
   console.log(`[cherkasy] restaurants: Chaika + Fabrica in ${(performance.now() - t0).toFixed(0)} ms`);
   return { clear, update() { const k = nightK.value; for (const [m, d, n] of glow) m.emissiveIntensity = d + n * k; } };
 }

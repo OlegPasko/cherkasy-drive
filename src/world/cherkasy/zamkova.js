@@ -17,7 +17,7 @@ import * as THREE from 'three';
 import { MB, M4 } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { SG, canvasTex } from './sculpt.js';
-import { ringPts, inPoly, bboxOf, rng, centroid } from './geo.js';
+import { ringPts, inPoly, within, bboxOf, rng, centroid } from './geo.js';
 
 const PI = Math.PI;
 export const PLATEAU_Y = 23.8; // the hilltop level (m): level with the south lawns and uzviz Koriatovychiv, over the west corner
@@ -376,7 +376,7 @@ export function buildZamkova({ root, map, solids: S, heightAt, geo }) {
   console.log(`[cherkasy] Zamkova hora: deck ${DECK_R} m at ${D0.toFixed(1)} m, wall ${wallM.toFixed(0)} m, ${risers} risers, ${lamps} lamps, ${benches} benches, ${(nV / 1000).toFixed(1)}k verts in ${(performance.now() - t0).toFixed(0)} ms`);
 
   return {
-    clear: (x, z) => keep.some(([kx, kz, kr]) => (x - kx) ** 2 + (z - kz) ** 2 < kr * kr) || inView(x, z),
+    clear: within([...keep, [cx, cz]], Math.max(...keep.map((k) => k[2]), Math.hypot(40, DECK_R + 42)), (x, z) => keep.some(([kx, kz, kr]) => (x - kx) ** 2 + (z - kz) ** 2 < kr * kr) || inView(x, z)),
     update() { const k = nightK.value; M.glow.emissiveIntensity = 0.05 + 2.4 * k; },
   };
 }

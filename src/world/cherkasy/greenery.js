@@ -25,7 +25,8 @@
 //     are Scots pines in two shapes with few spruces; weeping willows stand along the Dnipro shore and round the
 //     ponds; fruit trees in the private yards are limewashed in places. Shrubs are shrubbery.js.
 import { PARK_GREENS, PARK_PINE, PAL } from '../trees.js';
-import { ringPts, triangulate, BitRaster, rng, bboxOf, inPoly, roadIndex } from './geo.js';
+import { ringPts, triangulate, BitRaster, rng, bboxOf, ringTest, roadIndex } from './geo.js';
+import { Grow } from '../../kit/mesh.js';
 import { TREE_R } from './doorways.js';
 
 // Country roads with no planted rows (issue #34): the road out of Lunacharka to Heronymivka runs between fields and
@@ -136,14 +137,14 @@ export function treeSpots({ map, ground, footprints, occ = null, y = 0.15, clear
   const blocked = (x, z, m = 2) => taken(x, z) || taken(x + m, z) || taken(x - m, z) || taken(x, z + m) || taken(x, z - m);
   const inRegion = (x, z) => x >= R.x0 && x <= R.x1 && z >= R.z0 && z <= R.z1;
 
-  // spacing: 4 m buckets of placed trees
-  const B = 4, buckets = new Map(), bk = (i, j) => i * 131072 + j;
+  // spacing: the placed trees by 4 m squares, in a hash table of chains (two squares on one chain cost a look more, no
+  // more: every tree nearer than d stands in one of the squares looked at)
+  const B = 4, first = new Int32Array(1 << 18).fill(-1), bk = (i, j) => { const h = Math.imul(i, 0x9e3779b1) ^ Math.imul(j, 0x85ebca6b); return (h ^ (h >>> 15)) & (first.length - 1); };
+  const near = new Grow(Float64Array, 1 << 14), next = new Grow(Int32Array, 1 << 13);
   const crowded = (x, z, d) => {
-    const ci = Math.floor(x / B), cj = Math.floor(z / B), k = Math.ceil(d / B);
-    for (let i = ci - k; i <= ci + k; i++) for (let j = cj - k; j <= cj + k; j++) {
-      const a = buckets.get(bk(i, j));
-      if (a) for (let q = 0; q < a.length; q += 2) if ((a[q] - x) ** 2 + (a[q + 1] - z) ** 2 < d * d) return true;
-    }
+    const ci = Math.floor(x / B), cj = Math.floor(z / B), k = Math.ceil(d / B), P = near.a, N = next.a, dd = d * d;
+    for (let i = ci - k; i <= ci + k; i++) for (let j = cj - k; j <= cj + k; j++)
+      for (let q = first[bk(i, j)]; q >= 0; q = N[q]) if ((P[2 * q] - x) ** 2 + (P[2 * q + 1] - z) ** 2 < dd) return true;
     return false;
   };
   const spots = [];
@@ -153,8 +154,8 @@ export function treeSpots({ map, ground, footprints, occ = null, y = 0.15, clear
   const aside = (x, z, steps) => { for (const d of steps) for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, X = x + d * Math.cos(a), Z = z + d * Math.sin(a); if (!onPath(X, Z) && !taken(X, Z)) return [X, Z]; } return null; };
   const put = (x, z, kind, sc, pal, s3, variant, wash) => {
     if (onPath(x, z)) { const q = aside(x, z, [0.8, 1.2, 1.6]); if (!q) return; [x, z] = q; }
-    const k = bk(Math.floor(x / B), Math.floor(z / B));
-    (buckets.get(k) ?? buckets.set(k, []).get(k)).push(x, z);
+    const k = bk(Math.floor(x / B), Math.floor(z / B)), q = next.n;
+    near.push1(x); near.push1(z); next.push1(first[k]); first[k] = q;
     spots.push({ x, z, y: ground.heightAt(x, z) + y, kind, sc, pal, s3, variant, wash });
   };
   const skip = () => {};
@@ -225,12 +226,13 @@ export function treeSpots({ map, ground, footprints, occ = null, y = 0.15, clear
   // 3) forests and parks: jittered grids over the polygons (inside the playable region)
   n0 = spots.length;
   const scatter = (rings, spacing, place) => {
-    const outer = ringPts(rings[0]), holes = rings.slice(1).map(ringPts), bb = bboxOf(outer);
+    const outer = ringPts(rings[0]), bb = bboxOf(outer);
     if (bb.x1 < R.x0 || bb.x0 > R.x1 || bb.z1 < R.z0 || bb.z0 > R.z1) return;
+    const inside = ringTest(outer), holes = rings.slice(1).map((h) => ringTest(ringPts(h)));
     for (let gx = Math.max(bb.x0, R.x0); gx < Math.min(bb.x1, R.x1); gx += spacing) {
       for (let gz = Math.max(bb.z0, R.z0); gz < Math.min(bb.z1, R.z1); gz += spacing) {
         const x = gx + (r() - 0.5) * spacing * 0.9, z = gz + (r() - 0.5) * spacing * 0.9;
-        if (inPoly(outer, x, z) && !holes.some((h) => inPoly(h, x, z))) place(x, z);
+        if (inside(x, z) && !holes.some((h) => h(x, z))) place(x, z);
       }
     }
   };

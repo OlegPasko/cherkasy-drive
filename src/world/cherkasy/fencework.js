@@ -21,6 +21,7 @@
 // As a worker: { url } -> { samples, n, atlas }; then { hf, dead } -> { chunks, solids, spans, stats } and it closes.
 // Fence faces are single quads drawn double-sided, 0.3 m into the ground so a slope shows no gap; a fence follows the
 // terrain, split where the ground bends. Styles, colours and post spacing come from the piece's kind and seed (TINT).
+import { resized } from '../../kit/mem.js';
 
 const ROWS = 16, RH = 256, PAD = 16, BAND = RH - 2 * PAD, AW = 512, AH = ROWS * RH;
 const ROW = { sheet: 0, plank: 1, picket: 2, slate: 3, brick: 4, euro: 5, mesh: 6, slab: 7, bars: 8, hedge: 9, gate: 10, forged: 11, oldgate: 12 };
@@ -121,8 +122,8 @@ class Chunk {
   }
   vert(x, y, z, nx, ny, nz, u, v, c) {
     if (this.nv === this.cap) {
-      const grow = (A, k) => { const B = new A.constructor(this.cap * 2 * k); B.set(A); return B; };
-      this.pos = grow(this.pos, 3); this.nrm = grow(this.nrm, 4); this.uv = grow(this.uv, 2); this.col = grow(this.col, 4); this.cap *= 2;
+      const n = (this.cap *= 2);
+      this.pos = resized(this.pos, n * 3); this.nrm = resized(this.nrm, n * 4); this.uv = resized(this.uv, n * 2); this.col = resized(this.col, n * 4);
     }
     const i = this.nv++, b = this.box;
     this.pos[3 * i] = x; this.pos[3 * i + 1] = y; this.pos[3 * i + 2] = z;
@@ -136,7 +137,7 @@ class Chunk {
   pack() {
     const n = this.nv, index = new (n > 65535 ? Uint32Array : Uint16Array)(this.lite.length + this.det.length);
     index.set(this.lite); index.set(this.det, this.lite.length);
-    return { box: this.box, position: this.pos.slice(0, n * 3), normal: this.nrm.slice(0, n * 4), uv: this.uv.slice(0, n * 2), color: this.col.slice(0, n * 4), index, lite: this.lite.length };
+    return { box: this.box, position: resized(this.pos, n * 3), normal: resized(this.nrm, n * 4), uv: resized(this.uv, n * 2), color: resized(this.col, n * 4), index, lite: this.lite.length };
   }
 }
 const jit = (c, k) => [Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k)];

@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { MB } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
-import { ringPts, area2, triangulate, convexParts, obb, rng, inPoly, centroid } from './geo.js';
+import { ringPts, area2, triangulate, convexParts, obb, rng, inPoly, within, centroid } from './geo.js';
 import { SPACES, LOTS, SITE } from './zhuzhoma_data.js';
 import { PARK_GREENS } from '../trees.js';
 
@@ -465,7 +465,7 @@ export function buildZhuzhoma({ root, map, solids: S, zips: Z, heightAt }) {
     footprints,
     spots,
     parked,
-    clear: (x, z) => G.has(gk(x, z)) || segDist(x, z, line) < hwR + 9,
+    clear: within([...clearPts, ...line], hwR + 10, (x, z) => G.has(gk(x, z)) || segDist(x, z, line) < hwR + 9),
     update(dt) {
       t += dt; const k = nightK.value;
       for (const m of glowMats) m.emissiveIntensity = 1.3 * k;

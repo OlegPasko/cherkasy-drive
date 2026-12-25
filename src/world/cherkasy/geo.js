@@ -5,7 +5,11 @@
 // Exports (names and meaning are the ones Oleg's Cherkasy modules call):
 //   ringPts(flat) -> [[x, z], ...]
 //   area2(P) -> twice the signed area;  areaOf(P) -> |area|;  centroid(P) -> [x, z] vertex mean;  bboxOf(P) -> {x0,z0,x1,z1}
-//   inPoly(P, x, z) -> bool (even-odd)
+//   inPoly(P, x, z) -> bool (even-odd);  ringTest(P) -> (x, z) => the same bool, for a ring asked about thousands of points
+//   inAny(rings) -> (x, z) => bool, inside one of them (each one's box first)
+//   within(pts, pad, fn) -> fn(x, z) asked only in the box round pts + pad, false outside: a site's clear() is asked
+//     about every tree, bush and lamp of the city, nearly all of them far away. pts + pad must hold all that fn can
+//     say yes to (tests/clear.test.mjs)
 //   hash01(n) -> [0, 1) stable integer hash;  rng(seed) -> () => [0, 1) seeded generator
 //   triangulate(outer, holes = []) -> { pts: outer then hole points, tris: [[i, j, k], ...] } (any winding)
 //   hull(P) -> convex hull, positive
@@ -15,6 +19,7 @@
 //     tri(ax, az, bx, bz, cx, cz) marks the cells whose centre lies in the triangle
 //   roadIndex(segs) -> (x, z) => bool | null: within the half width of one of the packed segments
 import * as THREE from 'three';
+import { boundsOf } from '../../kit/fastbounds.js';
 import { convexPieces, minRect } from '../buildings.js';
 
 export function ringPts(F) {
@@ -58,6 +63,34 @@ export function inPoly(P, x, z) {
     q = p;
   }
   return odd;
+}
+
+// only an edge that crosses the point's own z counts, so the edges lie by bands of z
+export function ringTest(P, band = 16) {
+  const { z0, z1 } = bboxOf(P), n = Math.max(1, Math.ceil((z1 - z0) / band)), rows = Array.from({ length: n }, () => []), row = (z) => Math.min(n - 1, Math.floor((z - z0) / band));
+  let q = P[P.length - 1];
+  for (const p of P) {
+    if (p[1] !== q[1]) for (let k = row(Math.min(p[1], q[1])), e = row(Math.max(p[1], q[1])); k <= e; k++) rows[k].push(q[0], q[1], p[0], p[1]);
+    q = p;
+  }
+  return (x, z) => {
+    if (!(z >= z0 && z <= z1)) return false;
+    const R = rows[row(z)]; let odd = false;
+    for (let i = 0; i < R.length; i += 4) {
+      const az = R[i + 1], bz = R[i + 3];
+      if ((bz <= z) !== (az <= z) && R[i] + (R[i + 2] - R[i]) * (z - az) / (bz - az) > x) odd = !odd;
+    }
+    return odd;
+  };
+}
+
+export function within(pts, pad, fn) {
+  const b = bboxOf(pts), x0 = b.x0 - pad, z0 = b.z0 - pad, x1 = b.x1 + pad, z1 = b.z1 + pad;
+  return (x, z) => x >= x0 && x <= x1 && z >= z0 && z <= z1 && fn(x, z);
+}
+export function inAny(rings) {
+  const near = rings.map((P) => within(P, 1, (x, z) => inPoly(P, x, z)));
+  return (x, z) => { for (let i = 0; i < near.length; i++) if (near[i](x, z)) return true; return false; };
 }
 
 // integer avalanche (xor-shift / multiply rounds) -> [0, 1)
@@ -136,21 +169,21 @@ export class BitRaster {
   set(i, j) { const k = j * this.nx + i; this.bits[k >>> 5] |= 1 << (k & 31); }
   // scanline: per cell row, the triangle's x span at the row centre
   tri(ax, az, bx, bz, cx, cz) {
-    const { c, x0, z0, nx, nz } = this;
+    const { c, x0, z0, nx, nz, bits } = this;
     const j0 = Math.max(0, Math.ceil((Math.min(az, bz, cz) - z0) / c - 0.5)), j1 = Math.min(nz - 1, Math.floor((Math.max(az, bz, cz) - z0) / c - 0.5));
-    const E = [[ax, az, bx, bz], [bx, bz, cx, cz], [cx, cz, ax, az]];
     for (let j = j0; j <= j1; j++) {
-      const z = z0 + (j + 0.5) * c;
-      let lo = Infinity, hi = -Infinity;
-      for (const [px, pz, qx, qz] of E) {
-        if ((pz <= z) === (qz <= z)) continue;
-        const x = px + (qx - px) * (z - pz) / (qz - pz);
-        if (x < lo) lo = x;
-        if (x > hi) hi = x;
-      }
+      const z = z0 + (j + 0.5) * c, a = az <= z, b = bz <= z, d = cz <= z;
+      let lo = Infinity, hi = -Infinity, x;
+      if (a !== b) { x = ax + (bx - ax) * (z - az) / (bz - az); if (x < lo) lo = x; if (x > hi) hi = x; }
+      if (b !== d) { x = bx + (cx - bx) * (z - bz) / (cz - bz); if (x < lo) lo = x; if (x > hi) hi = x; }
+      if (d !== a) { x = cx + (ax - cx) * (z - cz) / (az - cz); if (x < lo) lo = x; if (x > hi) hi = x; }
       if (hi < lo) continue;
       const i0 = Math.max(0, Math.ceil((lo - x0) / c - 0.5)), i1 = Math.min(nx - 1, Math.floor((hi - x0) / c - 0.5));
-      for (let i = i0; i <= i1; i++) this.set(i, j);
+      if (i0 > i1) continue;
+      const k0 = j * nx + i0, k1 = j * nx + i1, w0 = k0 >>> 5, w1 = k1 >>> 5, m0 = -1 << (k0 & 31), m1 = -1 >>> (31 - (k1 & 31)); // a run of bits, by the word
+      if (w0 === w1) { bits[w0] |= m0 & m1; continue; }
+      bits[w0] |= m0; bits[w1] |= m1;
+      for (let w = w0 + 1; w < w1; w++) bits[w] = -1;
     }
   }
 }
@@ -171,7 +204,7 @@ export function unpackGeometry(p, bounds = true) {
   const g = new THREE.BufferGeometry();
   for (const a of p.attrs) g.setAttribute(a.name, new THREE.BufferAttribute(a.array, a.size, a.norm));
   if (p.index) g.setIndex(new THREE.BufferAttribute(p.index, 1));
-  if (bounds) { g.computeBoundingBox(); g.computeBoundingSphere(); }
+  if (bounds) boundsOf(g);
   return g;
 }
 // true inside a dedicated worker (module workers included)

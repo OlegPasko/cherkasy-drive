@@ -8,7 +8,7 @@
 //   buildBeaches({ root, solids, zips, heightAt, ground, geo }) -> { update(dt), clear(x, z) }
 import * as THREE from 'three';
 import { MB, M4 } from '../../kit/mesh.js';
-import { rng, area2, inPoly, bboxOf, centroid, obb, triangulate, convexParts } from './geo.js';
+import { rng, area2, inPoly, inAny, bboxOf, centroid, obb, triangulate, convexParts } from './geo.js';
 import { BEACH, BOCHKA, PITCH, PIER, PLAY, BENCH, SUN, TOWER, WC, PICNIC } from './beaches_data.js';
 
 export const BEACH_SKIP = new Set(PICNIC.map(o => o.id));
@@ -44,10 +44,10 @@ export function buildBeaches({ root, solids: S, zips: Z, heightAt, ground, geo }
 
   const beaches = BEACH.map(o => ({ site: o.site, P: toRing(geo, o.p) }));
   const bochka = BOCHKA.map(o => toRing(geo, o.p));
-  const onBeach = (x, z) => beaches.some(b => inPoly(b.P, x, z));
+  const onBeach = inAny(beaches.map(b => b.P));
   const taken = []; // [x, z, r]
   const free = (x, z, r) => { // the axis test first: it alone clears nearly every pair
-    for (const [px, pz, pr] of taken) { const rr = r + pr; if (Math.abs(px - x) < rr && Math.abs(pz - z) < rr && Math.hypot(px - x, pz - z) < rr) return false; }
+    for (let i = 0; i < taken.length; i++) { const t = taken[i], dx = t[0] - x, dz = t[1] - z, rr = r + t[2]; if (Math.abs(dx) < rr && Math.abs(dz) < rr && Math.hypot(dx, dz) < rr) return false; }
     return true;
   };
   const take = (x, z, r) => taken.push([x, z, r]);
@@ -273,7 +273,7 @@ export function buildBeaches({ root, solids: S, zips: Z, heightAt, ground, geo }
     for (let x = bb.x0 + 1; x < bb.x1; x += 2) for (let z = bb.z0 + 1; z < bb.z1; z += 2) { if (!inPoly(P, x, z) || isWater(x, z)) continue; const w = toWater(x, z, 55); if (w) cand.push([x, z, w]); }
     if (!cand.length) continue;
     const [cx, cz] = centroid(P);
-    const pick = (d0, d1, r, near = [cx, cz]) => { let best = null, bd = Infinity; for (const c of cand) { if (c[2].d < d0 || c[2].d > d1 || !free(c[0], c[1], r)) continue; const d = Math.hypot(c[0] - near[0], c[1] - near[1]); if (d < bd) { bd = d; best = c; } } return best; };
+    const pick = (d0, d1, r, near = [cx, cz]) => { let best = null, bd = Infinity; for (const c of cand) { if (c[2].d < d0 || c[2].d > d1) continue; const d = Math.hypot(c[0] - near[0], c[1] - near[1]); if (d < bd && free(c[0], c[1], r)) { bd = d; best = c; } } return best; };
     // lifeguard towers where the beach has none mapped
     const guard = TOWER.some((o) => o.site === b.site) ? null : pick(5, 9, 3);
     if (guard) lifeguard(...guard);
@@ -338,7 +338,7 @@ export function buildBeaches({ root, solids: S, zips: Z, heightAt, ground, geo }
     add(buoyMesh, 'buoys', false); counts.buoy = buoys.length;
   }
 
-  const clear = (x, z) => onBeach(x, z) || bochka.some(P => inPoly(P, x, z));
+  const onBochka = inAny(bochka), clear = (x, z) => onBeach(x, z) || onBochka(x, z);
   console.log(`[cherkasy] beaches: ${Object.entries(counts).map(([k, v]) => v + ' ' + k).join(', ')}; ${nV} vertices, ${S.count - s0} solids in ${(performance.now() - t0).toFixed(0)} ms`);
   let time = 0; const m = new THREE.Matrix4();
   return {

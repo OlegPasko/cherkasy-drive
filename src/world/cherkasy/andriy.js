@@ -18,7 +18,7 @@ import { nightK } from '../../render/daylight.js';
 import { PARK_PINE } from '../trees.js';
 import { canvasTex } from './sculpt.js';
 import { FRAME_OF } from './frame.js';
-import { ringPts, rng, inPoly, centroid } from './geo.js';
+import { ringPts, rng, inPoly, within, centroid } from './geo.js';
 import { edgeFace, at, quad, rect, fbox, fsolid, finish } from './blockkit.js';
 
 const CHURCH = 159326530, BELFRY = 971415032, GATE = 971415031;
@@ -425,7 +425,7 @@ export function buildAndriy({ root, map, solids: S, zips: Z, heightAt }) {
     spots,
     footprints: [{ poly: ring, h: KEEL + 9, kind: 'church', name: church.name }, { poly: belP, h: 18, kind: 'church' }],
     // keep the generic trees off the church, the porch path, the belfry, the gate and the fence line
-    clear: (x, z) => (inPoly(LOT, x, z) && Math.hypot(x - CEN[0], z - CEN[1]) < 40) || edgeD(x, z) < 1.6,
+    clear: within(LOT, 2, (x, z) => (inPoly(LOT, x, z) && Math.hypot(x - CEN[0], z - CEN[1]) < 40) || edgeD(x, z) < 1.6),
     update() { M.lit.emissiveIntensity = 1.1 * nightK.value; },
   };
 }

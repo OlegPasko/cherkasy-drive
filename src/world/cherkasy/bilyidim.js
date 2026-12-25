@@ -247,6 +247,7 @@ export function buildBilyiDim({ root, map, solids: S, zips: Z, heightAt }) {
       if (Math.abs(z1 - z0) > 1 || Math.abs(x1 - x0) < 4) continue; // runs along x
       // the road stops at the wall on either side: find the run of building it points into
       const zc = (z0 + z1) / 2, xa = Math.min(x0, x1), xb = Math.max(x0, x1), runs = [];
+      if (zc < bb.z0 || zc > bb.z1 || xb + 12 < bb.x0 || xa - 12 > bb.x1) continue; // not this building's (all the city's service roads come by)
       let run = null;
       for (let x = xa - 12; x <= xb + 12; x += 0.25) {
         if (solid(x, zc)) { if (run) run[1] = x; else runs.push(run = [x, x]); } else run = null;

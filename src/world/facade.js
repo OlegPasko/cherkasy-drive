@@ -32,6 +32,7 @@
 //     far average k times nearer – the lower graphics levels; 1 is the full picture
 import * as THREE from 'three';
 import { Grow, markBuilt, triangulateRings } from '../kit/mesh.js';
+import { boundsOf } from '../kit/fastbounds.js';
 import { WALL_LAYERS } from '../kit/textures.js';
 import { GLSL_COMMON, bindCityUniforms, patchMaterial } from './materials.js';
 
@@ -156,7 +157,7 @@ export class FacadeBuilder {
     const geo = new THREE.BufferGeometry();
     for (const [f, , size, norm, name] of STREAMS) geo.setAttribute(name, new THREE.BufferAttribute(this[f].take(), size, norm));
     geo.setIndex(new THREE.BufferAttribute(this.v > 65535 ? this.I.take() : Uint16Array.from(this.I.view()), 1));
-    geo.computeBoundingBox(); geo.computeBoundingSphere();
+    boundsOf(geo);
     markBuilt(this);
     return geo;
   }

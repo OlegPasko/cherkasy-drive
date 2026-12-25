@@ -11,7 +11,7 @@ import { MB } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { OVERHANG } from '../collision.js';
 import { FRAME_OF } from './frame.js';
-import { inPoly, ringPts, rng } from './geo.js';
+import { inPoly, ringPts, rng, within } from './geo.js';
 import { canvasTex } from './sculpt.js';
 import { edgeFace, ringFaces, wall, win, rect, fbox, fsolid, quad, finish, UP } from './blockkit.js';
 import { frame, sboxer, along, crossing, barTex } from './bridgekit.js';
@@ -286,5 +286,7 @@ export function buildSchool7({ root, map, solids: S, heightAt }) {
   const flights=[[feet[0],stairs[0],ends[0]],[feet[1],stairs[1],ends[0]],[stairs[2],ends[1]]]; // no trees on the stairs
   const stats=finish(root,'school7',B,M,['brick','det']);
   console.log(`[cherkasy] School 7 and Odeska footbridge: ${stats.verts} verts, ${stats.meshes} meshes`);
-  return { footprints, bridge:{ends,deck,width}, clear(x,z) {return clearPolys.some(p=>inPoly(p,x,z) || along([...p,p[0]],x,z).d<4) || (x>-1450 && x<-900 && z>-3200 && z<-2450 && roads.some(q=>along(q.p,x,z).d<q.w)) || along(ends,x,z).d<2 || flights.some(f=>along(f,x,z).d<2.5);},update(){M.lit.emissiveIntensity=nightK.value*.8;} };
+  const closed = clearPolys.map(p=>[...p,p[0]]);
+  const grounds = within([...clearPolys.flat(), ...ends, ...flights.flat()], 4, (x,z) => clearPolys.some((p,i)=>inPoly(p,x,z) || along(closed[i],x,z).d<4) || along(ends,x,z).d<2 || flights.some(f=>along(f,x,z).d<2.5));
+  return { footprints, bridge:{ends,deck,width}, clear(x,z) {return grounds(x,z) || (x>-1450 && x<-900 && z>-3200 && z<-2450 && roads.some(q=>along(q.p,x,z).d<q.w));},update(){M.lit.emissiveIntensity=nightK.value*.8;} };
 }

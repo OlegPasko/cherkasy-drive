@@ -18,7 +18,7 @@
 //     With useWorkers and Worker support the footprints are split into 256 m stripes over `workers` module workers
 //     (each is posted only its share of the already parsed map.buildings – one JSON parse in all, no worker holds the
 //     whole list –, builds it with the facade kit, and sends back packed tile geometry plus
-//     recorded solids, replayed here into `solids` in share order as the replies come in; a failed
+//     solids, cleaned and measured there and added here to `solids` in share order as the replies come in; a failed
 //     worker's share is built here instead); without workers one time-sliced pass on this thread. The generator's roof
 //     anchors (`zips`, a climbing game's) are not asked for: nothing in the game reads them.
 //     hf: ground.js height field (hf.heightAt, hf.data for the workers).
@@ -29,6 +29,8 @@
 //   levels) by the mesh's draw range: no extra mesh, no extra draw call.
 import { buildBuildings as generate, buildBuildingsAsync } from '../buildings.js';
 import { batchTiles, mergeGeometries, dropArrays } from '../../kit/batch.js';
+import { free } from '../../kit/mem.js';
+import { createCollisionWorld } from '../collision.js';
 import { heightFieldFrom } from './ground.js';
 import { packGeometry, unpackGeometry, inWorker, roadIndex } from './geo.js';
 export { roadIndex };
@@ -60,33 +62,13 @@ export function buildBuildings({ map, solids, zips, heightAt, skip = null, dress
   return { ...res, boxes: plainBoxes(res.boxes) };
 }
 
-// ------------------------------------------------------------------------------------------------ recording sink
-// solids as flat numbers so a worker can hand them over; replay() feeds a real collision world
-function recorder() {
-  const num = [], kinds = [], kix = new Map();
-  const k = (kind) => { const s = kind == null ? 'wall' : String(kind); let i = kix.get(s); if (i === undefined) { i = kinds.length; kinds.push(s); kix.set(s, i); } return i; };
-  const flat = (P) => (Array.isArray(P[0]) ? P.flat() : Array.from(P));
-  let count = 0;
-  const S = {
-    get count() { return count; },
-    box(x0, y0, z0, x1, y1, z1, kind, flags = 0) { count++; num.push(0, k(kind), flags, x0, y0, z0, x1, y1, z1); return count - 1; },
-    cyl(x, z, y0, y1, r0, r1 = r0, kind, flags = 0) { count++; num.push(1, k(kind), flags, x, z, y0, y1, r0, r1); return count - 1; },
-    prism(pts, y0, a, bx = 0, bz = 0, kind, flags = 0) { count++; const P = flat(pts); num.push(2, k(kind), flags, y0, a, bx || 0, bz || 0, P.length, ...P); return count - 1; },
-    obox(cx, cz, hx, hz, ang, y0, y1, kind, flags = 0) {
-      const c = Math.cos(ang), s = Math.sin(ang), P = [];
-      for (const [u, v] of [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]]) P.push(cx + u * c - v * s, cz + u * s + v * c);
-      return S.prism(P, y0, y1, 0, 0, kind, flags);
-    },
-  };
-  return { S, take: () => ({ num: Float64Array.from(num), kinds }) };
-}
-function replay({ num, kinds }, solids) {
-  for (let i = 0; i < num.length;) {
-    const op = num[i], kind = kinds[num[i + 1]], fl = num[i + 2], a = i + 3;
-    if (op === 0) { solids.box(num[a], num[a + 1], num[a + 2], num[a + 3], num[a + 4], num[a + 5], kind, fl); i = a + 6; }
-    else if (op === 1) { solids.cyl(num[a], num[a + 1], num[a + 2], num[a + 3], num[a + 4], num[a + 5], kind, fl); i = a + 6; }
-    else { const n = num[a + 4]; solids.prism(num.subarray(a + 5, a + 5 + n), num[a], num[a + 1], num[a + 2], num[a + 3], kind, fl); i = a + 5 + n; }
-  }
+// ------------------------------------------------------------------------------------------------ a worker's solids
+// registered in a collision world of its own, so the outlines are cleaned and measured there and this thread only copies
+// the result behind what it has (collision.js pack / absorb): 250 thousand solids took it 200 ms one by one
+function workerSolids() {
+  const C = createCollisionWorld();
+  return { S: { get count() { return C.count; }, box: (x0, y0, z0, x1, y1, z1, kind, flags) => C.box(x0, y0, z0, x1, y1, z1, kind ?? 'wall', flags), cyl: (x, z, y0, y1, r0, r1, kind, flags) => C.cyl(x, z, y0, y1, r0, r1, kind ?? 'wall', flags),
+    prism: (pts, y0, a, bx, bz, kind, flags) => C.prism(pts, y0, a, bx, bz, kind ?? 'wall', flags) }, take: () => C.pack() };
 }
 
 // a generator tile's two detail geometries: det (always drawn) and near (drawn close by only)
@@ -103,13 +85,13 @@ if (inWorker()) {
       const { buildings, hf, skip, plus, roads } = e.data;
       const tf = performance.now();
       const dress = await loadDress(); // fetchMs is now just this import: the share arrives with the message
-      const R = recorder(), H = heightFieldFrom(hf), tb = performance.now();
+      const R = workerSolids(), H = heightFieldFrom(hf), tb = performance.now();
       const res = generate({ map: { buildings }, solids: R.S, heightAt: H.heightAt, skip: new Set(skip), dress, plus, roadAt: roadIndex(roads) });
       const transfer = [], tiles = [];
       for (const t of res.tiles.values()) tiles.push({ key: t.key, cx: t.cx, cz: t.cz, fac: packGeometry(t.fac.build(), transfer), ...detOf(t, (g) => packGeometry(g, transfer)) });
       const rec = R.take();
+      for (const a of Object.values(rec)) if (ArrayBuffer.isView(a)) transfer.push(a.buffer);
       res.stats.fetchMs = Math.round(tb - tf); res.stats.buildMs = Math.round(performance.now() - tb); res.stats.startMs = Math.round(tf);
-      transfer.push(rec.num.buffer);
       const doors = Float32Array.from(res.doors);
       transfer.push(doors.buffer);
       self.postMessage({ tiles, rec, footprints: res.footprints, landmarks: res.landmarks, doors, stats: res.stats }, [...new Set(transfer)]);
@@ -154,7 +136,7 @@ export async function buildCityBuildings({ root, map, hf, solids, skip = null, f
     let next = 0, done = 0;
     B = { footprints: [], landmarks: [], doors: [], stats };
     const absorb = (o) => {
-      if (o.rec) replay(o.rec, solids);
+      if (o.rec) { solids.absorb(o.rec); for (const a of Object.values(o.rec)) if (ArrayBuffer.isView(a)) free(a); }
       if (o.doors?.length) B.doors.push(o.doors);
       for (const t of o.tiles) addTile(t.key, t.cx, t.cz, t.fac, t.det, t.near);
       for (const f of o.footprints) B.footprints.push(f);

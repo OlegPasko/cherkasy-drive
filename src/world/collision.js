@@ -17,6 +17,9 @@
 //   disable(id) / enable(id) / isEnabled(id)  runtime switch (a snapped tree trunk); takes effect immediately
 //   cut(id, parts) -> ids   a solid broken through: it goes off, what is left of it ([cx, cz, hx, hz, ang, y0, y1] each)
 //                comes in its place; cuts counts the parts (count - cuts: the solids that were registered as such)
+//   pack() -> { n, nv, kinds, ...arrays }   what a worker registered, to be posted as it is (transfer: every array's
+//                buffer; this world is spent then);  absorb(packed)   adds it here, as if registered one by one, cleaning
+//                and measuring done
 //   finalize()   builds the grid; also done lazily by the first query after a registration. A few solids registered later
 //                (EXTRA_MAX, inside the grid's area: the two ends of a broken fence) join it in place, without a rebuild
 //   Queries (all skip disabled solids):
@@ -46,6 +49,7 @@
 //   enabled (get / set), dispose() }: wire outlines of nearby solids, rebuilt only after the camera moved moveStep m
 // convexPieces(pts, holes?) -> [{ pts: [x, z, ...] (CCW), inner: Uint8Array (1 = edge shared with another piece) }]
 import * as THREE from 'three';
+import { resized as grow } from '../kit/mem.js';
 
 export const OVERHANG = 1;
 const OFF = 2; // disabled
@@ -53,7 +57,6 @@ export const BOX = 0, CYL = 1, PRISM = 2;
 const NONE = -1, EXTRA_MAX = 600;
 
 const CORN = [1, 1, 1, -1, -1, 1, -1, -1, 0, 0]; // box corners + centre (sign along forward, right)
-const grow = (a, len) => { const b = new a.constructor(len); b.set(a); return b; };
 
 export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05, walkSlope = 0.6 } = {}) {
   let n = 0, cap = 256, nv = 0, vcap = 1024;
@@ -169,6 +172,19 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
     return id;
   }
 
+  function pack() {
+    return { n, nv, kinds, type: grow(type, n), flag: grow(flag, n), kix: grow(kix, n), grp: grow(grp, n), bb: grow(bb, n * 6), par: grow(par, n * 4), vref: grow(vref, n * 2), vx: grow(vx, nv * 2), ed: grow(ed, nv * 4), inner: grow(inner, nv) };
+  }
+  function absorb(p) {
+    if (!p.n) return;
+    reserve(p.n); reserveV(p.nv);
+    const k = Uint8Array.from(p.kinds, kindId), q = n;
+    type.set(p.type, q); flag.set(p.flag, q); bb.set(p.bb, q * 6); par.set(p.par, q * 4); vref.set(p.vref, q * 2);
+    vx.set(p.vx, nv * 2); ed.set(p.ed, nv * 4); inner.set(p.inner, nv);
+    for (let i = 0; i < p.n; i++) { kix[q + i] = k[p.kix[i]]; grp[q + i] = p.grp[i] + q; if (p.type[i] === PRISM) vref[2 * (q + i)] += nv; }
+    n += p.n; nv += p.nv; version += p.n; dirty = true;
+  }
+
   function disable(id) { setOff(id, true); }
   function cut(id, parts) {
     disable(id);
@@ -189,14 +205,14 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
   // room for the solids that join later without a rebuild (EXTRA_MAX)
   function trim() {
     if (cap > n * 1.1 + 2048) {
-      const c = n + 2 * EXTRA_MAX, cut = (a, len) => a.slice(0, len);
+      const c = n + 2 * EXTRA_MAX, cut = grow;
       type = cut(type, c); flag = cut(flag, c); kix = cut(kix, c); grp = cut(grp, c);
       bb = cut(bb, c * 6); par = cut(par, c * 4); vref = cut(vref, c * 2);
       stamp = cut(stamp, c); gmark = cut(gmark, c); cap = c;
     }
     if (vcap > nv * 1.1 + 8192) {
       const c = nv + 8 * EXTRA_MAX;
-      vx = vx.slice(0, c * 2); ed = ed.slice(0, c * 4); inner = inner.slice(0, c); vcap = c;
+      vx = grow(vx, c * 2); ed = grow(ed, c * 4); inner = grow(inner, c); vcap = c;
     }
   }
   function finalize() {
@@ -747,7 +763,7 @@ export function createCollisionWorld({ cell = 24, terrain = null, hintTol = 0.05
   }
 
   return {
-    box, obox, cyl, prism, disable, enable, cut, finalize, setTerrain, terrainHeight,
+    box, obox, cyl, prism, pack, absorb, disable, enable, cut, finalize, setTerrain, terrainHeight,
     isEnabled: (id) => id >= 0 && id < n && !(flag[id] & OFF),
     raycast, groundHeight, topAt, surfaceAt, ceilingAt, solidAt,
     inside: (x, y, z) => solidAt(x, y, z) >= 0,

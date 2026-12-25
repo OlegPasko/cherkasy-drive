@@ -39,16 +39,31 @@ const KEEP = { road: 2, service: 1.5, building: 1.5 }; // room left between a wa
 const LEVEL = 20;       // the level run past the last level crossing before the cut starts (m)
 let shaped = null;
 
-// signed offset of (x, z) from polyline L (+ to the left of its direction) and the arc length there
-function nearest(L, cum, x, z) {
-  let best = Infinity, s = 0, o = 0;
-  for (let k = 1; k < L.length; k++) {
-    const [ax, az] = L[k - 1], ex = L[k][0] - ax, ez = L[k][1] - az, len = cum[k] - cum[k - 1] || 1;
-    const f = Math.min(len, Math.max(0, ((x - ax) * ex + (z - az) * ez) / len));
-    const px = x - ax - ex * f / len, pz = z - az - ez * f / len, d = Math.hypot(px, pz);
-    if (d < best) { best = d; s = cum[k - 1] + f; o = (ex * pz - ez * px) >= 0 ? d : -d; }
-  }
-  return { s, o };
+// signed offset of (x, z) from polyline L (+ to the left of its direction) and the arc length there: -> fn(x, z) -> { s, o }.
+// It is asked for every point of the raster and of the streets beside it, so each 32 m square keeps the segments that can be
+// the nearest one in it: those not farther from its middle than the nearest is, plus the way across the square
+function nearestOn(L, cum, size = 32) {
+  const cells = new Map(), reach = size * Math.SQRT2 + 1e-6, from = { d: 0, f: 0, px: 0, pz: 0 };
+  const to = (k, x, z) => {
+    const ax = L[k - 1][0], az = L[k - 1][1], ex = L[k][0] - ax, ez = L[k][1] - az, len = cum[k] - cum[k - 1] || 1;
+    const f = Math.min(len, Math.max(0, ((x - ax) * ex + (z - az) * ez) / len)), px = x - ax - ex * f / len, pz = z - az - ez * f / len;
+    from.f = f; from.px = px; from.pz = pz; return (from.d = Math.hypot(px, pz));
+  };
+  const all = L.map((_, k) => k).slice(1);
+  const near = (i, j) => {
+    const x = (i + 0.5) * size, z = (j + 0.5) * size, D = all.map((k) => to(k, x, z)), most = Math.min(...D) + reach;
+    return all.filter((_, q) => D[q] <= most);
+  };
+  return (x, z) => {
+    const i = Math.floor(x / size), j = Math.floor(z / size), key = i * 65536 + j;
+    let list = cells.get(key); if (!list) cells.set(key, (list = near(i, j)));
+    let best = Infinity, s = 0, o = 0;
+    for (let q = 0; q < list.length; q++) {
+      const k = list[q], d = to(k, x, z);
+      if (d < best) { best = d; s = cum[k - 1] + from.f; o = ((L[k][0] - L[k - 1][0]) * from.pz - (L[k][1] - L[k - 1][1]) * from.px) >= 0 ? d : -d; }
+    }
+    return { s, o };
+  };
 }
 
 export function shapeRailCut(hf, map, geo) {
@@ -73,8 +88,11 @@ export function shapeRailCut(hf, map, geo) {
   // Lunacharka service road and footpath, OSM node 1685711953, just short of the school footbridge 160513325), so
   // the crossing, its road and its path keep their level; the cut starts LEVEL m past it.
   const pairs = (p) => Array.from({ length: p.length / 2 }, (_, i) => [p[2 * i], p[2 * i + 1]]);
-  const over = [];
+  // does a flat [x, z, ...] way come into the box [x0, z0, x1, z1] at all? (nearly none of the city's 20 thousand does)
+  const comes = (p, b) => { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (let i = 0; i < p.length; i += 2) { const x = p[i], z = p[i + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; } return x1 >= b[0] && x0 <= b[2] && z1 >= b[1] && z0 <= b[3]; };
+  const over = [], line = [Math.min(...route.map((p) => p[0])) - 1, Math.min(...route.map((p) => p[1])) - 1, Math.max(...route.map((p) => p[0])) + 1, Math.max(...route.map((p) => p[1])) + 1];
   for (const r of map.roads ?? []) {
+    if (!comes(r.p, line)) continue;
     const P = pairs(r.p);
     for (let k = 1; k < P.length; k++) { const c = crossing(route, P[k - 1], P[k]); if (c) over.push({ s: c.s, br: !!r.br }); }
   }
@@ -93,7 +111,7 @@ export function shapeRailCut(hf, map, geo) {
   const reach = route.filter((_, i) => cum[i] < end + 80 && (cum[i + 1] ?? Infinity) > s0 - REACH);
   const box = [Math.min(...reach.map(p => p[0])) - REACH - 6, Math.min(...reach.map(p => p[1])) - REACH - 6,
     Math.max(...reach.map(p => p[0])) + REACH + 6, Math.max(...reach.map(p => p[1])) + REACH + 6];
-  const inBox = (x, z) => x >= box[0] && x <= box[2] && z >= box[1] && z <= box[3];
+  const inBox = (x, z) => x >= box[0] && x <= box[2] && z >= box[1] && z <= box[3], nearest = nearestOn(route, cum);
 
   // room on each side of every station: the streets (not their bridges), the garage lanes and the buildings beside the
   // line each block the wall at their distance less KEEP. An obstacle on the bed itself (a bridge abutment's end) is
@@ -101,7 +119,7 @@ export function shapeRailCut(hf, map, geo) {
   const n = Math.floor(end / DS) + 1, room = [new Float32Array(n).fill(REACH), new Float32Array(n).fill(REACH)];
   const block = (x, z, r) => {
     if (!inBox(x, z)) return;
-    const q = nearest(route, cum, x, z), d = Math.abs(q.o);
+    const q = nearest(x, z), d = Math.abs(q.o);
     if (d < FLOOR_W + 0.5 || d > REACH + r) return;
     const side = q.o > 0 ? 0 : 1, i0 = Math.max(0, Math.ceil((q.s - r) / DS)), i1 = Math.min(n - 1, Math.floor((q.s + r) / DS));
     for (let i = i0; i <= i1; i++) {
@@ -115,7 +133,7 @@ export function shapeRailCut(hf, map, geo) {
       for (let j = 0; j <= m; j++) block(ax + (bx - ax) * j / m, az + (bz - az) * j / m, r);
     }
   };
-  for (const r of map.roads ?? []) if (r.k === 'm' && !r.br) dense(pairs(r.p), 2, r.w / 2 + (r.c === 'service' ? KEEP.service : KEEP.road));
+  for (const r of map.roads ?? []) if (r.k === 'm' && !r.br && comes(r.p, box)) dense(pairs(r.p), 2, r.w / 2 + (r.c === 'service' ? KEEP.service : KEEP.road));
   for (const b of map.buildings ?? []) {
     let hit = false;
     for (let i = 0; i < b.p.length && !hit; i += 2) hit = inBox(b.p[i], b.p[i + 1]);
@@ -150,7 +168,7 @@ export function shapeRailCut(hf, map, geo) {
     }
   }
   const trench = (x, z) => {
-    const q = nearest(route, cum, x, z);
+    const q = nearest(x, z);
     if (q.s <= s0 || q.s >= end || Math.abs(q.o) > REACH + 4) return Infinity;
     const u = q.s / DS, i = Math.min(n - 2, Math.floor(u)), f = u - i, side = q.o > 0 ? 0 : 1;
     const bed = F[i] + (F[i + 1] - F[i]) * f, k = K[side][i] + (K[side][i + 1] - K[side][i]) * f;
@@ -161,12 +179,18 @@ export function shapeRailCut(hf, map, geo) {
   const rx = Math.ceil((box[2] - box[0]) / STEP) + 1, rz = Math.ceil((box[3] - box[1]) / STEP) + 1;
   const T = new Float32Array(rx * rz).fill(Infinity);
   let carved = 0;
-  for (let j = 0; j < rz; j++) for (let i = 0; i < rx; i++) {
-    const x = box[0] + i * STEP, z = box[1] + j * STEP;
-    if (along(reach, x, z).d > REACH + 6) continue;
-    const t = trench(x, z);
-    T[j * rx + i] = t;
-    if (t < L(x, z) - 0.02) carved++;
+  const SQ = 16, half = SQ * STEP * Math.SQRT1_2 + 1e-6; // nodes to a square, and from its middle to its corner: most squares are wholly off the line, or on it
+  for (let b = 0; b < rz; b += SQ) for (let a = 0; a < rx; a += SQ) {
+    const d = along(reach, box[0] + (a + SQ / 2) * STEP, box[1] + (b + SQ / 2) * STEP).d;
+    if (d - half > REACH + 6) continue;
+    const ask = d + half > REACH + 6;
+    for (let j = b; j < Math.min(b + SQ, rz); j++) for (let i = a; i < Math.min(a + SQ, rx); i++) {
+      const x = box[0] + i * STEP, z = box[1] + j * STEP;
+      if (ask && along(reach, x, z).d > REACH + 6) continue;
+      const t = trench(x, z);
+      T[j * rx + i] = t;
+      if (t < L(x, z) - 0.02) carved++;
+    }
   }
   const Tq = (x, z) => {
     const u = (x - box[0]) / STEP, v = (z - box[1]) / STEP, i = Math.floor(u), j = Math.floor(v);

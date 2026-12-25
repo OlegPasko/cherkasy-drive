@@ -19,7 +19,7 @@ import * as THREE from 'three';
 import { MB } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { canvasTex, decal as decalMat } from './sculpt.js';
-import { ringPts, area2 } from './geo.js';
+import { ringPts, area2, bboxOf } from './geo.js';
 import { edgeFaces, pt, quad, panel, fbox, wall, win, decal, mats, finish } from './bldkit.js';
 
 const OSM_ID = 415321196;
@@ -238,18 +238,27 @@ export function buildAvrora({ root, map, solids: S, zips: Z, heightAt }) {
   // ---- the car park between the shop and the street: asphalt, bay lines, a walkway, lamp posts
   const parked = [];
   {
-    // distance past the kerb of the nearest road (< 0 on its carriageway); Smilianska alone bounds the apron's reach
+    // distance past the kerb of the nearest road (< 0 on its carriageway; 3 m and more are one to those who ask), over
+    // the pieces that come by the lot at all; Smilianska alone bounds the apron's reach
+    const FAR = 3, lot = bboxOf([[-WEST, -60], [WF + 3, -60], [-WEST, depth + BACK], [WF + 3, depth + BACK]].map(([u, v]) => L(u, v)));
+    const pieces = (list) => list.flatMap((r) => {
+      const o = [], h = r.w / 2, m = h + FAR;
+      for (let i = 0; i + 3 < r.p.length; i += 2) {
+        const [ax, az, bx, bz] = r.p.slice(i, i + 4);
+        if (Math.max(ax, bx) > lot.x0 - m && Math.min(ax, bx) < lot.x1 + m && Math.max(az, bz) > lot.z0 - m && Math.min(az, bz) < lot.z1 + m) o.push({ ax, az, ex: bx - ax, ez: bz - az, h });
+      }
+      return o;
+    });
     const near = map.roads.filter((r) => r.k !== 'f' && r.p.some((v, i) => (i % 2 ? Math.abs(v - (A[1] + V[1] * -20)) : Math.abs(v - (A[0] + U[0] * WF / 2 + V[0] * -20))) < 120));
-    const past = (x, z, list = near) => {
-      let d = Infinity;
-      for (const r of list) for (let i = 0; i + 3 < r.p.length; i += 2) {
-        const ax = r.p[i], az = r.p[i + 1], ex = r.p[i + 2] - ax, ez = r.p[i + 3] - az, l2 = ex * ex + ez * ez || 1;
-        const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / l2));
-        d = Math.min(d, Math.hypot(ax + ex * t - x, az + ez * t - z) - r.w / 2);
+    const all = pieces(near), smil = pieces(near.filter((r) => /Смілянськ/.test(r.n ?? '')));
+    const past = (x, z, list = all) => {
+      let d = FAR;
+      for (const { ax, az, ex, ez, h } of list) {
+        const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
+        d = Math.min(d, Math.hypot(ax + ex * t - x, az + ez * t - z) - h);
       }
       return d;
     };
-    const smil = near.filter((r) => /Смілянськ/.test(r.n ?? ''));
     let reach = 40;
     for (const u of [0, WF / 2, WF]) for (let v = -1; v > -60; v -= 0.5) if (past(...L(u, v), smil) < 1.2) { reach = Math.min(reach, -v - 0.5); break; }
     const V0 = -reach, N = 2; // the apron runs from the street (v = V0) to the shop's plinth (v = 0)

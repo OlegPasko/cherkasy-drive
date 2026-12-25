@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { MB } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { canvasTex } from './sculpt.js';
-import { ringPts, area2, inPoly } from './geo.js';
+import { ringPts, area2, inPoly, within } from './geo.js';
 import { edgeFaces, pt, fbox, wall, win, decal, mats, finish } from './bldkit.js';
 import { OVERHANG } from '../collision.js';
 import { topMesh, groundMat } from './bridgekit.js';
@@ -176,7 +176,7 @@ export function buildLunaShops({ root, map, solids: S, zips: Z, heightAt, ground
   };
   return {
     footprints: [{ poly: ring, h: top + 0.5 - base, kind: 'retail', name: 'АТБ' }],
-    clear: (x, z) => inPoly(ring, x, z) || inUV(x, z, APRON) || LOTS.some((r) => inUV(x, z, r)),
+    clear: within([...ring, ...[APRON, ...LOTS].flatMap(([u0, u1, v0, v1]) => [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)])], 2, (x, z) => inPoly(ring, x, z) || inUV(x, z, APRON) || LOTS.some((r) => inUV(x, z, r))),
     parked,
     update() { M.lit.emissiveIntensity = 0.75 * nightK.value; M.sign.emissiveIntensity = 0.1 + 0.85 * nightK.value; },
   };

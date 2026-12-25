@@ -13,7 +13,7 @@ import { MB, M4 } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { PARK_PINE, PARK_GREENS, foliage } from '../trees.js';
 import { SG, canvasTex, decal } from './sculpt.js';
-import { rng, area2, inPoly, bboxOf, centroid, triangulate, areaOf } from './geo.js';
+import { rng, area2, inPoly, inAny, bboxOf, centroid, triangulate, areaOf } from './geo.js';
 import { PARK, HEATH, LAWNS, BEDS, FOUNTAINS, SUNDIAL, PEDFOUNTAIN, SHINGLE } from './rosevalley_data.js';
 
 const PI = Math.PI;
@@ -32,7 +32,7 @@ export function buildRoseValley({ root, solids: S, zips: Z, heightAt, ground, ge
   const y0 = (x, z) => gh(x, z) + 0.17;
   const park = toRing(geo, PARK[0]), heath = HEATH.map(r => toRing(geo, r)), shingle = SHINGLE.map(r => toRing(geo, r));
   const lawns = LAWNS.map(r => toRing(geo, r)), beds = BEDS.map(r => toRing(geo, r));
-  const inPark = (x, z) => inPoly(park, x, z), onBeach = (x, z) => heath.some(P => inPoly(P, x, z)) || shingle.some(P => inPoly(P, x, z));
+  const inPark = inAny([park]), onBeach = inAny([...heath, ...shingle]);
   const isWater = (x, z) => ground?.isWater?.(x, z) ?? false;
   const R = rng(2024);
   const group = Object.assign(new THREE.Group(), { name: 'rose-valley' });

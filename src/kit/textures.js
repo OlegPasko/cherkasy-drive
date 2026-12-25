@@ -27,7 +27,7 @@ const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10); // quintic
 // value noise on a lattice that wraps every `period` cells (x, y in cells)
 export function tileNoise(x, y, period, seed = 0) {
   const xi = Math.floor(x), yi = Math.floor(y), fx = fade(x - xi), fy = fade(y - yi);
-  const w = (v) => ((v % period) + period) % period;
+  const w = (v) => (v >= 0 && v < period ? v : ((v % period) + period) % period);
   const x0 = w(xi), x1 = w(xi + 1), y0 = w(yi), y1 = w(yi + 1);
   const a = hash3(x0, y0, seed), b = hash3(x1, y0, seed), c = hash3(x0, y1, seed), d = hash3(x1, y1, seed);
   return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
@@ -49,8 +49,9 @@ function paint(size, fn) {
   return out;
 }
 const clamp255 = (v) => (v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255));
-const mix = (a, b, t) => a.map((v, i) => v * (1 - t) + b[i] * t);
-const mul = (c, k) => c.map((v) => v * k);
+// (a texel of three is the rule, and there are a million of them)
+const mix = (a, b, t) => (a.length === 3 ? [a[0] * (1 - t) + b[0] * t, a[1] * (1 - t) + b[1] * t, a[2] * (1 - t) + b[2] * t] : a.map((v, i) => v * (1 - t) + b[i] * t));
+const mul = (c, k) => (c.length === 3 ? [c[0] * k, c[1] * k, c[2] * k] : c.map((v) => v * k));
 const smooth = (lo, hi, x) => fade(Math.min(1, Math.max(0, (x - lo) / (hi - lo))));
 
 // masonry: rows of units (cols per tile row, rows per tile), running bond; returns {joint 0..1, id}

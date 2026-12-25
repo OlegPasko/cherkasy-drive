@@ -51,8 +51,11 @@ import * as THREE from 'three';
 import { WATER_Y } from '../water.js';
 import { patchMaterial } from '../materials.js';
 import { decalBias, isReversedDepth } from '../../render/renderer.js';
-import { mergeGeometries, cellRanges, releaseArrays } from '../../kit/batch.js';
-import { ringPts, triangulate, area2, bboxOf, BitRaster, packGeometry, unpackGeometry, inWorker } from './geo.js';
+import { mergeGeometries, cellRanges, dropArrays, releaseArrays } from '../../kit/batch.js';
+import { Grow } from '../../kit/mesh.js';
+import { boundsOf } from '../../kit/fastbounds.js';
+import { free, resized } from '../../kit/mem.js';
+import { ringPts, triangulate, bboxOf, BitRaster, packGeometry, unpackGeometry, inWorker } from './geo.js';
 import { createDrawDistance } from '../drawdist.js';
 import { FAR, farLattice, buildFarData, decodeIds } from './groundfar.js';
 
@@ -442,36 +445,63 @@ function toGeometry(streams, index, count) {
   const geo = new THREE.BufferGeometry();
   for (const [name, [arr, size]] of Object.entries(streams)) geo.setAttribute(name, new THREE.BufferAttribute(new Float32Array(arr), size));
   geo.setIndex(new THREE.BufferAttribute(count > 65535 ? new Uint32Array(index) : new Uint16Array(index), 1));
-  geo.computeBoundingBox(); geo.computeBoundingSphere();
+  boundsOf(geo);
   return geo;
 }
+const hash = (k) => { const a = Math.floor(k / 4194304), h = Math.imul(a, 0x9e3779b1) ^ Math.imul(k - a * 4194304, 0x85ebca6b); return h ^ (h >>> 15); };
+// Typed stores throughout: three of these workers run at once on their own copies of the map, and with plain arrays, a Map
+// of boxed keys and a small array per clipped point each held 300 MB while it worked, a gigabyte together.
 class Tile {
-  constructor() { this.v = []; this.nv = []; this.sv = []; this.idx = []; this.n = 0; this.shared = new Map(); }
-  add(x, y, z, nx, ny, nz, s) {
-    const v = this.v, k = v.length;
-    v[k] = x; v[k + 1] = y; v[k + 2] = z;
-    this.nv.push(nx, ny, nz); this.sv.push(s);
-    return this.n++;
+  constructor() { this.v = new Grow(Float32Array); this.nv = new Grow(Float32Array); this.sv = new Grow(Float32Array); this.idx = new Grow(Uint32Array); this.n = 0; this.slots = null; this.used = 0; }
+  add(x, y, z, nx, ny, nz, s) { this.v.push3(x, y, z); this.nv.push3(nx, ny, nz); this.sv.push1(s); return this.n++; }
+  // the slot of a snapped position on a layer in the tile's own hash table: this.slots.id[slot] is its vertex, -1 = none yet
+  // (then the caller fills it in). qx, qz: 5 cm steps, up to 2^21 either way
+  slot(layer, qx, qz) {
+    if (!this.slots || this.used * 3 > this.slots.id.length * 2) this.rehash();
+    const { key, id } = this.slots, mask = id.length - 1, k = (layer * 4194304 + qx) * 4194304 + qz;
+    let h = hash(k) & mask;
+    while (id[h] >= 0 && key[h] !== k) h = (h + 1) & mask;
+    if (id[h] < 0) { key[h] = k; this.used++; }
+    return h;
+  }
+  rehash() {
+    const old = this.slots, n = old ? old.id.length * 2 : 1024, key = new Float64Array(n), id = new Int32Array(n).fill(-1), mask = n - 1;
+    if (old) for (let i = 0; i < old.id.length; i++) {
+      if (old.id[i] < 0) continue;
+      let h = hash(old.key[i]) & mask;
+      while (id[h] >= 0) h = (h + 1) & mask;
+      key[h] = old.key[i]; id[h] = old.id[i];
+    }
+    if (old) { free(old.key); free(old.id); }
+    this.slots = { key, id };
   }
   geometry() {
-    const geo = toGeometry({ position: [this.v, 3], normal: [this.nv, 3], aSurf: [this.sv, 1] }, this.idx, this.n);
-    this.v = this.nv = this.sv = this.idx = this.shared = null;
+    this.slots = null;
+    if (!this.idx.n) return null;
+    const geo = new THREE.BufferGeometry(), exact = (q) => resized(q.a, q.n);
+    for (const [name, q, size] of [['position', this.v, 3], ['normal', this.nv, 3], ['aSurf', this.sv, 1]]) geo.setAttribute(name, new THREE.BufferAttribute(exact(q), size));
+    const small = this.n <= 65535;
+    geo.setIndex(new THREE.BufferAttribute(small ? Uint16Array.from(this.idx.view()) : exact(this.idx), 1));
+    boundsOf(geo);
+    if (small) free(this.idx.a);
+    this.v = this.nv = this.sv = this.idx = null;
     return geo;
   }
 }
 
-// Sutherland-Hodgman against one axis-aligned line: keep the side where sign * (p[axis] - v) >= 0
-function clipHalf(P, axis, v, sign) {
-  const out = [], side = (p) => sign * (p[axis] - v);
-  let prev = P[P.length - 1], sp = side(prev);
-  for (const cur of P) {
-    const sc = side(cur);
+// Sutherland-Hodgman against one axis-aligned line, on flat [x, z, ...] points: keeps the side where sign * (p[axis] - v) >= 0;
+// n points of P -> their number in Q
+function clipHalf(P, n, axis, v, sign, Q) {
+  if (!n) return 0;
+  let m = 0, px = P[2 * n - 2], pz = P[2 * n - 1], sp = sign * ((axis ? pz : px) - v);
+  for (let i = 0; i < n; i++) {
+    const x = P[2 * i], z = P[2 * i + 1], sc = sign * ((axis ? z : x) - v);
     // an edge crossing the line contributes the crossing point, then the current vertex if it is kept
-    if (sp < 0 !== sc < 0) { const f = sp / (sp - sc); out.push([prev[0] + f * (cur[0] - prev[0]), prev[1] + f * (cur[1] - prev[1])]); }
-    if (sc >= 0) out.push(cur);
-    prev = cur; sp = sc;
+    if (sp < 0 !== sc < 0) { const f = sp / (sp - sc); Q[2 * m] = px + f * (x - px); Q[2 * m + 1] = pz + f * (z - pz); m++; }
+    if (sc >= 0) { Q[2 * m] = x; Q[2 * m + 1] = z; m++; }
+    px = x; pz = z; sp = sc;
   }
-  return out;
+  return m;
 }
 
 // the CPU part (no materials, no scene): tile geometries, markings, rasters, bank segments, water distance
@@ -491,58 +521,59 @@ export function buildGroundData({ map, hf, parts = ['land', 'roads', 'cover'] })
     if (!t) tiles.set(key, t = new Tile());
     return t;
   };
-  const normalAt = (x, z) => {
-    const e = 3, gx = (H(x - e, z) - H(x + e, z)) / (2 * e), gz = (H(x, z - e) - H(x, z + e)) / (2 * e), l = Math.hypot(gx, 1, gz);
-    return [gx / l, 1 / l, gz / l];
-  };
   let nTri = 0;
 
-  // convex piece on one layer -> triangle fan (upward winding); vertices shared inside the tile
-  const fan = (P, off, surf) => {
+  // convex piece (n flat points) on one layer -> triangle fan (upward winding); vertices shared inside the tile
+  const layers = [], ids = new Int32Array(64);
+  const fan = (P, n, off, surf) => {
     let mx = 0, mz = 0;
-    for (const p of P) { mx += p[0]; mz += p[1]; }
-    const t = tileAt(mx / P.length, mz / P.length);
-    let layer = t.shared.get(off * 64 + surf);
-    if (!layer) t.shared.set(off * 64 + surf, layer = new Map());
-    const ids = [];
-    for (const p of P) {
-      const qx = Math.round(p[0] * 20), qz = Math.round(p[1] * 20), key = qx * 4194304 + qz;
-      let id = layer.get(key);
-      if (id === undefined) {
-        const x = qx / 20, z = qz / 20, nn = normalAt(x, z);
-        id = t.add(x, H(x, z) + off, z, nn[0], nn[1], nn[2], surf);
-        layer.set(key, id);
+    for (let i = 0; i < n; i++) { mx += P[2 * i]; mz += P[2 * i + 1]; }
+    const t = tileAt(mx / n, mz / n), tag = off * 64 + surf;
+    let layer = layers.indexOf(tag); if (layer < 0) layer = layers.push(tag) - 1;
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const qx = Math.round(P[2 * i] * 20), qz = Math.round(P[2 * i + 1] * 20), at = t.slot(layer, qx, qz);
+      let id = t.slots.id[at];
+      if (id < 0) {
+        const x = qx / 20, z = qz / 20, e = 3, gx = (H(x - e, z) - H(x + e, z)) / (2 * e), gz = (H(x, z - e) - H(x, z + e)) / (2 * e), l = Math.hypot(gx, 1, gz);
+        id = t.slots.id[at] = t.add(x, H(x, z) + off, z, gx / l, 1 / l, gz / l, surf);
       }
-      if (id !== ids[ids.length - 1]) ids.push(id);
+      if (!m || id !== ids[m - 1]) ids[m++] = id;
     }
-    while (ids.length > 1 && ids[0] === ids[ids.length - 1]) ids.pop();
-    if (ids.length < 3) return;
+    while (m > 1 && ids[0] === ids[m - 1]) m--;
+    if (m < 3) return;
     // with y up, a positive (area2 > 0) ring fanned in order would face down: fan it in reverse
-    const rev = area2(P) > 0, o = ids[0];
-    for (let k = 2; k < ids.length; k++) t.idx.push(o, ids[rev ? k : k - 1], ids[rev ? k - 1 : k]);
-    nTri += ids.length - 2;
+    let area = 0;
+    for (let i = 0, px = P[2 * n - 2], pz = P[2 * n - 1]; i < n; i++) { const x = P[2 * i], z = P[2 * i + 1]; area += px * z - x * pz; px = x; pz = z; }
+    const rev = area > 0, o = ids[0];
+    for (let k = 2; k < m; k++) t.idx.push3(o, ids[rev ? k : k - 1], ids[rev ? k - 1 : k]);
+    nTri += m - 2;
   };
-  // a triangle cut along the height lattice (coarser far from the city; untouched beyond the DEM)
+  // a triangle cut along the height lattice (coarser far from the city; untouched beyond the DEM): into rows along z, each row
+  // into cells along x; the piece for cell k lies between lines k and k + 1 (open at the ends)
+  const poly = () => new Float64Array(64), tri = poly(), cell = poly();
+  let row = poly(), restZ = poly(), restX = poly(), spare = poly();
   const drapeTri = (A, B, C, off, surf) => {
-    const lo = [Math.min(A[0], B[0], C[0]), Math.min(A[1], B[1], C[1])], hi = [Math.max(A[0], B[0], C[0]), Math.max(A[1], B[1], C[1])];
-    if (hi[0] < hf.x0 || lo[0] > hf.x1 || hi[1] < hf.z0 || lo[1] > hf.z1) return fan([A, B, C], off, surf);
-    const nearCity = hi[0] > R.x0 - FINE && lo[0] < R.x1 + FINE && hi[1] > R.z0 - FINE && lo[1] < R.z1 + FINE;
+    const x0 = Math.min(A[0], B[0], C[0]), z0 = Math.min(A[1], B[1], C[1]), x1 = Math.max(A[0], B[0], C[0]), z1 = Math.max(A[1], B[1], C[1]);
+    tri[0] = A[0]; tri[1] = A[1]; tri[2] = B[0]; tri[3] = B[1]; tri[4] = C[0]; tri[5] = C[1];
+    if (x1 < hf.x0 || x0 > hf.x1 || z1 < hf.z0 || z0 > hf.z1) return fan(tri, 3, off, surf);
+    const nearCity = x1 > R.x0 - FINE && x0 < R.x1 + FINE && z1 > R.z0 - FINE && z0 < R.z1 + FINE;
     const c = nearCity ? hf.cell : hf.cell * 4;
-    const i0 = Math.floor((lo[0] - hf.x0) / c), i1 = Math.floor((hi[0] - hf.x0) / c);
-    const j0 = Math.floor((lo[1] - hf.z0) / c), j1 = Math.floor((hi[1] - hf.z0) / c);
-    if (i0 === i1 && j0 === j1) return fan([A, B, C], off, surf);
-    // cut into slabs along one axis: the piece for cell k lies between lines k and k + 1 (open at the ends)
-    const slabs = (P, axis, k0, k1, org, each) => {
-      let rest = P;
-      for (let k = k0; k <= k1 && rest.length >= 3; k++) {
-        const cut = org + (k + 1) * c;
-        each(k < k1 ? clipHalf(rest, axis, cut, -1) : rest);
-        if (k < k1) rest = clipHalf(rest, axis, cut, 1);
+    const i0 = Math.floor((x0 - hf.x0) / c), i1 = Math.floor((x1 - hf.x0) / c);
+    const j0 = Math.floor((z0 - hf.z0) / c), j1 = Math.floor((z1 - hf.z0) / c);
+    if (i0 === i1 && j0 === j1) return fan(tri, 3, off, surf);
+    let nz = 3; restZ.set(tri);
+    for (let j = j0; j <= j1 && nz >= 3; j++) {
+      const cutZ = hf.z0 + (j + 1) * c;
+      let nx = nz;
+      if (j < j1) { nx = clipHalf(restZ, nz, 1, cutZ, -1, restX); nz = clipHalf(restZ, nz, 1, cutZ, 1, spare); [restZ, spare] = [spare, restZ]; } else restX.set(restZ);
+      for (let i = i0; i <= i1 && nx >= 3; i++) {
+        if (i === i1) { fan(restX, nx, off, surf); break; }
+        const cutX = hf.x0 + (i + 1) * c, m = clipHalf(restX, nx, 0, cutX, -1, cell);
+        if (m >= 3) fan(cell, m, off, surf);
+        nx = clipHalf(restX, nx, 0, cutX, 1, row); [restX, row] = [row, restX];
       }
-    };
-    slabs([A, B, C], 1, j0, j1, hf.z0, (row) => {
-      if (row.length >= 3) slabs(row, 0, i0, i1, hf.x0, (P) => { if (P.length >= 3) fan(P, off, surf); });
-    });
+    }
   };
   const polyOf = (rings) => triangulate(ringPts(rings[0]), rings.slice(1).map(ringPts));
   const drapePoly = (rings, off, surf, raster = null) => {
@@ -564,8 +595,7 @@ export function buildGroundData({ map, hf, parts = ['land', 'roads', 'cover'] })
       const qx = ax + ex * (k / n), qz = az + ez * (k / n), tt = tileAt((px + qx) * 0.5, (pz + qz) * 0.5, kind);
       if (tt !== t) { t = tt; lo = post(px, pz); }
       const nlo = post(qx, qz); // posts are (bottom, top) pairs, so top = bottom + 1
-      const quad = flip ? [lo, nlo + 1, nlo, lo, lo + 1, nlo + 1] : [lo, nlo, nlo + 1, lo, nlo + 1, lo + 1];
-      for (const q of quad) t.idx.push(q);
+      if (flip) { t.idx.push3(lo, nlo + 1, nlo); t.idx.push3(lo, lo + 1, nlo + 1); } else { t.idx.push3(lo, nlo, nlo + 1); t.idx.push3(lo, nlo + 1, lo + 1); }
       lo = nlo; px = qx; pz = qz;
     }
   };
@@ -651,7 +681,7 @@ function combine(list) {
     for (const k of ['tris', 'kerbs', 'bankSegs']) out.stats[k] += d.stats[k];
     out.stats.ms = Math.max(out.stats.ms, d.stats.ms);
   }
-  for (const [key, geos] of byKey) out.tileGeos.push({ key, geo: mergeGeometries(geos) });
+  for (const [key, geos] of byKey) { out.tileGeos.push({ key, geo: mergeGeometries(geos) }); if (geos.length > 1) geos.forEach(dropArrays); }
   out.stats.meshes = out.tileGeos.length;
   return out;
 }
@@ -676,7 +706,7 @@ function splitByUnit(geo, unitAt) {
       g.setAttribute(name, new THREE.BufferAttribute(dst, n, attr.normalized));
     }
     g.setIndex(new THREE.BufferAttribute(order.length > 65535 ? new Uint32Array(index) : new Uint16Array(index), 1));
-    g.computeBoundingBox(); g.computeBoundingSphere();
+    boundsOf(g);
     out.set(key, g);
   }
   return out;
@@ -834,7 +864,7 @@ function assemble(data, { scene, T, map, hf, strip, renderer }) {
     geo.setAttribute('normal', new THREE.BufferAttribute(f.normal, 3));
     geo.setAttribute('aSurf', new THREE.BufferAttribute(new Float32Array(f.position.length / 3).fill(u.far.code), 1));
     geo.setIndex(new THREE.BufferAttribute(f.index, 1));
-    geo.computeBoundingBox(); geo.computeBoundingSphere();
+    boundsOf(geo);
     u.far.mesh = Object.assign(new THREE.Mesh(geo, farMat), still, { name: `ground far ${u.key}`, visible: false });
     farGroup.add(u.far.mesh); farAll.push(u.far.mesh); // (sync() takes it out of the children again while it is hidden)
     lod.made++;

@@ -21,7 +21,7 @@ import { MB } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { PARK_PINE, hedgeSpots } from '../trees.js';
 import { canvasTex, decal } from './sculpt.js';
-import { ringPts, rng, area2, inPoly } from './geo.js';
+import { ringPts, rng, area2, inPoly, within } from './geo.js';
 import { buildDruzhbaFountain } from './druzhbafountain.js';
 
 const OSM_ID = 104299448;
@@ -460,7 +460,7 @@ export function buildDruzhba({ root, map, solids: S, zips: Z, heightAt }) {
   nV += pave.pos.length / 3;
   console.log(`[cherkasy] Druzhba: ${faces.length} façades, ${nWin} windows, ${spots.length} plantings, ${(nV / 1000).toFixed(1)}k verts + fountain ${fountain.stats.jets} jets ${(fountain.stats.verts / 1000).toFixed(1)}k verts, ${S.count - s0} solids in ${(performance.now() - t0).toFixed(0)} ms`);
 
-  const inRect = (x, z, [x0, z0, x1, z1]) => x > x0 && x < x1 && z > z0 && z < z1;
+  const inRect = (x, z, [x0, z0, x1, z1]) => x > x0 && x < x1 && z > z0 && z < z1, WALLS = [-6, 1115, 60, 1230];
   const fp = [{ poly: ring, h: yF - yG, kind: 'public', name: 'Палац культури «Дружба народів»' }];
   if (annexRing) fp.push({ poly: annexRing, h: 4.3, kind: 'public' });
   return {
@@ -468,7 +468,7 @@ export function buildDruzhba({ root, map, solids: S, zips: Z, heightAt }) {
     spots,
     // generated trees keep off the paved square, the building and its beds
     fountain,
-    clear: (x, z) => inRect(x, z, SQ) || inRect(x, z, SE) || inRect(x, z, FN) || inRect(x, z, [-6, 1115, 60, 1230]) || fountain.covers(x, z),
+    clear: within([...[SQ, SE, FN, WALLS].flatMap((r) => [[r[0], r[1]], [r[2], r[3]]]), ...fountain.apron, ...fountain.ring], 1, (x, z) => inRect(x, z, SQ) || inRect(x, z, SE) || inRect(x, z, FN) || inRect(x, z, WALLS) || fountain.covers(x, z)),
     update(dt) {
       const k = nightK.value; M.lit.emissiveIntensity = 1.3 * k; M.emblem.emissiveIntensity = 0.35 * k; M.sign.emissiveIntensity = 0.5 * k;
       fountain.update(dt);

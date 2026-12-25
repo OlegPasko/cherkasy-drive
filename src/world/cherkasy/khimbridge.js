@@ -24,6 +24,7 @@ import { DP } from '../materials.js';
 import { OVERHANG } from '../collision.js';
 import { fin, along, frame, resurface, dropPaint, sboxer, barTex, topMesh, groundMat } from './bridgekit.js';
 import { SURF } from './ground.js';
+import { within } from './geo.js';
 
 const AXIS = [[49.4143007, 32.0324087], [49.4116296, 32.0376424]]; // way 72051299: north-west end, south-east end
 // the profile, in metres along AXIS from its north-west end: the ramp leaves the roundabout exit at grade (t0), crests
@@ -91,7 +92,8 @@ export function buildKhimBridge({ root, map, solids: S, heightAt, geo, ground, d
   s1 = knots[Math.max(0, Math.floor((s1 - tA) / (tB - tA) * NK))];
 
   const under = underneath(map, D, tA, tB);
-  const blocked = (x, z, pad) => under.some((u) => along(u.L, x, z).d < u.hw + pad);
+  const boxes = under.map((u) => within(u.L, u.hw + 2, () => true));
+  const blocked = (x, z, pad) => under.some((u, i) => boxes[i](x, z) && along(u.L, x, z).d < u.hw + pad); // (pad: 1.4 at most)
   const B = { det: new MB(), bars: new MB(), paint: new MB() }, det = B.det;
   const col = (c, part = DP.CONC) => det.setColor(c).setPart(part);
   const top = topMesh();

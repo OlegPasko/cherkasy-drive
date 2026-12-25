@@ -32,7 +32,7 @@ import { MB, M4 } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { PARK_GREENS } from '../trees.js';
 import { canvasTex, decal } from './sculpt.js';
-import { rng, inPoly } from './geo.js';
+import { rng, inPoly, within } from './geo.js';
 import { wallFaces, wallAround, fillOpening, fbox, at, quad, stoneTex, UP } from './civic.js';
 import { hipRoof } from './blockkit.js';
 import { shapeZamkova, PLATEAU, VIEW, PLATEAU_Y } from './zamkova.js';
@@ -950,7 +950,7 @@ export function buildZamkovaPark({ root, T = null, map, solids: S, heightAt, geo
   return {
     spots, footprints,
     stats: { verts: nV, meshes: group.children.length, solids: nSolids, trees: spots.length, lamps: nLamps, benches: nBenches, risers: nRisers, stairs: stairY },
-    clear: (x, z) => inPark(x, z) || nearStairs(x, z) || keepOff(x, z),
+    clear: within([...PARK, ...SLOPE, ...STAIRS, VIEW_EN].map(([e, n]) => F.xz(e, n)), 25, (x, z) => inPark(x, z) || nearStairs(x, z) || keepOff(x, z)),
     update(dt) {
       t += dt || 0;
       uTime.value = t;

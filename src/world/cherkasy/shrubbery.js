@@ -38,7 +38,7 @@
 //     of a width, the layer stretches a bush up to 1.18 in depth, the shader spreads a cone's foot 1.48 times
 import { SHRUB_STRIDE } from '../nature/shrubs.js';
 import { hedgeSpots, SHRUBS } from '../trees.js';
-import { ringPts, BitRaster, rng, inPoly, bboxOf, areaOf } from './geo.js';
+import { ringPts, BitRaster, rng, inPoly, ringTest, bboxOf, areaOf } from './geo.js';
 import { HEDGES } from './hedges_data.js';
 
 export const doorFoot = (w, taper = 0) => w * (0.62 + 0.3 * taper);
@@ -310,12 +310,12 @@ export function* shrubSteps({ map, ground, footprints, occ, clear = null, doors 
   const inRegion = (b) => !(b.x1 < R.x0 || b.x0 > R.x1 || b.z1 < R.z0 || b.z0 > R.z1);
   const grid = function* (rings, step, p, each) {
     const outer = ringPts(rings[0]), bb = bboxOf(outer); if (!inRegion(bb)) return;
-    const holes = rings.length > 1 ? rings.slice(1).map(ringPts) : null;
+    const inside = ringTest(outer), holes = rings.slice(1).map((h) => ringTest(ringPts(h)));
     for (let gx = Math.max(bb.x0, R.x0); gx < Math.min(bb.x1, R.x1); gx += step) for (let gz = Math.max(bb.z0, R.z0); gz < Math.min(bb.z1, R.z1); gz += step) {
       if (due()) { pause(); yield; resume(); }
       if (r() > p) continue;
       const x = gx + r() * step, z = gz + r() * step;
-      if (inPoly(outer, x, z) && !(holes && holes.some((h) => inPoly(h, x, z)))) each(x, z);
+      if (inside(x, z) && !holes.some((h) => h(x, z))) each(x, z);
     }
   };
   const group = (mix, most, k = 1) => (x, z) => { for (let left = 1 + Math.floor(r() * most); left > 0; left--) put(x + (r() - 0.5) * 5 * (left > 1), z + (r() - 0.5) * 5 * (left > 1), mix, k); };

@@ -24,7 +24,7 @@ import { DP } from '../materials.js';
 import { OVERHANG } from '../collision.js';
 import { fin, along, frame, cumulate, pointAt, grade, sboxer, topMesh, groundMat } from './bridgekit.js';
 import { SURF } from './ground.js';
-import { inPoly } from './geo.js';
+import { inPoly, within } from './geo.js';
 
 // the south-western track's centre line (OSM), from the curve south of vul. Smilianska to past vul. Sumhaitska
 const LINE = [[49.4291435, 32.0536602], [49.4293969, 32.0537846], [49.4296782, 32.0539024], [49.4299184, 32.0539781], [49.4302356, 32.0540526],
@@ -64,10 +64,8 @@ const levelAt = (L, s) => Math.max(grade(L.G, s), L.H(s));
 export function railLevelFn(geo, heightAt) {
   if (!geo) return null;
   const L = lineOf(geo, heightAt);
-  return (x, z) => {
-    const { d, s } = along(L.P, x, z);
-    return d < 9 && s > L.s0 && s < L.s1 ? levelAt(L, s) : null;
-  };
+  const at = within(L.P, 9, (x, z) => { const { d, s } = along(L.P, x, z); return d < 9 && s > L.s0 && s < L.s1 && levelAt(L, s); });
+  return (x, z) => { const y = at(x, z); return y === false ? null : y; }; // every track of the city asks, few run here
 }
 
 // ------------------------------------------------------------------------------------------------ site

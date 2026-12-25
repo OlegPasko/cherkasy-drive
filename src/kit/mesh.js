@@ -28,13 +28,15 @@
 //                           unsigned shorts, normalised: the shader reads the same values out of 12 bytes, not 24
 //                           (four components, because D3D has no three-component byte or short format)
 //     .clear()
-//   dropBuilt()   empties every builder (and facade builder) that has built its geometry. The city calls it at the end
-//                 of its load: the sites' closures (clear, update) keep their builders alive, 110 MB of vertices twice
+//   dropBuilt()   empties every builder (and facade builder) that has built its geometry. The city calls it after every
+//                 site: the sites' closures (clear, update) keep their builders alive, 110 MB of vertices twice. So a
+//                 builder is done once its site's build function has returned
 //   M4(x,y,z, ry=0, s=1) -> Matrix4 = translate * rotateY(ry) * uniformScale (local +x -> world (cos ry, 0, -sin ry))
 //   rotX(a), rotY(a), rotZ(a) -> Matrix4
 //   srgbToLinear(v), hexLin(c) -> [r,g,b] linear (c: number | '#rrggbb' | [r,g,b] sRGB 0..1)
 import * as THREE from 'three';
-
+import { boundsOf } from './fastbounds.js';
+import { resized } from './mem.js';
 
 export const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
 export function hexLin(c) {
@@ -56,10 +58,7 @@ export class Grow {
   constructor(Type, cap = 256) { this.T = Type; this.a = new Type(cap); this.n = 0; }
   need(k) {
     const want = this.n + k;
-    if (want <= this.a.length) return;
-    const next = new this.T(Math.max(want, this.a.length << 1));
-    next.set(this.a);
-    this.a = next;
+    if (want > this.a.length) this.a = resized(this.a, Math.max(want, this.a.length << 1)); // (an older view() is empty then)
   }
   push1(x) { this.need(1); this.a[this.n++] = x; }
   push3(x, y, z) { this.need(3); const a = this.a; a[this.n] = x; a[this.n + 1] = y; a[this.n + 2] = z; this.n += 3; }
@@ -244,8 +243,8 @@ export class MeshBuilder {
   merge(other) {
     const shift = this.v;
     this.buf.append(other.buf); this.parts.append(other.parts);
+    this.tris.need(other.tris.n); // (before the view: this may be the other one)
     const src = other.tris.view();
-    this.tris.need(src.length);
     for (let i = 0; i < src.length; i++) this.tris.a[this.tris.n++] = src[i] + shift;
     this.v += other.v;
     return this;
@@ -275,7 +274,7 @@ export class MeshBuilder {
     const geo = new THREE.BufferGeometry();
     for (const [name, arr, size, norm] of layout) geo.setAttribute(name, new THREE.BufferAttribute(arr, size, !!norm));
     geo.setIndex(new THREE.BufferAttribute(n > 65535 ? this.tris.take() : Uint16Array.from(this.tris.view()), 1));
-    geo.computeBoundingBox(); geo.computeBoundingSphere();
+    boundsOf(geo);
     markBuilt(this);
     return geo;
   }

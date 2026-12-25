@@ -55,7 +55,8 @@
 //   stats() -> { loadMs, stages, solids, trees, traffic, people, ... }
 // Oleg's hand-built sites (landmarks.js, pagorb.js, rosevalley.js, ... facadekit.js, billboards.js) are optional: each is loaded and
 // called inside its own guard, so the city still builds if one is missing or throws. A site builder that reads `ground`
-// must be listed in GROUND_SITES: the others run while the ground workers do, with `ground` still null.
+// must be listed in GROUND_SITES: the others run while the ground workers do, with `ground` still null. Its clear(x, z) is
+// asked about every tree, bush, prop and fence of the city: it answers from a box first (within, inAny in geo.js).
 import * as THREE from 'three';
 import { nightFactor } from '../../render/daylight.js';
 import { loadCityTextures, WALL_LAYERS } from '../../kit/textures.js';
@@ -271,7 +272,7 @@ export async function buildCherkasy({ scene, renderer, onProgress = null, params
   const before = new Set(root.children); // what the sites add is theirs (farcull.js); the ground and buildings land meanwhile
   // each site's painted canvases go, or shrink first, as soon as it is built: all of them at once are 600 MB
   const release = createReleaser({ scale: look.sites }), taken = new Set(before);
-  const settle = () => { for (const o of root.children) if (!taken.has(o)) { taken.add(o); guard('release', () => release.take(o)); } };
+  const settle = () => { for (const o of root.children) if (!taken.has(o)) { taken.add(o); guard('release', () => release.take(o)); } dropBuilt(); };
   const landmarks = S.landmarks?.buildLandmarks ? guard('landmarks', () => S.landmarks.buildLandmarks(base), {}) : {};
   const yalynka = S.yalynka?.buildYalynka ? guard('yalynka', () => S.yalynka.buildYalynka(base), {}) : {};
   const hero = S.restinn?.buildRestInn ? guard('Rest Inn', () => S.restinn.buildRestInn(base), {}) : {};

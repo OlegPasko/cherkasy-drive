@@ -27,7 +27,7 @@ import { MB } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { OVERHANG } from '../collision.js';
 import { canvasTex, decal } from './sculpt.js';
-import { rng, inPoly } from './geo.js';
+import { rng, inAny } from './geo.js';
 import { brickTex } from './civic.js';
 import { PARK_PINE, PARK_GREENS } from '../trees.js';
 import { face, ringFaces, at, quad, box, rect, skin, hole, label, solid, finish, speckle, UP } from './slabkit.js';
@@ -445,10 +445,11 @@ export function buildSchool23({ root, map, solids: S, zips: Z, heightAt }) {
   console.log(`[cherkasy] Collegium Berehynia (school 23): ${nWin} windows (${nLit} lit), ${(out.verts / 1000).toFixed(1)}k verts, ${out.meshes} meshes, ${S.count - n0} solids in ${(performance.now() - t0).toFixed(0)} ms`);
 
   const vols = VOLS.map((R) => ({ x0: R.x0 - 2.5, x1: R.x1 + 2.5, z0: R.z0 - 2.5, z1: R.z1 + 2.5 }));
+  const onGrounds = inAny(clearPolys);
   return {
     footprints, levels, spots, gates,
     // no generated trees on the building (and 2.5 m round it), the paving, the stadium
-    clear: (x, z) => vols.some((R) => x > R.x0 && x < R.x1 && z > R.z0 && z < R.z1) || clearPolys.some((P) => inPoly(P, x, z)),
+    clear: (x, z) => vols.some((R) => x > R.x0 && x < R.x1 && z > R.z0 && z < R.z1) || onGrounds(x, z),
     update() { const k = nightK.value; M.lit.emissiveIntensity = 0.5 * k; M.glow.emissiveIntensity = 1.6 * k; M.sign.emissiveIntensity = 0.12 * k; },
   };
 }

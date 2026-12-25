@@ -19,7 +19,7 @@ import * as THREE from 'three';
 import { MB } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { FRAME_OF } from './frame.js';
-import { rng, inPoly, convexParts } from './geo.js';
+import { rng, inPoly, within, convexParts } from './geo.js';
 import { canvasTex } from './sculpt.js';
 import { ringFaces, face, at, quad, rect, box, skin, solid, finish, speckle } from './slabkit.js';
 
@@ -369,7 +369,7 @@ export function buildHd34({ root, map, solids: S, zips: Z, heightAt, geo }) {
   const near = (u, v, R, m) => inPoly(R, u, v) || R.some((p, i) => { const q = R[(i + 1) % R.length], ex = q[0] - p[0], ez = q[1] - p[1], L2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((u - p[0]) * ex + (v - p[1]) * ez) / L2)); return Math.hypot(p[0] + ex * t - u, p[1] + ez * t - v) < m; });
   return {
     footprints: [{ poly: cRing, h: TOP - gLo, kind: 'apt', name: 'Героїв Дніпра, 34' }, ...wingRings.map((poly) => ({ poly, h: TOP - gLo, kind: 'apt', name: 'Героїв Дніпра, 34' }))],
-    clear: (x, z) => { const [u, v] = T.local(x, z); return near(u, v, outline, 4) || (Math.abs(u) < 30 && v > -13 && v < 2); },
+    clear: within([...mapOutline, T(-30, -13), T(30, -13), T(30, 2), T(-30, 2)], 4, (x, z) => { const [u, v] = T.local(x, z); return near(u, v, outline, 4) || (Math.abs(u) < 30 && v > -13 && v < 2); }),
     update() { M.lit.emissiveIntensity = 0.9 * nightK.value; },
   };
 }

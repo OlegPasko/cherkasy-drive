@@ -26,7 +26,7 @@ import * as THREE from 'three';
 import { MB, M4 } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { canvasTex } from './sculpt.js';
-import { obb, rng } from './geo.js';
+import { obb, rng, within } from './geo.js';
 import { hipRoof } from './civic.js';
 import { SECRETS } from '../../game/quests/secrets.js';
 
@@ -421,9 +421,10 @@ export function buildQuestStreets({ root, map, geo, solids: S, heightAt }) {
 
   console.log(`[cherkasy] quest street corners: ${Object.keys(corners).length}, Rozkopna houses ${footprints.length}, ${(nV / 1000).toFixed(1)}k verts in ${nMesh} meshes, ${(performance.now() - t0).toFixed(0)} ms`);
   const lit = houses?.M.lit;
+  const byHouse = within(footprints.flatMap((f) => f.poly), 1.5, (x, z) => footprints.some((f) => inRing(f.flat, x, z) || ringDist(f.flat, x, z) < 1.5));
   return {
     corners, footprints, stats: { verts: nV, meshes: nMesh },
-    clear: (x, z) => clears.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r) || footprints.some((f) => inRing(f.flat, x, z) || ringDist(f.flat, x, z) < 1.5),
+    clear: (x, z) => { for (const [cx, cz, r] of clears) if (Math.abs(x - cx) < r && Math.hypot(x - cx, z - cz) < r) return true; return byHouse(x, z); },
     update() {
       const k = Math.min(1, 3 * nightK.value);
       for (const m of lamps) m.emissiveIntensity = 0.32 * k;

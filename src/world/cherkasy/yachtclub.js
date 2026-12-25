@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { MB, M4 } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { SG } from './sculpt.js';
-import { rng, area2, inPoly, centroid, obb, convexParts } from './geo.js';
+import { rng, area2, inPoly, inAny, centroid, obb, convexParts } from './geo.js';
 import { MARINA, PIERS, JETTIES, SHIP } from './yachtclub_data.js';
 
 export const YACHT_SKIP = new Set(SHIP.map(o => o.id));
@@ -90,7 +90,7 @@ export function buildYachtClub({ root, map, solids: S, zips: Z, heightAt, ground
   const rect = (cx, cz, ux, uz, a0, a1, b0, b1) => { const P = [[a0, b0], [a1, b0], [a1, b1], [a0, b1]].map(([a, b]) => [cx + ux * a - uz * b, cz + uz * a + ux * b]); return area2(P) < 0 ? P.reverse() : P; };
 
   const marina = MARINA.map(o => toRing(geo, o.p));
-  const inMarina = (x, z) => marina.some(P => inPoly(P, x, z));
+  const inMarina = inAny(marina);
 
   // ---------------------------------------------------------------------------------------------- quay: marina edges facing the water
   const quays = [];

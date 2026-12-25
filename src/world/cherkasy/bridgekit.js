@@ -27,15 +27,15 @@ export const ease = (a, b, v) => (v <= a ? 0 : v >= b ? 1 : 0.5 - 0.5 * Math.cos
 export const fin = (h, d = 30) => (Number.isFinite(h) ? h : d);
 
 export function along(L, x, z) {
-  let best = { d: Infinity, s: 0 }, run = 0;
+  let d = Infinity, s = 0, run = 0;
   for (let k = 1; k < L.length; k++) {
-    const [ax, az] = L[k - 1], ex = L[k][0] - ax, ez = L[k][1] - az, len = Math.hypot(ex, ez);
+    const ax = L[k - 1][0], az = L[k - 1][1], ex = L[k][0] - ax, ez = L[k][1] - az, len = Math.hypot(ex, ez);
     const f = len > 0 ? Math.min(len, Math.max(0, ((x - ax) * ex + (z - az) * ez) / len)) : 0;
-    const d = Math.hypot(x - ax - ex * f / (len || 1), z - az - ez * f / (len || 1));
-    if (d < best.d) best = { d, s: run + f };
+    const e = Math.hypot(x - ax - ex * f / (len || 1), z - az - ez * f / (len || 1));
+    if (e < d) { d = e; s = run + f; }
     run += len;
   }
-  return best;
+  return { d, s };
 }
 export function crossing(L, p, q) {
   let run = 0;

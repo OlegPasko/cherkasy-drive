@@ -22,7 +22,7 @@
 import * as THREE from 'three';
 import { MB } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
-import { rng, inPoly, convexParts } from './geo.js';
+import { rng, inPoly, within, convexParts } from './geo.js';
 import { canvasTex } from './sculpt.js';
 import { ringFaces, face, at, quad, rect, box, skin, solid, finish, speckle, UP, DN } from './slabkit.js';
 
@@ -249,7 +249,7 @@ export function buildHarmony({ root, map, solids: S, zips: Z, heightAt }) {
   // generated trees keep off the block, the forecourt to the avenue and the yard road
   return {
     footprints: [{ poly: ring, h: ATT - gLo, kind: 'apt', name: 'Клубний комплекс Harmony' }],
-    clear: (x, z) => { const [s, t] = toLocal(x, z); return (s > -5 && s < L + 5 && t > -15 && t < D + 9) || inPoly(ring, x, z); },
+    clear: within([...ring, toMap(-5, -15), toMap(L + 5, -15), toMap(L + 5, D + 9), toMap(-5, D + 9)], 1, (x, z) => { const [s, t] = toLocal(x, z); return (s > -5 && s < L + 5 && t > -15 && t < D + 9) || inPoly(ring, x, z); }),
     update() { M.lit.emissiveIntensity = 0.9 * nightK.value; },
   };
 }

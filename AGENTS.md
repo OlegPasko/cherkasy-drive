@@ -100,7 +100,9 @@ See `ARCHITECTURE.md` for the module map. Where things live:
     fog chunks gets it for free.
   - Memory: the page lets go of what the card has. `world/release.js` takes the hand-built sites' painted canvases and vertex
     arrays (and packs their normals into 4 bytes, colours into 4 x 16 bits), `kit/batch.js`, the facades and the fences drop theirs,
-    `kit/mesh.js dropBuilt()` empties every builder at the end of the load: 4 GB → 2.2 GB for page and card together. So a site must
+    `kit/mesh.js dropBuilt()` empties every builder after each site: 4 GB → 2.2 GB for page and card together. What the load is done
+    with goes at once, not when the collector gets to it (`kit/mem.js`: `free`, `resized`): the page alone peaks at 1.8 GB instead of
+    2.6 (1.9 at high). So a site must
     not read or write its geometry after the load: mark what you animate `DynamicDrawUsage`, a texture you paint again
     `tex.userData.live = true`, a whole object `userData.live`; a root that moves `userData.moves = true` (farcull keeps it in the graph).
     A lost WebGL context therefore cannot be restored: `ui/contextlost.js` reloads the page (the car comes back to its spot; the
@@ -116,6 +118,10 @@ See `ARCHITECTURE.md` for the module map. Where things live:
   - `mesh.js` – `MeshBuilder`/`MB`, `M4`, `hexLin`;
   - `logo.js` – brand SVGs from `public/assets/brand/` as recoloured textures (the Everlabs plate on the car, roof signs), or in their own colours (`color: null`, the Торс disc, the URBAN letters); a new logo adds its aspect to `ASPECT`;
   - `batch.js` – spatial tiles;
+  - `mem.js` – memory given back at once: `free(array)` for one nobody reads any more, `resized(array, n)` for a store that
+    grows or is cut to size (the old array is empty then). For the load's own big arrays, not for a site's;
+  - `fastbounds.js` – bounding boxes and spheres in a plain loop, bit for bit what three gives; importing it puts it in the place of
+    three's own (`tests/fastbounds.test.mjs`);
   - `instances.js` – LOD pools;
   - `textures.js` – procedural textures;
   - `photo.js` – the photographic textures: strips in `public/assets/look/` (leaves, ground, walls, window panes, clouds),

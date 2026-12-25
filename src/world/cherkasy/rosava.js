@@ -25,7 +25,7 @@ import { MB, M4 } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
 import { SG, canvasTex } from './sculpt.js';
 import { sweep, ell, put, mapper } from './bohdan.js';
-import { rng, inPoly } from './geo.js';
+import { rng, inPoly, within } from './geo.js';
 import { ringFaces, at, quad, box, rect, solid, finish, speckle } from './slabkit.js';
 
 const OSM_ID = 258815219;
@@ -329,7 +329,7 @@ export function buildRosava({ root, map, solids: S, zips: Z, heightAt }) {
     monument: [mx, mz],
     levels: { floor: yF, podium: yPod, tower: towP ? yTow : null, stair: stairTop, plinthTop: yP, ground: my },
     // trees keep off the building, the entrance and the monument's bed
-    clear: (x, z) => rings.some((P) => inPoly(P, x, z)) || Math.hypot(x - mx, z - mz) < 3.5 || (([s, o]) => Math.abs(s) < 8 && o > -3 && o < 8)(fx(x, z)),
+    clear: within([...rings.flat(), [mx, mz], [doorP[0], doorP[2]]], 12, (x, z) => rings.some((P) => inPoly(P, x, z)) || Math.hypot(x - mx, z - mz) < 3.5 || (([s, o]) => Math.abs(s) < 8 && o > -3 && o < 8)(fx(x, z))),
     update() { M.pod.emissiveIntensity = 0.4 * nightK.value; M.tow.emissiveIntensity = 0.6 * nightK.value; },
   };
 }

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { MB, M4 } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
-import { area2 } from './geo.js';
+import { area2, within } from './geo.js';
 import { QUAY } from './embankment_data.js';
 
 const PI = Math.PI, WATER_Y = -1.6;
@@ -142,7 +142,7 @@ export function buildEmbankment({ root, solids: S, zips: Z, heightAt, ground, ge
   // trees keep ~4 m off the wall line
   const cell = new Map(), key = (x, z) => Math.floor(x / 4) * 100003 + Math.floor(z / 4);
   for (const [x, z] of E) cell.set(key(x, z), 1);
-  const clear = (x, z) => { for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (cell.has(key(x + a * 4, z + b * 4))) return true; return false; };
+  const clear = within(E, 8, (x, z) => { for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (cell.has(key(x + a * 4, z + b * 4))) return true; return false; });
   console.log(`[cherkasy] embankment: ${N} m of quay, ${stairs.length} stairs, ${lamps.length} lamps, ${benches.length} benches; ${nV} vertices, ${S.count - s0} solids in ${(performance.now() - t0).toFixed(0)} ms`);
   return {
     clear,

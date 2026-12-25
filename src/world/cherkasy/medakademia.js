@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { MB } from '../../kit/mesh.js';
 import { nightK } from '../../render/daylight.js';
-import { ringPts, rng, inPoly } from './geo.js';
+import { ringPts, rng, inPoly, within } from './geo.js';
 import { canvasTex } from './sculpt.js';
 import { wallFaces, at, quad, skin, fbox, fsolid, wallAround, fillOpening, stoneTex, brickTex, pack } from './civic.js';
 
@@ -167,10 +167,10 @@ export function buildMedAkademia({ root, map, solids: S, zips: Z, heightAt }) {
   return {
     footprints: [{ poly: ring, h: yTopC - yF, kind: b.k, name: 'Медична академія' }],
     // trees keep off the walls, the stair strip and the forecourt round the corner
-    clear: (x, z) => inPoly(ring, x, z) || faces.some((f) => {
+    clear: within([...ring, ...faces.flatMap((f) => [[f.ax, f.az], [f.ax + f.rx * f.w, f.az + f.rz * f.w]])], 9, (x, z) => inPoly(ring, x, z) || faces.some((f) => {
       const dx = x - f.ax, dz = z - f.az, s = dx * f.rx + dz * f.rz, o = dx * f.nx + dz * f.nz;
       return s > -2 && s < f.w + 2 && o > -0.5 && o < (arc.includes(f) ? 8 : 2.5);
-    }),
+    })),
     update() { const k = nightK.value; M.lit.emissiveIntensity = 1.2 * k; M.gold.emissiveIntensity = 0.45 * k; },
   };
 }

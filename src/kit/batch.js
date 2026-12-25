@@ -11,14 +11,16 @@
 //              setVisible(i, on), setShadow(i, on)  (per tile; a merged mesh is on when any of its tiles is on),
 //              stats() -> { meshes, visible, triangles, vertices }, dispose() }
 //   mergeGeometries(list, bounds = true) -> BufferGeometry  same attribute layout required (e.g. all from one builder class)
-//   dropArrays(geometry)   empties its arrays now (a merged copy took over); releaseArrays(geometry)   ... once each is on
-//                          the graphics card. Its counts, bounds and draw range stay: it draws as before, but nothing
+//   dropArrays(geometry)   frees its arrays now (a merged copy took over, and nobody else may read them); releaseArrays(geometry)
+//                          lets go of each once it is on the graphics card. Its counts, bounds and draw range stay: it draws as before, but nothing
 //                          can read or re-upload it (a lost WebGL context reloads the page: render/renderer.js)
 //   cellRanges(geometry, size) -> [{ start, count, box: [x0, y0, z0, x1, y1, z1] }]   sorts an indexed geometry's triangles by
 //                          size x size m cells of the ground plane (in place, the vertices stay where they are): each cell is
 //                          a run of the index, to draw on its own through a draw range or to copy out
 //   splitTiles(geometry, tileSize = 256) -> [{ geometry, cx, cz }]  cut one big geometry into tiles (triangle centroid)
 import * as THREE from 'three';
+import { boundsOf } from './fastbounds.js';
+import { free } from './mem.js';
 
 export function mergeGeometries(list, bounds = true) {
   list = list.filter(Boolean);
@@ -45,7 +47,7 @@ export function mergeGeometries(list, bounds = true) {
     base += n;
   }
   out.setIndex(new THREE.BufferAttribute(idx, 1));
-  if (bounds) { out.computeBoundingBox(); out.computeBoundingSphere(); }
+  if (bounds) boundsOf(out);
   return out;
 }
 
@@ -64,7 +66,7 @@ export function batchTiles(geoms, material, name = 'tiles', opts = {}, centers =
   for (const tiles of buckets.values()) {
     const geo = tiles.length === 1 ? geoms[tiles[0]] : mergeGeometries(tiles.map((i) => geoms[i]));
     if (tiles.length > 1) for (const i of tiles) { geoms[i].dispose(); if (release) dropArrays(geoms[i]); }
-    if (!geo.boundingSphere) { geo.computeBoundingBox(); geo.computeBoundingSphere(); }
+    if (!geo.boundingSphere) boundsOf(geo);
     if (release) releaseArrays(geo);
     const m = new THREE.Mesh(geo, material);
     m.name = `${name}-${meshes.length}`;
@@ -90,9 +92,9 @@ export function batchTiles(geoms, material, name = 'tiles', opts = {}, centers =
     dispose() { for (const m of meshes) m.geometry.dispose(); },
   };
 }
-function dropArray() { this.array = new this.array.constructor(0); }
+function dropArray() { this.array = new this.array.constructor(0); } // (the collector takes it: another attribute may show the same array)
 const arraysOf = (g) => [...Object.values(g.attributes), g.index].filter(Boolean);
-export function dropArrays(g) { for (const a of arraysOf(g)) dropArray.call(a); }
+export function dropArrays(g) { for (const a of arraysOf(g)) { const was = a.array; dropArray.call(a); free(was); } }
 export function releaseArrays(g) { for (const a of arraysOf(g)) a.onUpload(dropArray); }
 
 export function cellRanges(g, size) {
@@ -136,7 +138,7 @@ export function splitTiles(geometry, tileSize = 256) {
       g.setAttribute(key, new THREE.BufferAttribute(arr, a.itemSize, a.normalized));
     }
     g.setIndex(new THREE.BufferAttribute(order.length > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
-    g.computeBoundingBox(); g.computeBoundingSphere();
+    boundsOf(g);
     out.push({ geometry: g, cx: (T.i + 0.5) * tileSize, cz: (T.j + 0.5) * tileSize });
   }
   return out;

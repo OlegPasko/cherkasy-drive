@@ -169,12 +169,12 @@ export function buildOblBiblioteka({ root, map, solids: S, zips: Z, heightAt }) 
 
   const foot = [{ poly: ring, h: yTop - gE, kind: b.k, name: 'Обласна бібліотека' }];
   if (porchB) foot.push({ poly: ringPts(porchB.p), h: yF + 5.2 - gE, kind: porchB.k });
+  const depth = Math.max(...faces.map((w) => w.w).filter((v) => v < 30), 0) + 3;
   return {
     footprints: foot,
     // trees keep off the walls and the porch with its steps
     clear: (x, z) => {
       const dx = x - f.ax, dz = z - f.az, s = dx * f.rx + dz * f.rz, o = dx * f.nx + dz * f.nz;
-      const depth = Math.max(...faces.map((w) => w.w).filter((v) => v < 30), 0) + 3;
       return s > -3 && s < f.w + 3 && o > -depth && o < (s > e0 - 2 && s < e1 + 2 ? eo + 6 : 3);
     },
     update() { const k = nightK.value; M.lit.emissiveIntensity = 1.2 * k; M.sign.emissiveIntensity = 0.7 * k; },

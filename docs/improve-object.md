@@ -56,6 +56,9 @@ Make one module per object: `src/world/cherkasy/<name>.js`, modelled on `khimiki
   contract:
   - `<NAME>_SKIP` – a `Set` of the OSM ids replaced here, so `buildings.js` skips its own extrusion;
   - `build<Name>({ root, map, solids, zips, heightAt }) -> { update(dt), clear(x, z), footprints } | null`.
+  - `clear(x, z)` is asked about every tree, bush, lamp and fence of the city, nearly always from far away: put a box
+    before the real test with `within(points, pad, test)` or `inAny(rings)` of `geo.js`. The box must hold everything the
+    test can say yes to; add the site to `SITES` in `tests/clear.test.mjs`, which checks that.
 - **Wire it into `src/world/cherkasy/city.js`** in three places:
   1. the `SITE_MODULES` glob list;
   2. the skip list (`['<name>', '<NAME>_SKIP']`);
